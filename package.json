@@ -1,0 +1,7 @@
+{
+  "name": "starnex",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "dev": "concurrently -k -n web,api -c cyan,yellow \"npm:dev:web\" \"npm:dev:api\"", "dev:web": "npm --prefix frontend run dev", "dev:api": "npm --prefix backend run dev", "build": "npm --prefix frontend run build && npm --prefix backend run build", "typecheck": "npm --prefix frontend run typecheck && npm --prefix backend run typecheck" },
+  "devDependencies": { "concurrently": "^9.1.2" }
+}
