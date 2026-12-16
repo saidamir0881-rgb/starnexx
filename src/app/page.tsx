@@ -43,7 +43,7 @@ export default function Home() {
     webApp?.ready?.(); webApp?.expand?.(); webApp?.MainButton?.hide?.();
     if (webApp?.initData) {
       setTelegramAuth('checking');
-      fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/telegram/auth`, {
+      fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/telegram/auth`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData: webApp.initData }),
       }).then(response => { if (!response.ok) throw new Error('Telegram auth failed'); return response.json(); }).then(data => {
         if (!data?.user) throw new Error('Telegram user missing');
@@ -51,7 +51,7 @@ export default function Home() {
       }).catch(() => setTelegramAuth('failed'));
     }
     if (webApp?.themeParams?.bg_color) document.documentElement.style.setProperty('--telegram-bg', webApp.themeParams.bg_color);
-    fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/config`).then(response => response.ok ? response.json() : null).then(data => { if (data?.demo) { setPricePerStar(data.pricePerStar); setMinStars(data.minStars); setMaxStars(data.maxStars); } }).catch(() => {});
+    fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/config`).then(response => response.ok ? response.json() : null).then(data => { if (data?.demo) { setPricePerStar(data.pricePerStar); setMinStars(data.minStars); setMaxStars(data.maxStars); } }).catch(() => {});
   }, []);
   const profileName = telegramIdentity?.username ? `@${telegramIdentity.username}` : telegramIdentity?.firstName || (telegramIdentity ? `ID ${telegramIdentity.telegramId}` : 'Brauzer demo');
   useEffect(() => {

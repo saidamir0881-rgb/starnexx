@@ -1,69 +1,53 @@
 # STARNEX
 
-Telegram Stars savdosi uchun mobilga mos demo platforma. Interfeys `frontend/` da Next.js App Router, TypeScript va Lucide bilan; REST API `backend/` da Express va TypeScript bilan. `database/migrations/001_initial_schema.sql` Supabase PostgreSQL sxemasini yaratadi.
+Telegram Stars uchun mobilga mos demo do‘kon. Next.js frontend va API bitta ilovada, bitta root `package.json` ichida; Vercel’ga bitta project qilib deploy qilinadi. Ma’lumotlar sxemasi `database/migrations/001_initial_schema.sql` da.
 
 ## Ishga tushirish
 
-Node.js 20+ va npm talab qilinadi. Maxfiy kalitlarsiz demo ishlaydi.
+Node.js 20+ va npm talab qilinadi.
 
 ```bash
-cp .env.example .env
 npm install
-npm --prefix frontend install
-npm --prefix backend install
 npm run dev
 ```
 
-Web: http://localhost:3000 · API: http://localhost:4000/health
-
-UI buyurtma va balans demo holatlarini shu brauzerning `localStorage` ida saqlaydi. API buyurtmalari jarayon xotirasida saqlanadi va server qayta ishga tushganda tozalanadi. Mock to'lov hech qachon tasdiqlanmaydi; Stars yetkazib berish amalga oshirilmaydi. Tashqi integratsiya ulangan deb ko'rsatilmaydi.
-
-## Narx va cheklovlar
-
-Markaziy narx formulasi `shared/pricing.ts` va `backend/src/config.ts` da: 1 Star = 200 so'm. Standart miqdor chegarasi 1–10 000, butun son. API foydalanuvchi yuborgan narxni qabul qilmaydi, serverda o'zi hisoblaydi. UI ham hisob-kitobni ko'rsatadi.
-
-## Supabase
-
-Supabase loyihasida `database/migrations/001_initial_schema.sql` ni qo'llang. Migration jadvallar, order/payment holatlari, indekslar va RLS siyosatlarini o'rnatadi. Birinchi adminni ishonchli server muhitidan `admin_users` ga kiriting. Service role kalitini faqat backendda saqlang. Hozirgi Express API Supabase ulanishini ataylab yoqmaydi: env bo'shligida demo ishlaydi va ma'lumotlar bazasi ulangan deb yolg'on bildirmaydi.
-
-## Telegram bot
-
-`@BotFather` orqali bot yarating va tokenni faqat serverdagi `.env` faylining `TELEGRAM_BOT_TOKEN` qiymatiga kiriting. Mini App manzili uchun `TELEGRAM_WEB_APP_URL` ga ommaviy HTTPS URL (masalan, joylashtirilgan sayt domeni) kiriting. Backend ishga tushganda bot polling orqali `/start`, `/help` va `/buy` buyruqlarini qabul qilib, Mini App tugmasini yuboradi. Lokal `http://localhost:3000` Telegram Mini App URL sifatida ishlamaydi; bot uchun HTTPS hosting kerak. Bot tokenini chatga, frontend kodiga yoki ommaviy repozitoriyga joylamang.
-
-Mini App ichida Telegram `initData` backendga yuboriladi va `TELEGRAM_BOT_TOKEN` bilan imzo tekshiriladi. Oddiy brauzerda ochilganda Telegram foydalanuvchisi autentifikatsiya qilinmaydi. Bot integratsiyasi do‘konni ochadi; haqiqiy to‘lov va Stars yetkazish alohida provayder integratsiyasini talab qiladi.
+Sayt va API bir manzilda ishlaydi: http://localhost:3000 · holat: http://localhost:3000/health. `.env.example` dan `.env.local` nusxa oling va kerakli kalitlarni kiriting.
 
 ## Vercel deploy
 
-Repozitoriyani Vercel’ga ikki loyiha qilib ulang: birinchisida Root Directory `frontend`, ikkinchisida `backend` bo‘lsin. Vercel Next.js va Express’ni o‘zi taniydi. Avval API’ni deploy qiling, so‘ng uning HTTPS domenini frontend loyihasining `NEXT_PUBLIC_API_URL` qiymatiga kiriting. API loyihasida `FRONTEND_ORIGIN` qiymatini frontend deploy domeniga sozlang. Bot uchun API env’da `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEB_APP_URL` (frontend domeni), `TELEGRAM_WEBHOOK_SECRET` ni belgilang; frontend domainini deploy qilgach webhookni quyidagi Telegram Bot API so‘rovi bilan ro‘yxatdan o‘tkazing:
+GitHub’dagi `starnexx` repozitoriyasini Vercel’ga import qiling. **Root Directory** repo root (`.`) bo‘lsin; alohida frontend/backend project yaratmang. Framework `Next.js`, Build Command `npm run build` va Output Directory avtomatik aniqlanadi.
+
+Deploydan keyin Vercel project env qiymatlariga quyidagilarni kiriting:
+
+- `TELEGRAM_BOT_TOKEN` — BotFather bergan maxfiy token.
+- `TELEGRAM_WEB_APP_URL` — Vercel’dagi shu saytning HTTPS domeni.
+- `TELEGRAM_WEBHOOK_SECRET` — Telegram webhook so‘rovlari uchun maxfiy tasodifiy qiymat.
+- `NEXT_PUBLIC_API_URL` — bo‘sh qoldiring; frontend API’ni shu origin’dan chaqiradi.
+
+Env’larni qo‘shgach redeploy qiling. So‘ng Telegram webhookni bir marta ro‘yxatdan o‘tkazing:
 
 ```text
 POST https://api.telegram.org/bot<TOKEN>/setWebhook
-url=https://<API-DOMAIN>/api/telegram/webhook
+url=https://<VERCEL-DOMAIN>/api/telegram/webhook
 secret_token=<WEBHOOK-SECRET>
 ```
 
-Deployni yangi env qiymatlari bilan qayta bajaring. Vercel’da bot webhook orqali ishlaydi; lokal ishlab chiqishda esa `.env` dagi token va URL mavjud bo‘lsa polling yoqiladi. Hozirgi demo API orderlarni xotirada saqlaydi, shuning uchun Vercel instansiyalari o‘rtasida ular doimiy emas; haqiqiy launchdan oldin ma’lumotlar bazasini ulash kerak.
+Bot chatida `/start` yuborilganda do‘konni ochish tugmasi chiqadi. Bot tokenini kodga, frontend env’iga yoki GitHub’ga joylamang.
 
-## Real integratsiyalar
+## Hozirgi demo chegaralari
 
-- `PaymentProvider` kontrakti va `WalletPaymentProvider` qobig'i `backend/src/providers/payment.ts` da.
-- `StarsProvider`, `MockStarsProvider` va xavfsiz `PayStarsProvider` qobig'i `backend/src/providers/stars.ts` da.
-- PayStars uchun endpoint va payload o'ylab topilmagan. Provayderning rasmiy hujjatlarisiz adapter so'rov yubormaydi.
-- `.env.example` da ko'rsatilgan kalitlarni backendga qo'ying. `PAYSTARS_ENABLED` va `WALLET_ENABLED` sukut bo'yicha false.
-- Haqiqiy ulashdan oldin provayderning autentifikatsiya/imzo spetsifikatsiyasi, idempotency qoidalari, qayta urinish va timeout siyosati belgilanib, webhook imzosi tekshirilib, tranzaksiyalar DBda atomar saqlanishi kerak.
-- Telegram WebApp `initData` backendda `TELEGRAM_BOT_TOKEN` orqali tekshiriladi; token bo'lmasa `/api/telegram/auth` 503 qaytaradi. Backend tekshirilmagan mijoz Telegram IDga ishonmaydi.
+Mini App Telegram `initData` imzosini `TELEGRAM_BOT_TOKEN` bilan tekshiradi. Bot webhook maxfiy header bilan himoyalangan. Order API demo buyurtmalarini jarayon xotirasida saqlaydi; Vercel instansiyalari orasida yoki qayta deploydan keyin saqlanmaydi. To‘lovlar va Stars yetkazib berish yoqilmagan, admin panel demo holatida. Doimiy savdo uchun Supabase migration’ni qo‘llab, order/payment oqimini database va provayderlarga ulash kerak.
+
+## Narx va provayderlar
+
+1 Star = 200 so‘m, miqdor chegarasi 1–10 000. Markaziy hisob `shared/pricing.ts` da. Payment va Stars provider interfeyslari `src/lib/server/providers/` da; haqiqiy provayder API shartnomalarisiz tashqi so‘rov yuborilmaydi.
 
 ## REST API
 
-- `GET /health` — API holati va demo rejimi.
-- `GET /api/config` — markaziy narx va limitlar.
-- `POST /api/orders` — `{ "username": "some_user", "quantity": 50 }`; server narxni hisoblaydi, demo payment `pending` qoladi.
-- `GET /api/orders` va `GET /api/orders/:id` — demo jarayon xotirasidagi buyurtmalar.
-- `POST /api/telegram/webhook` — Vercel’dagi Telegram bot webhooki; `TELEGRAM_WEBHOOK_SECRET` bilan himoyalangan.
-- `POST /api/webhooks/payment` — 501; webhook protokoli/integratsiyasi sozlanmagan.
-
-`/admin` demo dashboard buyurtmalarni joriy brauzer `localStorage` idan ko'rsatadi; unda autentifikatsiya, server statistikasi yoki holatni o'zgartirish yo'q. Admin autentifikatsiyasi va boshqaruv API'si real xizmatga ulanmaguncha admin rejimi demo deb belgilangan.
-
-## Tekshiruv
-
-`npm run typecheck` va `npm run build` frontend/backend TypeScript hamda production buildni tekshiradi. Narx hisoblashning mustaqil utilitysi `shared/pricing.ts` da.
+- `GET /health` — demo API holati.
+- `GET /api/config` — narx va miqdor cheklovlari.
+- `POST /api/orders` — `{ "username": "some_user", "quantity": 50 }`.
+- `GET /api/orders`, `GET /api/orders/:id` — demo buyurtmalar.
+- `POST /api/telegram/auth` — Telegram Mini App foydalanuvchisini tekshiradi.
+- `POST /api/telegram/webhook` — botning webhook update’lari.
+- `POST /api/webhooks/payment` — 501; provayder webhook shartnomasi sozlanmagan.

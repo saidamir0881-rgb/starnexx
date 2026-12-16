@@ -1,21 +1,21 @@
-# API integratsiya yo'riqnomasi
+# API integratsiya yo‘riqnomasi
 
-## Wallet payment
+Frontend va REST API bitta Next.js ilovasida, `src/app/api/` route handlerlari orqali ishlaydi. Vercel’da repo root bitta project sifatida deploy qilinadi.
 
-`PaymentProvider` `createPayment` va `verifyWebhook` metodlarini belgilaydi. Provayder hujjatlari kelgach `WalletPaymentProvider` ichida faqat backenddan TLS so'rovlarini amalga oshiring. Kalitlar `WALLET_API_KEY` va `WALLET_API_URL` orqali olinadi. Webhook xom request body ustida HMAC tekshirishi, vaqt tamg'asi/replay himoyasi va provider event ID uchun unique constraint ishlatishi kerak. Faqat provayder imzosi haqiqiy, summa buyurtmaga teng, idempotency tekshiruvi o'tgan bo'lsa `payment_confirmed` holatiga o'tkazing.
+## Telegram Mini App va bot
 
-## PayStars delivery
+`POST /api/telegram/auth` Telegram yuborgan `initData` qiymatini `TELEGRAM_BOT_TOKEN` orqali HMAC bilan tekshiradi; vaqt oynasi 24 soat. Token yo‘q bo‘lsa 503 qaytaradi. Oddiy brauzer demo rejimida ishlaydi, uning yuborgan Telegram ID’siga ishonilmaydi.
 
-`StarsProvider` username tekshiruvi, narx, xarid va status metodlarini beradi. Hozirgi `PayStarsProvider` faqat xavfsiz adapter qobig'i. Rasmiy API hujjatlarisiz endpoint yoki parametr taxmin qilinmaydi. Hujjat va test muhiti bo'lganda real adapter yozing; yetkazib berishni `payment_confirmed` dan keyingina boshlang. Provider order ID, so'nggi urinish, xato kodi va keyingi urinish vaqtini DBda saqlang; vaqtinchalik xatolarga cheklangan exponential backoff qo'llang. Takrorlangan webhook/order bir xil natijani qaytarishi kerak.
+Vercel project env’larida `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEB_APP_URL` (saytning HTTPS domeni), `TELEGRAM_WEBHOOK_SECRET` ni o‘rnating. Telegram `setWebhook` ga `url=https://<DOMAIN>/api/telegram/webhook` va `secret_token=<WEBHOOK-SECRET>` yuboring. Handler `X-Telegram-Bot-Api-Secret-Token` ni constant-time taqqoslaydi. `/start`, `/help`, `/buy` foydalanuvchiga Mini App tugmasini yuboradi.
 
-## Telegram Mini App
+## Payment
 
-Telegram yuborgan `initData` query stringni `POST /api/telegram/auth` ga `{ "initData": "..." }` sifatida uzating. Backend `TELEGRAM_BOT_TOKEN` mavjud bo'lganda HMAC imzosini, `auth_date` ni (24 soatlik oyna) tekshiradi va tekshirilgan user ma'lumotini qaytaradi. Token yo'q bo'lsa endpoint 503 qaytaradi. Keyingi bosqichda replay himoyasi va verifikatsiyalangan IDni Supabase profiliga bog'lashni qo'shing. Brauzer demo sessiyasini haqiqiy Telegram auth deb qabul qilmang.
+`PaymentProvider` va `WalletPaymentProvider` qobig‘i `src/lib/server/providers/payment.ts` da. Provayder hujjatlari kelgach adapterga TLS so‘rovlari qo‘shilsin. Webhook xom body ustida imzoni tekshirishi, replay va idempotency himoyasidan o‘tishi, payment/order o‘zgarishlari DB tranzaksiyasida saqlanishi kerak. Hozirgi endpoint `POST /api/webhooks/payment` 501 qaytaradi.
 
-Bot `TELEGRAM_BOT_TOKEN` va `TELEGRAM_WEB_APP_URL` ikkalasi sozlangandagina ishga tushadi. URL ommaviy HTTPS manzili bo'lishi kerak. Lokal server bot update'larini polling orqali oladi; Vercel esa quyidagi webhook usulidan foydalanadi. `/start`, `/help`, `/buy` Mini App tugmasini yuboradi.
+## Stars yetkazib berish
 
-Vercel’da bot polling boshlanmaydi. API loyihasidagi `TELEGRAM_WEBHOOK_SECRET` ni maxfiy qiymat qilib o'rnating va Telegram `setWebhook` API'ga `url=https://<API-DOMAIN>/api/telegram/webhook`, `secret_token=<WEBHOOK-SECRET>` yuboring. Handler `X-Telegram-Bot-Api-Secret-Token` ni taqqoslaydi. Frontend loyihasidagi `NEXT_PUBLIC_API_URL` API domeniga, API'dagi `FRONTEND_ORIGIN` frontend domeniga ko'rsatishi kerak. Ikkala Vercel loyihasida mos ravishda `frontend` va `backend` kataloglarini Root Directory sifatida tanlang.
+`StarsProvider`, `MockStarsProvider` va `PayStarsProvider` qobig‘i `src/lib/server/providers/stars.ts` da. Rasmiy API hujjatlarisiz endpoint yoki payload taxmin qilinmaydi. Yetkazib berish faqat tasdiqlangan paymentdan so‘ng boshlanishi va idempotent bo‘lishi kerak. Hozir mock provider tashqi so‘rov yubormaydi.
 
-## DB tranzaksiyalar
+## Database
 
-Order va payment yozuvlarini bir DB tranzaksiyasida yarating, idempotency kalitlarini unique qiling, pul holatini webhook bilan bir marta yangilang. Service role kalitini frontend bundle, log yoki API javobiga chiqarmang. Hozirgi demo adapter tashqi so'rov va pul harakatini bajarmaydi.
+Vercel function xotirasidagi Map vaqtinchalik va instansiyalar orasida umumiy emas. Ishlab chiqarish orderlari uchun `database/migrations/001_initial_schema.sql` ni Supabase’da qo‘llang, server-only service key saqlang, RLS va tranzaksiyalarni yoqing. Hozirgi buyurtmalar doimiy saqlanmaydi.

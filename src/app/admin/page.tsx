@@ -11,7 +11,7 @@ export default function AdminPage() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const [pricing, setPricing] = useState({ price: 200, min: 1, max: 10000 });
-  useEffect(() => { try { setOrders(JSON.parse(localStorage.getItem('starnex-orders') || '[]')); } catch { setOrders([]); } fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/config`).then(r=>r.ok?r.json():null).then(d=>{if(d?.demo)setPricing({price:d.pricePerStar,min:d.minStars,max:d.maxStars})}).catch(()=>{}); }, []);
+  useEffect(() => { try { setOrders(JSON.parse(localStorage.getItem('starnex-orders') || '[]')); } catch { setOrders([]); } fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/config`).then(r=>r.ok?r.json():null).then(d=>{if(d?.demo)setPricing({price:d.pricePerStar,min:d.minStars,max:d.maxStars})}).catch(()=>{}); }, []);
   const filtered = useMemo(() => orders.filter(o => (!query || `${o.id} ${o.username}`.toLowerCase().includes(query.toLowerCase())) && (status === 'all' || o.status === status)), [orders, query, status]);
   const stats = [
     { label: 'Foydalanuvchilar', value: '0', icon: Users, note: 'Yangi demo muhit' },

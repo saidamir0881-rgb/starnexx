@@ -1,4 +1,7 @@
 node_modules/
+/.next/
+/.next-dev/
+/tsconfig.tsbuildinfo
 frontend/node_modules/
 backend/node_modules/
 frontend/.next/
@@ -6,6 +9,7 @@ frontend/.next-dev/
 frontend/tsconfig.tsbuildinfo
 backend/dist/
 .env
+.env.local
 frontend/.env
 backend/.env
 *.log
