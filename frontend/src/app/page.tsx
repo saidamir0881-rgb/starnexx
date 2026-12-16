@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronRight, CircleHelp, Clock3, Copy, Gift, Headphones, History, Info, Languages, Menu, Plus, ShieldCheck, ShoppingBag, Sparkles, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
 
-declare global { interface Window { Telegram?: { WebApp?: { ready?: () => void; expand?: () => void; HapticFeedback?: { selectionChanged?: () => void; notificationOccurred?: (kind: string) => void }; BackButton?: { show?: () => void; hide?: () => void; onClick?: (fn: () => void) => void; offClick?: (fn: () => void) => void }; MainButton?: { hide?: () => void }; themeParams?: { bg_color?: string; text_color?: string } } } } }
+declare global { interface Window { Telegram?: { WebApp?: { initData?: string; ready?: () => void; expand?: () => void; HapticFeedback?: { selectionChanged?: () => void; notificationOccurred?: (kind: string) => void }; BackButton?: { show?: () => void; hide?: () => void; onClick?: (fn: () => void) => void; offClick?: (fn: () => void) => void }; MainButton?: { hide?: () => void }; themeParams?: { bg_color?: string; text_color?: string } } } } }
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
 type Order = { id: string; username: string; quantity: number; total: number; status: string; date: string };
@@ -26,6 +26,8 @@ export default function Home() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [topup, setTopup] = useState('10000');
   const [copied, setCopied] = useState(false);
+  const [telegramIdentity, setTelegramIdentity] = useState<{ telegramId: number; username: string | null; firstName: string | null } | null>(null);
+  const [telegramAuth, setTelegramAuth] = useState<'checking' | 'verified' | 'browser' | 'failed'>('browser');
 
   useEffect(() => {
     try {
@@ -39,9 +41,19 @@ export default function Home() {
     } catch { /* fresh demo */ }
     const webApp = window.Telegram?.WebApp;
     webApp?.ready?.(); webApp?.expand?.(); webApp?.MainButton?.hide?.();
+    if (webApp?.initData) {
+      setTelegramAuth('checking');
+      fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/telegram/auth`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData: webApp.initData }),
+      }).then(response => { if (!response.ok) throw new Error('Telegram auth failed'); return response.json(); }).then(data => {
+        if (!data?.user) throw new Error('Telegram user missing');
+        setTelegramIdentity(data.user); setTelegramAuth('verified');
+      }).catch(() => setTelegramAuth('failed'));
+    }
     if (webApp?.themeParams?.bg_color) document.documentElement.style.setProperty('--telegram-bg', webApp.themeParams.bg_color);
     fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/config`).then(response => response.ok ? response.json() : null).then(data => { if (data?.demo) { setPricePerStar(data.pricePerStar); setMinStars(data.minStars); setMaxStars(data.maxStars); } }).catch(() => {});
   }, []);
+  const profileName = telegramIdentity?.username ? `@${telegramIdentity.username}` : telegramIdentity?.firstName || (telegramIdentity ? `ID ${telegramIdentity.telegramId}` : 'Brauzer demo');
   useEffect(() => {
     const back = () => { if (modal) setModal(null); else if (tab !== 'Do\'kon') setTab('Do\'kon'); };
     const button = window.Telegram?.WebApp?.BackButton;
@@ -62,7 +74,7 @@ export default function Home() {
     <header className="topbar"><button className="brand" onClick={() => setTab('Do\'kon')}><span className="brand-mark"><Sparkles size={19}/></span> STARNEX</button><div className="top-actions"><a className="icon-button admin-shortcut" href="/admin" aria-label="Admin demo" title="Admin demo"><Menu size={18}/></a><button className="language" onClick={() => flash('Hozircha faqat o‘zbek tili mavjud.')}><span>🇺🇿</span> UZ <ChevronRight size={15}/></button><button className="icon-button" onClick={() => setModal('help')} aria-label="Yordam"><Headphones size={19}/></button><button className="icon-button profile-mini" onClick={() => setModal('profile')} aria-label="Profil"><UserRound size={18}/></button></div></header>
 
     {tab === 'Do\'kon' && <>
-      <section className="welcome-row"><div className="avatar">S</div><div className="welcome-copy"><span>Xush kelibsiz</span><strong>@starnex_user</strong></div><span className="demo-pill"><span className="live-dot"/> DEMO</span></section>
+      <section className="welcome-row"><div className="avatar">{profileName.slice(0, 1).toUpperCase()}</div><div className="welcome-copy"><span>{telegramAuth === 'checking' ? 'Telegram tasdiqlanmoqda' : 'Xush kelibsiz'}</span><strong>{profileName}</strong></div><span className="demo-pill"><span className="live-dot"/> DEMO</span></section>
       <section className="balance-card"><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span><button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek 1% <ChevronRight size={15}/></button></div><div className="balance-amount">{balance.toLocaleString('ru-RU')} <small>so'm</small></div><button className="primary-button" onClick={() => setModal('topup')}><Plus size={22}/> Balansni to'ldirish</button></section>
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
       <button className="weekly-card" onClick={() => setTab('Reyting')}><div className="trophy-tile">🏆</div><div><strong>Haftaning top-3 xaridoriga<br/>10 000 so'm bonus</strong><span>Xarid qiling — reytingga kiring ·<br/> Tugashiga 3 kun 5 soat</span></div><ChevronRight className="weekly-arrow"/></button>
@@ -89,7 +101,7 @@ export default function Home() {
         {step===3 && <><div className="review-list"><div><span>Telegram username</span><strong>@{username}</strong></div><div><span>Stars miqdori</span><strong>{quantity} ⭐</strong></div><div><span>1 ta Star narxi</span><strong>{money(pricePerStar)}</strong></div><div><span>Buyurtma raqami</span><strong>SN-{Date.now().toString().slice(-8)}</strong></div><div className="review-total"><span>Jami to'lov</span><strong>{money(total)}</strong></div></div><div className="demo-note warning"><Info size={17}/><span>Demo rejimda buyurtma saqlanadi, ammo to'lov ham, Stars yetkazib berish ham amalga oshmaydi.</span></div><div className="modal-actions"><button className="back-button" onClick={()=>setStep(2)}><ArrowLeft size={17}/> Orqaga</button><button className="primary-button" onClick={completeOrder}>Demo buyurtma yaratish</button></div></>}
       </>}
       {modal==='topup' && <><p className="modal-description">Hisobingizga qo'shmoqchi bo'lgan summani kiriting. Demo balansda aks etadi, pul yechilmaydi.</p><label className="field-label" htmlFor="topup">Summa (so'm)</label><div className="quantity-input"><input id="topup" type="number" min="10000" max="10000000" step="1" value={topup} onChange={e=>setTopup(e.target.value)}/><span>so'm</span></div><div className="form-hint">Kamida 10 000 so'm</div><div className="preset-grid">{[10000,20000,50000,75000].map(n=><button className={Number(topup)===n?'selected':''} key={n} onClick={()=>setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><div className="demo-note"><Info size={17}/><span>Demo rejim. Haqiqiy to'lov qabul qilinmaydi.</span></div><button className="primary-button" onClick={addBalance}>Demo balansni yangilash <ArrowRight size={18}/></button></>}
-      {modal==='profile' && <><div className="profile-panel"><div className="avatar large">S</div><div><span>Telegram akkaunt</span><strong>@starnex_user</strong><small>Demo foydalanuvchi</small></div></div><div className="profile-menu"><button onClick={()=>{setModal(null);setTab('Tarix')}}><History/>Buyurtmalar tarixi<ChevronRight/></button><button onClick={()=>flash('Til sozlamasi: o‘zbek tili')}><Languages/>Til sozlamalari<ChevronRight/></button><button onClick={()=>flash('Hisob demo rejimida ishlayapti')}><ShieldCheck/>Xavfsizlik va maxfiylik<ChevronRight/></button></div></>}
+      {modal==='profile' && <><div className="profile-panel"><div className="avatar large">{profileName.slice(0, 1).toUpperCase()}</div><div><span>Telegram akkaunt</span><strong>{profileName}</strong><small>{telegramAuth==='verified'?'Telegram orqali tasdiqlandi':telegramAuth==='checking'?'Telegram tasdiqlanmoqda…':telegramAuth==='failed'?'Telegram tasdiqlanmadi':'Brauzer demo'}</small></div></div><div className="profile-menu"><button onClick={()=>{setModal(null);setTab('Tarix')}}><History/>Buyurtmalar tarixi<ChevronRight/></button><button onClick={()=>flash('Til sozlamasi: o‘zbek tili')}><Languages/>Til sozlamalari<ChevronRight/></button><button onClick={()=>flash('Hisob demo rejimida ishlayapti')}><ShieldCheck/>Xavfsizlik va maxfiylik<ChevronRight/></button></div></>}
       {modal==='help' && <><div className="help-box"><span className="help-star">⭐</span><div><strong>Telegram Stars nima?</strong><p>Stars — Telegram ichidagi raqamli mahsulotlar, bot va mini applarda ishlatiladigan virtual valyuta.</p></div></div><div className="help-box"><Zap/><div><strong>Qanday sotib olaman?</strong><p>Miqdorni tanlang, username kiriting va buyurtmani ko'rib chiqing. Demo rejim buyurtmani faqat brauzeringizda saqlaydi.</p></div></div><div className="demo-note warning"><Info size={17}/><span>Hozircha haqiqiy to'lov yoki yetkazib berish хizmати ulanmagan.</span></div><button className="primary-button" onClick={()=>setModal(null)}>Tushundim <Check size={18}/></button></>}
     </section></div>}
   </main>;

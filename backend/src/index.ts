@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { config } from './config';
 import { MockPaymentProvider } from './providers/payment';
 import { MockStarsProvider } from './providers/stars';
+import { handleTelegramUpdate, startTelegramBot, type TelegramUpdate } from './telegram-bot';
 
 const app = express();
 const payments = new MockPaymentProvider();
@@ -40,6 +41,24 @@ app.post('/api/telegram/auth', (req, res) => {
     return res.json({ user: { telegramId: user.id, username: user.username ?? null, firstName: user.first_name ?? null, photoUrl: user.photo_url ?? null } });
   } catch { return res.status(400).json({ error: 'Malformed Telegram initData' }); }
 });
+app.post('/api/telegram/webhook', async (req, res) => {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  const suppliedSecret = req.header('x-telegram-bot-api-secret-token') || '';
+  if (!token || !secret) return res.status(503).json({ error: 'Telegram webhook is not configured' });
+  const expected = Buffer.from(secret);
+  const actual = Buffer.from(suppliedSecret);
+  if (expected.length !== actual.length || !timingSafeEqual(actual, expected)) return res.status(401).json({ error: 'Invalid webhook secret' });
+  const appUrl = process.env.TELEGRAM_WEB_APP_URL;
+  if (!appUrl) return res.status(503).json({ error: 'Telegram Mini App URL is not configured' });
+  try {
+    await handleTelegramUpdate(token, appUrl, req.body as TelegramUpdate);
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('Telegram webhook handler failed:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: 'Telegram update could not be handled' });
+  }
+});
 app.post('/api/orders', async (req, res) => {
   const schema = z.object({ username: z.string().trim().regex(/^@?[A-Za-z0-9_]{5,32}$/), quantity: z.number().int().min(config.minStars).max(config.maxStars) });
   const parsed = schema.safeParse(req.body);
@@ -57,4 +76,10 @@ app.get('/api/orders/:id', (req, res) => { const order = orders.get(req.params.i
 app.get('/api/orders', (_req, res) => res.json({ orders: [...orders.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), demo: true }));
 app.post('/api/webhooks/payment', express.raw({ type: 'application/json' }), (_req, res) => res.status(501).json({ error: 'No payment webhook contract configured; no payment can be confirmed.' }));
 
-app.listen(config.port, () => console.log(`${config.appName} demo API listening on http://localhost:${config.port}`));
+if (process.env.VERCEL !== '1') {
+  app.listen(config.port, () => {
+    console.log(`${config.appName} demo API listening on http://localhost:${config.port}`);
+    startTelegramBot();
+  });
+}
+export default app;
