@@ -1,6 +1,6 @@
 # STARNEX
 
-Telegram Stars uchun mobilga mos demo do‘kon. Next.js frontend va API bitta ilovada, bitta root `package.json` ichida; Vercel’ga bitta project qilib deploy qilinadi. Ma’lumotlar sxemasi `database/migrations/001_initial_schema.sql` da.
+Telegram Stars uchun mobilga mos demo do‘kon. Next.js frontend va API bitta ilovada. Ilovani o‘z kompyuteringizda ishga tushirib, HTTPS tunnel orqali Telegram Mini App sifatida ochish mumkin. GitHub yoki tashqi database shart emas.
 
 ## Ishga tushirish
 
@@ -13,7 +13,43 @@ npm run dev
 
 Sayt va API bir manzilda ishlaydi: http://localhost:3000 · holat: http://localhost:3000/health. `.env.example` dan `.env.local` nusxa oling va kerakli kalitlarni kiriting.
 
-## Vercel deploy
+## Telegram Mini App’ni localhost bilan ishlatish
+
+Telegram `localhost` manzilini ocholmaydi. Sayt kompyuteringizda ishlaydi, HTTPS tunnel esa Telegram’dan unga vaqtincha kirish beradi. GitHub’ga yuklash va database o‘rnatish shart emas.
+
+1. BotFather’da bot yarating (yoki mavjud bot tokenini oling). Tokenni faqat `.env.local` ichiga yozing:
+
+   ```env
+   TELEGRAM_BOT_TOKEN=BotFather_bergan_token
+   ```
+
+2. Birinchi terminalda Next.js serverni ishga tushiring:
+
+   ```bash
+   npm run dev
+   ```
+
+3. Cloudflare Tunnel (`cloudflared`) ni o‘rnating. Ikkinchi terminalda vaqtinchalik HTTPS tunnel oching:
+
+   ```bash
+   cloudflared tunnel --url http://localhost:3000
+   ```
+
+   Terminal ko‘rsatgan `https://....trycloudflare.com` manzilini nusxalang. Tunnel terminalini ochiq qoldiring.
+
+4. BotFather’da `/setmenubutton` buyrug‘ini yuboring, botni tanlang, tugma nomini kiriting (masalan, `Do‘kon`) va tunnel bergan HTTPS manzilni URL sifatida yuboring. Shundan so‘ng bot chatidagi Menu tugmasi Mini App’ni ochadi.
+
+5. `.env.local` ichiga bot tokeni bilan birga quyidagini kiriting va Next.js serverini qayta ishga tushiring:
+
+   ```env
+   TELEGRAM_WEB_APP_URL=https://....trycloudflare.com
+   ```
+
+Tunnel URL’i har ishga tushirganda o‘zgarishi mumkin. Yangi URL chiqqanda BotFather’dagi menu button URL’ini va `.env.local` dagi `TELEGRAM_WEB_APP_URL` qiymatini yangilang. URL o‘zgargach serverni qayta ishga tushiring.
+
+Telegram ichida Mini App ochilganda foydalanuvchi `initData` serverda bot tokeni bilan tekshiriladi. Mini App’ni ochish uchun bot webhooki shart emas; BotFather’dagi menu button yetarli.
+
+## Vercel deploy (ixtiyoriy)
 
 GitHub’dagi `starnexx` repozitoriyasini Vercel’ga import qiling. **Root Directory** repo root (`.`) bo‘lsin; alohida frontend/backend project yaratmang. Framework `Next.js`, Build Command `npm run build` va Output Directory avtomatik aniqlanadi.
 
@@ -40,7 +76,7 @@ Mini App Telegram `initData` imzosini `TELEGRAM_BOT_TOKEN` bilan tekshiradi. Bot
 
 ## Narx va provayderlar
 
-1 Star = 200 so‘m, miqdor chegarasi 1–10 000. Markaziy hisob `shared/pricing.ts` da. Payment va Stars provider interfeyslari `src/lib/server/providers/` da; haqiqiy provayder API shartnomalarisiz tashqi so‘rov yuborilmaydi.
+1 Star = 200 so‘m, miqdor chegarasi 1–10 000. Markaziy hisob `shared/pricing.ts` da. Buyurtma va balans demo ma’lumotlari brauzerning `localStorage`’ida turadi; server qayta ishga tushsa yo‘qolmaydi, ammo faqat shu brauzerda ko‘rinadi. Payment va Stars provider interfeyslari `src/lib/server/providers/` da; haqiqiy provayder API shartnomalarisiz tashqi so‘rov yuborilmaydi.
 
 ## REST API
 
