@@ -1,6 +1,6 @@
 # STARNEX
 
-Telegram Stars uchun mobilga mos demo do‘kon. Next.js frontend va API bitta ilovada. Ilovani o‘z kompyuteringizda ishga tushirib, HTTPS tunnel orqali Telegram Mini App sifatida ochish mumkin. GitHub yoki tashqi database shart emas.
+Telegram Stars uchun mobilga mos do‘kon. Next.js frontend va API bitta ilovada. Ilovani o‘z kompyuteringizda ishga tushirib, HTTPS tunnel orqali Telegram Mini App sifatida ochish mumkin. GitHub yoki tashqi database shart emas.
 
 ## Ishga tushirish
 
@@ -49,6 +49,16 @@ Tunnel URL’i har ishga tushirganda o‘zgarishi mumkin. Yangi URL chiqqanda Bo
 
 Telegram ichida Mini App ochilganda foydalanuvchi `initData` serverda bot tokeni bilan tekshiriladi. Mini App’ni ochish uchun bot webhooki shart emas; BotFather’dagi menu button yetarli.
 
+## Telegram Business va HUMO xabarlari
+
+1. BotFather’da bot uchun **Business Mode** va botlararo aloqa rejimini yoqing.
+2. Telegram Business sozlamalarida `@starnex_app` botini ulang; `@HUMOcardbot` chatiga kirish va javob yozish huquqlarini bering.
+3. `.env.local` ga qabul qiluvchi HUMO karta raqamini `NEXT_PUBLIC_HUMO_PAYMENT_CARD` ga va karta egasining ismini `NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME` ga yozing. To‘liq karta raqamini Git’ga qo‘shmang.
+
+Bot `@HUMOcardbot` dan kelgan “To‘ldirish” xabaridagi kirim summasini aynan shu summadagi kutilayotgan buyurtma bilan bog‘laydi. Xabardagi `HUMOCARD *6215` jo‘natuvchi kartasini bildiradi; qabul qiluvchi kartani tanimaydi. Asosiy summadan 1–99 so‘m kamaytirib, har bir faol buyurtmaga takrorlanmaydigan to‘lov summasi ajratiladi. Balans buyurtmalari va balanslar `.local-data/orders.json` faylida saqlanadi. CLICK tugmasi uchun merchant ma’lumotlari (`CLICK_MERCHANT_ID`, `CLICK_SERVICE_ID`) talab qilinadi.
+
+Buyurtma to‘lovi tasdiqlanadi; Telegram Stars’ni avtomatik yuborish uchun yetkazib berish provayderi alohida ulanishi kerak.
+
 ## Vercel deploy (ixtiyoriy)
 
 GitHub’dagi `starnexx` repozitoriyasini Vercel’ga import qiling. **Root Directory** repo root (`.`) bo‘lsin; alohida frontend/backend project yaratmang. Framework `Next.js`, Build Command `npm run build` va Output Directory avtomatik aniqlanadi.
@@ -70,20 +80,20 @@ secret_token=<WEBHOOK-SECRET>
 
 Bot chatida `/start` yuborilganda do‘konni ochish tugmasi chiqadi. Bot tokenini kodga, frontend env’iga yoki GitHub’ga joylamang.
 
-## Hozirgi demo chegaralari
+## Hozirgi ulanish holati
 
-Mini App Telegram `initData` imzosini `TELEGRAM_BOT_TOKEN` bilan tekshiradi. Bot webhook maxfiy header bilan himoyalangan. Order API demo buyurtmalarini jarayon xotirasida saqlaydi; Vercel instansiyalari orasida yoki qayta deploydan keyin saqlanmaydi. To‘lovlar va Stars yetkazib berish yoqilmagan, admin panel demo holatida. Doimiy savdo uchun Supabase migration’ni qo‘llab, order/payment oqimini database va provayderlarga ulash kerak.
+Mini App Telegram `initData` imzosini `TELEGRAM_BOT_TOKEN` bilan tekshiradi. Bot webhook maxfiy header bilan himoyalangan. Lokal buyurtmalar `.local-data/orders.json` faylida turadi. Bu fayl faqat shu kompyuterda; Git’ga qo‘shilmaydi.
 
 ## Narx va provayderlar
 
-1 Star = 200 so‘m, miqdor chegarasi 1–10 000. Markaziy hisob `shared/pricing.ts` da. Buyurtma va balans demo ma’lumotlari brauzerning `localStorage`’ida turadi; server qayta ishga tushsa yo‘qolmaydi, ammo faqat shu brauzerda ko‘rinadi. Payment va Stars provider interfeyslari `src/lib/server/providers/` da; haqiqiy provayder API shartnomalarisiz tashqi so‘rov yuborilmaydi.
+1 Star = 200 so‘m, miqdor chegarasi 1–10 000. Markaziy hisob `shared/pricing.ts` da. Buyurtma va balanslar serverdagi `.local-data/orders.json` faylida saqlanadi; brauzer keshi balans manbai hisoblanmaydi. Payment va Stars provider interfeyslari `src/lib/server/providers/` da; haqiqiy provayder API shartnomalarisiz tashqi so‘rov yuborilmaydi.
 
 ## REST API
 
-- `GET /health` — demo API holati.
+- `GET /health` — API holati.
 - `GET /api/config` — narx va miqdor cheklovlari.
 - `POST /api/orders` — `{ "username": "some_user", "quantity": 50 }`.
-- `GET /api/orders`, `GET /api/orders/:id` — demo buyurtmalar.
+- `GET /api/orders/:id` — shu Telegram foydalanuvchisining buyurtmasi.
 - `POST /api/telegram/auth` — Telegram Mini App foydalanuvchisini tekshiradi.
 - `POST /api/telegram/webhook` — botning webhook update’lari.
 - `POST /api/webhooks/payment` — 501; provayder webhook shartnomasi sozlanmagan.

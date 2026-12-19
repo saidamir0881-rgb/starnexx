@@ -4,7 +4,7 @@ Frontend va REST API bitta Next.js ilovasida, `src/app/api/` route handlerlari o
 
 ## Telegram Mini App va bot
 
-`POST /api/telegram/auth` Telegram yuborgan `initData` qiymatini `TELEGRAM_BOT_TOKEN` orqali HMAC bilan tekshiradi; vaqt oynasi 24 soat. Token yo‘q bo‘lsa 503 qaytaradi. Oddiy brauzer demo rejimida ishlaydi, uning yuborgan Telegram ID’siga ishonilmaydi.
+`POST /api/telegram/auth` Telegram yuborgan `initData` qiymatini `TELEGRAM_BOT_TOKEN` orqali HMAC bilan tekshiradi; vaqt oynasi 24 soat. Token yo‘q bo‘lsa 503 qaytaradi. Oddiy brauzerda Telegram foydalanuvchisi tasdiqlanmaydi va Telegram ID’siga ishonilmaydi.
 
 Vercel project env’larida `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEB_APP_URL` (saytning HTTPS domeni), `TELEGRAM_WEBHOOK_SECRET` ni o‘rnating. Telegram `setWebhook` ga `url=https://<DOMAIN>/api/telegram/webhook` va `secret_token=<WEBHOOK-SECRET>` yuboring. Handler `X-Telegram-Bot-Api-Secret-Token` ni constant-time taqqoslaydi. `/start`, `/help`, `/buy` foydalanuvchiga Mini App tugmasini yuboradi.
 

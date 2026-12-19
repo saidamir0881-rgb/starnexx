@@ -10,6 +10,7 @@ frontend/tsconfig.tsbuildinfo
 backend/dist/
 .env
 .env.local
+.local-data/
 frontend/.env
 backend/.env
 *.log
