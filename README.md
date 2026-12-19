@@ -55,7 +55,7 @@ Telegram ichida Mini App ochilganda foydalanuvchi `initData` serverda bot tokeni
 2. Telegram Business sozlamalarida `@starnex_app` botini ulang; `@HUMOcardbot` chatiga kirish va javob yozish huquqlarini bering.
 3. `.env.local` ga qabul qiluvchi HUMO karta raqamini `NEXT_PUBLIC_HUMO_PAYMENT_CARD` ga va karta egasining ismini `NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME` ga yozing. To‘liq karta raqamini Git’ga qo‘shmang.
 
-Bot `@HUMOcardbot` dan kelgan “To‘ldirish” xabaridagi kirim summasini aynan shu summadagi kutilayotgan buyurtma bilan bog‘laydi. Xabardagi `HUMOCARD *6215` jo‘natuvchi kartasini bildiradi; qabul qiluvchi kartani tanimaydi. Asosiy summadan 1–99 so‘m kamaytirib, har bir faol buyurtmaga takrorlanmaydigan to‘lov summasi ajratiladi. Balans buyurtmalari va balanslar `.local-data/orders.json` faylida saqlanadi. CLICK tugmasi uchun merchant ma’lumotlari (`CLICK_MERCHANT_ID`, `CLICK_SERVICE_ID`) talab qilinadi.
+Bot `@HUMOcardbot` dan kelgan `CLICK EWALLET HUMO>T` “To‘ldirish” xabaridagi kirim summasini aynan shu summadagi kutilayotgan buyurtma bilan bog‘laydi. Xabardagi `HUMOCARD` oxirgi raqamlari qabul qiluvchi karta raqami bilan taqqoslanmaydi. Asosiy summadan 1–99 so‘m kamaytirib, har bir faol buyurtmaga takrorlanmaydigan to‘lov summasi ajratiladi. Balans buyurtmalari va balanslar `.local-data/orders.json` faylida saqlanadi. CLICK tugmasi uchun merchant ma’lumotlari (`CLICK_MERCHANT_ID`, `CLICK_SERVICE_ID`) talab qilinadi.
 
 Buyurtma to‘lovi tasdiqlanadi; Telegram Stars’ni avtomatik yuborish uchun yetkazib berish provayderi alohida ulanishi kerak.
 

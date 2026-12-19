@@ -49,9 +49,8 @@ export async function handleTelegramUpdate(token: string, appUrl: string, update
 function parseHumoCredit(text: string) {
   if (!/to['’ʻ]?ldirish/i.test(text)) return null;
   const amountMatch = text.match(/[➕+]\s*(?:\\?\*{1,2}\s*)?([\d\s.,]+?)\s*UZS\b/i);
-  // HUMOCARD *6215 is the sender's card in the notification, not the receiving card.
-  // Match only the unique amount and HumoBot sender; never use payer card digits as recipient proof.
-  if (!amountMatch || !/HUMOCARD\b/i.test(text)) return null;
+  // The notification's HUMOCARD suffix is not used as receiver validation; match its transfer type and unique amount.
+  if (!amountMatch || !/HUMOCARD\b/i.test(text) || !/CLICK\s+EWALLET\s+HUMO>T/i.test(text)) return null;
 
   const normalized = amountMatch[1].replace(/[\s.]/g, '');
   const [whole, fraction = '00'] = normalized.split(',');

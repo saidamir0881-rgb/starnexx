@@ -129,6 +129,7 @@ export default function Home() {
     return () => { active = false; window.clearInterval(timer); };
   }, [pendingOrderIds]);
   const openBuy = (amount = quantity) => { setQuantity(amount); setUsername(''); setStep(1); setPaymentOrder(null); setModal('buy'); };
+  const openTopup = () => { setTopup('10000'); setTopupStep(1); setTopupOrder(null); setModal('topup'); };
   const completeOrder = async () => {
     if (creatingOrder) return;
     setCreatingOrder(true);
@@ -181,7 +182,7 @@ export default function Home() {
 
     {tab === 'Do\'kon' && <>
       <section className="welcome-row"><UserAvatar identity={telegramIdentity}/><div className="welcome-copy"><span>{telegramIdentity ? 'Salom,' : telegramAuth === 'checking' ? 'Telegram tekshirilmoqda' : 'Telegram Mini App'}</span><strong>{profileName}</strong></div></section>
-      <section className="balance-card"><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span><button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek 1% <ChevronRight size={15}/></button></div><div className="balance-amount">{balance.toLocaleString('ru-RU')} <small>so'm</small></div><button className="primary-button" onClick={() => setModal('topup')}><Plus size={22}/> Balansni to'ldirish</button></section>
+      <section className="balance-card"><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span><button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek 1% <ChevronRight size={15}/></button></div><div className="balance-amount">{balance.toLocaleString('ru-RU')} <small>so'm</small></div><button className="primary-button" onClick={openTopup}><Plus size={22}/> Balansni to'ldirish</button></section>
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
       <button className="weekly-card" onClick={() => setTab('Reyting')}><div className="trophy-tile">🏆</div><div><strong>Haftaning top-3 xaridoriga<br/>10 000 so'm bonus</strong><span>Xarid qiling — reytingga kiring ·<br/> Tugashiga 3 kun 5 soat</span></div><ChevronRight className="weekly-arrow"/></button>
       <section className="section-heading"><div><h1>Telegram Stars</h1><span>1 Star = {money(pricePerStar)}</span></div><button className="text-link" onClick={() => setModal('help')}>Stars nima uchun kerak? <CircleHelp size={16}/></button></section>
