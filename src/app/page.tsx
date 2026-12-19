@@ -44,6 +44,10 @@ export default function Home() {
     try { setOrders(JSON.parse(localStorage.getItem('starnex-orders') || '[]')); } catch { /* no saved order history */ }
     const webApp = window.Telegram?.WebApp;
     webApp?.ready?.(); webApp?.expand?.(); webApp?.MainButton?.hide?.();
+    const launchUser = webApp?.initDataUnsafe?.user;
+    if (webApp?.initData && launchUser) {
+      setTelegramIdentity({ telegramId: launchUser.id, username: launchUser.username ?? null, firstName: launchUser.first_name ?? null, photoUrl: launchUser.photo_url ?? null });
+    }
     if (webApp?.initData) {
       setTelegramAuth('checking');
       fetch('/api/balance', { headers: { 'x-telegram-init-data': webApp.initData } }).then(response => response.ok ? response.json() : null).then(data => {
@@ -59,7 +63,13 @@ export default function Home() {
     if (webApp?.themeParams?.bg_color) document.documentElement.style.setProperty('--telegram-bg', webApp.themeParams.bg_color);
     fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/config`).then(response => response.ok ? response.json() : null).then(data => { if (data && Number.isFinite(data.pricePerStar)) { setPricePerStar(data.pricePerStar); setMinStars(data.minStars); setMaxStars(data.maxStars); } if (typeof data?.humoPaymentCard === 'string') setHumoPaymentCard(data.humoPaymentCard); }).catch(() => {});
   }, []);
-  const profileName = telegramIdentity?.username ? `@${telegramIdentity.username}` : 'Telegram username topilmadi';
+  const profileName = telegramIdentity?.username
+    ? `@${telegramIdentity.username}`
+    : telegramIdentity?.firstName && !/demo/i.test(telegramIdentity.firstName)
+      ? telegramIdentity.firstName
+      : telegramAuth === 'failed'
+        ? 'Telegram botidan oching'
+        : 'Profil yuklanmoqda';
   useEffect(() => {
     const back = () => { if (modal) setModal(null); else if (tab !== 'Do\'kon') setTab('Do\'kon'); };
     const button = window.Telegram?.WebApp?.BackButton;
@@ -170,7 +180,7 @@ export default function Home() {
     <header className="topbar"><button className="brand" onClick={() => setTab('Do\'kon')}><span className="brand-mark"><Sparkles size={19}/></span> STARNEX</button><div className="top-actions"><a className="icon-button admin-shortcut" href="/admin" aria-label="Admin panel" title="Admin panel"><Menu size={18}/></a><button className="language" onClick={() => flash('Hozircha faqat o‘zbek tili mavjud.')}><span>🇺🇿</span> UZ <ChevronRight size={15}/></button><button className="icon-button" onClick={() => setModal('help')} aria-label="Yordam"><Headphones size={19}/></button><button className="icon-button profile-mini" onClick={() => setModal('profile')} aria-label="Profil"><UserRound size={18}/></button></div></header>
 
     {tab === 'Do\'kon' && <>
-      <section className="welcome-row"><UserAvatar identity={telegramIdentity}/><div className="welcome-copy"><span>{telegramIdentity ? 'Salom,' : telegramAuth === 'checking' ? 'Telegram yuklanmoqda' : 'Xush kelibsiz'}</span><strong>{profileName}</strong></div></section>
+      <section className="welcome-row"><UserAvatar identity={telegramIdentity}/><div className="welcome-copy"><span>{telegramIdentity ? 'Salom,' : telegramAuth === 'checking' ? 'Telegram tekshirilmoqda' : 'Telegram Mini App'}</span><strong>{profileName}</strong></div></section>
       <section className="balance-card"><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span><button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek 1% <ChevronRight size={15}/></button></div><div className="balance-amount">{balance.toLocaleString('ru-RU')} <small>so'm</small></div><button className="primary-button" onClick={() => setModal('topup')}><Plus size={22}/> Balansni to'ldirish</button></section>
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
       <button className="weekly-card" onClick={() => setTab('Reyting')}><div className="trophy-tile">🏆</div><div><strong>Haftaning top-3 xaridoriga<br/>10 000 so'm bonus</strong><span>Xarid qiling — reytingga kiring ·<br/> Tugashiga 3 kun 5 soat</span></div><ChevronRight className="weekly-arrow"/></button>
