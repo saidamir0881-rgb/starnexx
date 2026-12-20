@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
+import { getStorageStatus } from '@/lib/server/orders';
 
-export function GET() {
-  return NextResponse.json({ ok: true, app: process.env.NEXT_PUBLIC_APP_NAME || 'STARNEX', mode: 'local' });
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const storage = await getStorageStatus();
+  return NextResponse.json({ ok: storage.available, app: process.env.NEXT_PUBLIC_APP_NAME || 'STARNEX', storage }, { status: storage.available ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });
 }

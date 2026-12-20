@@ -19,8 +19,9 @@ export async function POST(request: Request) {
   try {
     order = await createPendingOrder({ id: randomUUID(), userId: String(user.id), kind: 'balance', username: user.username || '', quantity: 0, unitPrice: 1, total: input.data.amount, paymentStatus: 'pending', deliveryStatus: 'pending', createdAt: new Date().toISOString() });
   } catch (error) {
-    console.error('Could not persist balance top-up:', error instanceof Error ? error.message : 'unknown error');
-    return NextResponse.json({ error: 'To‘lov buyurtmasini saqlab bo‘lmadi. Qayta urinib ko‘ring.' }, { status: 503 });
+    const reason = error instanceof Error ? `${error.name}: ${error.message}` : 'Unknown storage error';
+    console.error('Could not persist balance top-up:', reason);
+    return NextResponse.json({ error: 'To‘lov buyurtmasini saqlab bo‘lmadi. Qayta urinib ko‘ring.', reason }, { status: 503 });
   }
   const clickUrl = process.env.CLICK_MERCHANT_ID && process.env.CLICK_SERVICE_ID
     ? `https://my.click.uz/services/pay/?service_id=${encodeURIComponent(process.env.CLICK_SERVICE_ID)}&merchant_id=${encodeURIComponent(process.env.CLICK_MERCHANT_ID)}&amount=${order.paymentAmount}.00&transaction_param=${encodeURIComponent(order.id)}&card_type=humo`

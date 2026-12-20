@@ -29,6 +29,17 @@ function getBlobStore() {
   return onNetlify ? getStore('starnexx-payment-state', { consistency: 'strong' }) : null;
 }
 
+export async function getStorageStatus() {
+  const blobStore = getBlobStore();
+  if (!blobStore) return { backend: 'local', available: true as const };
+  try {
+    await blobStore.get('state', { type: 'json', consistency: 'strong' });
+    return { backend: 'netlify-blobs', available: true as const };
+  } catch (error) {
+    return { backend: 'netlify-blobs', available: false as const, reason: error instanceof Error ? `${error.name}: ${error.message}` : 'Unknown storage error' };
+  }
+}
+
 function readLocalState(): State {
   try {
     const saved = JSON.parse(readFileSync(ordersPath, 'utf8')) as Order[] | Partial<State>;
