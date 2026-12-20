@@ -30,9 +30,9 @@ function getBlobStore() {
 }
 
 export async function getStorageStatus() {
-  const blobStore = getBlobStore();
-  if (!blobStore) return { backend: 'local', available: true as const };
   try {
+    const blobStore = getBlobStore();
+    if (!blobStore) return { backend: 'local', available: true as const };
     await blobStore.get('state', { type: 'json', consistency: 'strong' });
     return { backend: 'netlify-blobs', available: true as const };
   } catch (error) {
