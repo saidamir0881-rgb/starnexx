@@ -18,7 +18,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!botToken) return NextResponse.json({ error: 'Telegram auth is not configured.' }, { status: 503 });
   const input = z.object({ initData: z.string().min(1).max(8192) }).safeParse(await request.json().catch(() => null));
   if (!input.success) return NextResponse.json({ error: 'Missing Telegram initData' }, { status: 400 });

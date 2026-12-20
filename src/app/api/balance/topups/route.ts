@@ -5,7 +5,7 @@ import { balances, createUniquePaymentAmount, orders, saveOrders } from '@/lib/s
 import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
 
 export async function POST(request: Request) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!token) return NextResponse.json({ error: 'Telegram auth is not configured' }, { status: 503 });
   const input = z.object({ initData: z.string().min(1).max(8192), amount: z.number().int().min(10000).max(10000000) }).safeParse(await request.json().catch(() => null));
   if (!input.success) return NextResponse.json({ error: 'Summa 10 000–10 000 000 so‘m oralig‘ida butun son bo‘lishi kerak' }, { status: 400 });

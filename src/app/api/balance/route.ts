@@ -3,7 +3,7 @@ import { balances } from '@/lib/server/orders';
 import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
 
 export async function GET(request: Request) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const initData = request.headers.get('x-telegram-init-data');
   if (!token || !initData) return NextResponse.json({ error: 'Telegram authentication required' }, { status: 401 });
   const user = verifyTelegramInitData(initData, token);

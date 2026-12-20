@@ -4,7 +4,7 @@ import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const initData = _request.headers.get('x-telegram-init-data');
   if (!botToken || !initData) return NextResponse.json({ error: 'Telegram authentication required' }, { status: 401 });
   const telegramUser = verifyTelegramInitData(initData, botToken);

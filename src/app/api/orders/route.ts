@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   const schema = z.object({ initData: z.string().min(1).max(8192), username: z.string().trim().regex(/^@?[A-Za-z0-9_]{5,32}$/), quantity: z.number().int().min(MIN_STARS).max(MAX_STARS) });
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'Invalid order input', details: parsed.error.flatten() }, { status: 400 });
-  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!botToken) return NextResponse.json({ error: 'Telegram authentication is not configured' }, { status: 503 });
   const telegramUser = verifyTelegramInitData(parsed.data.initData, botToken);
   if (!telegramUser) return NextResponse.json({ error: 'Telegram user could not be verified' }, { status: 401 });

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { handleTelegramUpdate, type TelegramUpdate } from '@/lib/server/telegram';
 
 export async function POST(request: Request) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
   const supplied = request.headers.get('x-telegram-bot-api-secret-token') || '';
   if (!token || !secret) return NextResponse.json({ error: 'Telegram webhook is not configured' }, { status: 503 });
