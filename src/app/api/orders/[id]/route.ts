@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { getOrder } from '@/lib/server/orders';
 import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();

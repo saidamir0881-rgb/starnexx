@@ -23,8 +23,11 @@ type NewOrder = Omit<Order, 'paymentAmount'>;
 const dataDir = join(process.cwd(), '.local-data');
 const ordersPath = join(dataDir, 'orders.json');
 const onNetlify = process.env.NETLIFY === 'true' || Boolean(process.env.NETLIFY_SITE_ID);
-const blobStore = onNetlify ? getStore('starnexx-payment-state', { consistency: 'strong' }) : null;
 const emptyState = (): State => ({ orders: [], balances: [] });
+
+function getBlobStore() {
+  return onNetlify ? getStore('starnexx-payment-state', { consistency: 'strong' }) : null;
+}
 
 function readLocalState(): State {
   try {
@@ -46,12 +49,14 @@ function writeLocalState(state: State) {
 }
 
 async function readState(): Promise<State> {
+  const blobStore = getBlobStore();
   if (!blobStore) return readLocalState();
   const saved = await blobStore.get('state', { type: 'json', consistency: 'strong' }) as State | null;
   return saved || emptyState();
 }
 
 async function updateState<T>(update: (state: State) => T): Promise<T> {
+  const blobStore = getBlobStore();
   if (!blobStore) {
     const state = readLocalState();
     const result = update(state);
