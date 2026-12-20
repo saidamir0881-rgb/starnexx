@@ -21,7 +21,6 @@ export function checkTelegramInitData(initData: string, botToken: string): Teleg
     if (nowSeconds - authDate > 86400) return { user: null, reason: 'auth_date_expired' };
     if (authDate > nowSeconds + 30) return { user: null, reason: 'auth_date_in_future' };
     params.delete('hash');
-    params.delete('signature');
     const checkString = [...params.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, value]) => `${key}=${value}`).join('\n');
     const secret = createHmac('sha256', 'WebAppData').update(botToken).digest();
     const expected = createHmac('sha256', secret).update(checkString).digest();
