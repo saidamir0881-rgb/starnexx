@@ -2,6 +2,21 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
 
+export async function GET() {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken) return NextResponse.json({ ok: false, error: 'Bot token is not configured.' }, { status: 503 });
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, { cache: 'no-store' });
+    const result = await response.json() as { ok?: boolean; result?: { username?: string }; description?: string };
+    if (!response.ok || !result.ok || !result.result?.username) {
+      return NextResponse.json({ ok: false, error: 'Telegram rejected the configured bot token.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+    }
+    return NextResponse.json({ ok: true, botUsername: `@${result.result.username}` }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Could not reach Telegram.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+  }
+}
+
 export async function POST(request: Request) {
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
   if (!botToken) return NextResponse.json({ error: 'Telegram auth is not configured.' }, { status: 503 });
