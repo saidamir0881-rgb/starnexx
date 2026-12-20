@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { balances } from '@/lib/server/orders';
+import { getBalance } from '@/lib/server/orders';
 import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
 
 export async function GET(request: Request) {
@@ -8,5 +8,5 @@ export async function GET(request: Request) {
   if (!token || !initData) return NextResponse.json({ error: 'Telegram authentication required' }, { status: 401 });
   const user = verifyTelegramInitData(initData, token);
   if (!user) return NextResponse.json({ error: 'Telegram user could not be verified' }, { status: 401 });
-  return NextResponse.json({ balance: balances.get(String(user.id)) || 0 });
+  return NextResponse.json({ balance: await getBalance(String(user.id)) });
 }

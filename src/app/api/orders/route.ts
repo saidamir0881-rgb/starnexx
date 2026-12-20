@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { MockPaymentProvider } from '@/lib/server/providers/payment';
 import { MockStarsProvider } from '@/lib/server/providers/stars';
-import { createUniquePaymentAmount, orders, saveOrders } from '@/lib/server/orders';
+import { createPendingOrder } from '@/lib/server/orders';
 import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
 import { calculateStarsPrice, MAX_STARS, MIN_STARS, PRICE_PER_STAR } from '../../../../shared/pricing';
 
@@ -28,12 +28,13 @@ export async function POST(request: Request) {
   const id = randomUUID();
   const unitPrice = PRICE_PER_STAR;
   const total = calculateStarsPrice(quantity);
-  let paymentAmount: number;
-  try { paymentAmount = createUniquePaymentAmount(total); }
-  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Could not assign a unique payment amount' }, { status: 409 }); }
-  const order = { id, userId: String(telegramUser.id), kind: 'stars' as const, username: username.replace(/^@/, ''), quantity, unitPrice, total, paymentAmount, paymentStatus: 'pending' as const, deliveryStatus: 'pending', createdAt: new Date().toISOString() };
-  orders.set(id, order);
-  saveOrders();
-  const payment = await payments.createPayment({ orderId: id, amount: paymentAmount });
+  let order;
+  try {
+    order = await createPendingOrder({ id, userId: String(telegramUser.id), kind: 'stars', username: username.replace(/^@/, ''), quantity, unitPrice, total, paymentStatus: 'pending', deliveryStatus: 'pending', createdAt: new Date().toISOString() });
+  } catch (error) {
+    console.error('Could not persist Stars order:', error instanceof Error ? error.message : 'unknown error');
+    return NextResponse.json({ error: 'Buyurtmani saqlab bo‘lmadi. Qayta urinib ko‘ring.' }, { status: 503 });
+  }
+  const payment = await payments.createPayment({ orderId: id, amount: order.paymentAmount });
   return NextResponse.json({ order, payment, mock: true }, { status: 201 });
 }

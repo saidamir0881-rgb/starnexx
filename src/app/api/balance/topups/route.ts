@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { balances, createUniquePaymentAmount, orders, saveOrders } from '@/lib/server/orders';
+import { createPendingOrder, getBalance } from '@/lib/server/orders';
 import { checkTelegramInitData } from '@/lib/server/telegram-auth';
 
 export async function POST(request: Request) {
@@ -15,15 +15,15 @@ export async function POST(request: Request) {
   const card = process.env.NEXT_PUBLIC_HUMO_PAYMENT_CARD || '';
   const digits = card.replace(/\D/g, '');
   if (!/^[\d\s-]{16,23}$/.test(card) || digits.length < 16 || digits.length > 19) return NextResponse.json({ error: 'HUMO receiving card is not configured' }, { status: 503 });
-  const id = randomUUID();
-  let paymentAmount: number;
-  try { paymentAmount = createUniquePaymentAmount(input.data.amount); }
-  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unique payment amount unavailable' }, { status: 409 }); }
-  const order = { id, userId: String(user.id), kind: 'balance' as const, username: user.username || '', quantity: 0, unitPrice: 1, total: input.data.amount, paymentAmount, paymentStatus: 'pending' as const, deliveryStatus: 'pending', createdAt: new Date().toISOString() };
-  orders.set(id, order);
-  try { saveOrders(); } catch (error) { orders.delete(id); throw error; }
+  let order;
+  try {
+    order = await createPendingOrder({ id: randomUUID(), userId: String(user.id), kind: 'balance', username: user.username || '', quantity: 0, unitPrice: 1, total: input.data.amount, paymentStatus: 'pending', deliveryStatus: 'pending', createdAt: new Date().toISOString() });
+  } catch (error) {
+    console.error('Could not persist balance top-up:', error instanceof Error ? error.message : 'unknown error');
+    return NextResponse.json({ error: 'To‘lov buyurtmasini saqlab bo‘lmadi. Qayta urinib ko‘ring.' }, { status: 503 });
+  }
   const clickUrl = process.env.CLICK_MERCHANT_ID && process.env.CLICK_SERVICE_ID
-    ? `https://my.click.uz/services/pay/?service_id=${encodeURIComponent(process.env.CLICK_SERVICE_ID)}&merchant_id=${encodeURIComponent(process.env.CLICK_MERCHANT_ID)}&amount=${paymentAmount}.00&transaction_param=${encodeURIComponent(id)}&card_type=humo`
+    ? `https://my.click.uz/services/pay/?service_id=${encodeURIComponent(process.env.CLICK_SERVICE_ID)}&merchant_id=${encodeURIComponent(process.env.CLICK_MERCHANT_ID)}&amount=${order.paymentAmount}.00&transaction_param=${encodeURIComponent(order.id)}&card_type=humo`
     : null;
-  return NextResponse.json({ order, balance: balances.get(String(user.id)) || 0, card, cardName: process.env.NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME || '', clickUrl }, { status: 201 });
+  return NextResponse.json({ order, balance: await getBalance(String(user.id)), card, cardName: process.env.NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME || '', clickUrl }, { status: 201 });
 }

@@ -1,4 +1,4 @@
-import { balances, creditUserBalance, orders, saveOrders } from '@/lib/server/orders';
+import { confirmPaymentAmount } from '@/lib/server/orders';
 
 type TelegramMessage = {
   text?: string;
@@ -64,20 +64,9 @@ async function handleHumoBusinessMessage(token: string, message: BusinessMessage
   const amount = parseHumoCredit(message.text || message.caption || '');
   if (amount === null) return;
 
-  const order = [...orders.values()].find(item => item.paymentStatus === 'pending' && item.paymentAmount === amount && message.date * 1000 >= Date.parse(item.createdAt) - 60_000);
-  if (!order) return;
-
-  const previousBalance = order.kind === 'balance' ? balances.get(order.userId) || 0 : 0;
-  order.paymentStatus = 'confirmed';
-  if (order.kind === 'balance') creditUserBalance(order.userId, order.total);
-  try { saveOrders(); }
-  catch (error) {
-    order.paymentStatus = 'pending';
-    if (order.kind === 'balance') {
-      balances.set(order.userId, previousBalance);
-    }
-    throw error;
-  }
+  const confirmation = await confirmPaymentAmount(amount, message.date * 1000 - 60_000);
+  if (!confirmation) return;
+  const { order } = confirmation;
   try {
     const buyerChatId = Number(order.userId);
     if (Number.isSafeInteger(buyerChatId)) {
