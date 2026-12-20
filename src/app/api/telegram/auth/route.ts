@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
+import { checkTelegramInitData } from '@/lib/server/telegram-auth';
 
 export async function GET() {
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -22,8 +22,9 @@ export async function POST(request: Request) {
   if (!botToken) return NextResponse.json({ error: 'Telegram auth is not configured.' }, { status: 503 });
   const input = z.object({ initData: z.string().min(1).max(8192) }).safeParse(await request.json().catch(() => null));
   if (!input.success) return NextResponse.json({ error: 'Missing Telegram initData' }, { status: 400 });
-  const user = verifyTelegramInitData(input.data.initData, botToken);
-  if (!user) return NextResponse.json({ error: 'Invalid or expired Telegram initData' }, { status: 401 });
+  const telegramCheck = checkTelegramInitData(input.data.initData, botToken);
+  const user = telegramCheck.user;
+  if (!user) return NextResponse.json({ error: 'Invalid or expired Telegram initData', reason: telegramCheck.reason }, { status: 401 });
   let username = user.username ?? null;
   let photoUrl = user.photo_url ?? null;
   try {

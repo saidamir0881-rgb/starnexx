@@ -168,7 +168,7 @@ export default function Home() {
     try {
       const response = await fetch('/api/balance/topups', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData, amount }) });
       const data = await response.json();
-      if (!response.ok || !data?.order?.id) throw new Error(data?.error || 'To‘lov buyurtmasini yaratib bo‘lmadi.');
+      if (!response.ok || !data?.order?.id) throw new Error(data?.reason ? `${data.error || 'To‘lov buyurtmasini yaratib bo‘lmadi.'} (${data.reason})` : data?.error || 'To‘lov buyurtmasini yaratib bo‘lmadi.');
       const order: Order = { id: data.order.id, kind: 'balance', username: '', quantity: 0, total: data.order.total, paymentAmount: data.order.paymentAmount, paymentStatus: 'pending', status: 'To‘lov kutilmoqda', date: new Date(data.order.createdAt).toLocaleString('uz-UZ') };
       const next = [order, ...orders]; setOrders(next); localStorage.setItem('starnex-orders', JSON.stringify(next));
       setTopupOrder({ ...order, card: data.card, cardName: data.cardName || '', clickUrl: data.clickUrl }); setTopupStep(2);
