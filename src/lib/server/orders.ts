@@ -1,7 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getStore } from '@netlify/blobs';
 
 export type Order = {
   id: string;
@@ -28,18 +27,36 @@ const onNetlify = process.env.NETLIFY === 'true'
   || Boolean(process.env.URL?.includes('.netlify.app'));
 const emptyState = (): State => ({ orders: [], balances: [] });
 
-function getBlobStore() {
-  return onNetlify ? getStore('starnexx-payment-state', { consistency: 'strong' }) : null;
+async function remote<T>(operation: string, args: Record<string, unknown> = {}): Promise<T> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const baseUrl = process.env.URL?.startsWith('http') ? process.env.URL : `https://${process.env.SITE_NAME || 'starnexx'}.netlify.app`;
+  if (!token) throw new Error('Payment storage internal authentication is not configured.');
+  const response = await fetch(`${baseUrl}/.netlify/functions/payment-state`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-starnexx-internal': token },
+    body: JSON.stringify({ operation, args }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(25_000),
+  });
+  const result = await response.json().catch(() => ({})) as { result?: T; error?: string };
+  if (!response.ok) throw new Error(result.error || `Payment storage failed (${response.status}).`);
+  return result.result as T;
 }
 
 export async function getStorageStatus() {
+  if (onNetlify) {
+    try {
+      await remote<boolean>('health');
+      return { backend: 'netlify-blobs', available: true as const };
+    } catch (error) {
+      return { backend: 'netlify-blobs', available: false as const, reason: error instanceof Error ? `${error.name}: ${error.message}` : 'Unknown storage error' };
+    }
+  }
   try {
-    const blobStore = getBlobStore();
-    if (!blobStore) return { backend: 'local', available: true as const };
-    await blobStore.get('state', { type: 'json', consistency: 'strong' });
-    return { backend: 'netlify-blobs', available: true as const };
-  } catch (error) {
-    return { backend: 'netlify-blobs', available: false as const, reason: error instanceof Error ? `${error.name}: ${error.message}` : 'Unknown storage error' };
+    readLocalState();
+    return { backend: 'local', available: true as const };
+  } catch {
+    return { backend: 'local', available: false as const, reason: 'Local payment storage is unavailable.' };
   }
 }
 
@@ -63,32 +80,16 @@ function writeLocalState(state: State) {
 }
 
 async function readState(): Promise<State> {
-  const blobStore = getBlobStore();
-  if (!blobStore) return readLocalState();
-  const saved = await blobStore.get('state', { type: 'json', consistency: 'strong' }) as State | null;
-  return saved || emptyState();
+  if (onNetlify) return remote<State>('read');
+  return readLocalState();
 }
 
 async function updateState<T>(update: (state: State) => T): Promise<T> {
-  const blobStore = getBlobStore();
-  if (!blobStore) {
-    const state = readLocalState();
-    const result = update(state);
-    writeLocalState(state);
-    return result;
-  }
-
-  for (let attempt = 0; attempt < 12; attempt += 1) {
-    const current = await blobStore.getWithMetadata('state', { type: 'json', consistency: 'strong' });
-    const state = current?.data || emptyState();
-    const result = update(state);
-    const saved = current?.etag
-      ? await blobStore.setJSON('state', state, { onlyIfMatch: current.etag })
-      : await blobStore.setJSON('state', state, { onlyIfNew: true });
-    if (saved.modified) return result;
-    await new Promise(resolve => setTimeout(resolve, randomInt(5, 30) * (attempt + 1)));
-  }
-  throw new Error('Payment storage is busy. Please retry.');
+  if (onNetlify) throw new Error('Remote state updates must use an explicit storage operation.');
+  const state = readLocalState();
+  const result = update(state);
+  writeLocalState(state);
+  return result;
 }
 
 function createUniquePaymentAmount(total: number, state: State) {
@@ -103,6 +104,7 @@ function createUniquePaymentAmount(total: number, state: State) {
 }
 
 export async function createPendingOrder(order: NewOrder): Promise<Order> {
+  if (onNetlify) return remote<Order>('create-order', { order });
   return updateState(state => {
     const created = { ...order, paymentAmount: createUniquePaymentAmount(order.total, state) };
     state.orders.push(created);
@@ -111,16 +113,19 @@ export async function createPendingOrder(order: NewOrder): Promise<Order> {
 }
 
 export async function getOrder(id: string): Promise<Order | null> {
+  if (onNetlify) return remote<Order | null>('get-order', { id });
   const state = await readState();
   return state.orders.find(order => order.id === id) || null;
 }
 
 export async function getBalance(userId: string): Promise<number> {
+  if (onNetlify) return remote<number>('get-balance', { userId });
   const state = await readState();
   return new Map(state.balances).get(userId) || 0;
 }
 
 export async function confirmPaymentAmount(amount: number, minimumCreatedAt: number) {
+  if (onNetlify) return remote<{ order: Order; balance?: number } | null>('confirm-payment', { amount, minimumCreatedAt });
   return updateState(state => {
     const order = state.orders.find(item => item.paymentStatus === 'pending' && item.paymentAmount === amount && Date.parse(item.createdAt) >= minimumCreatedAt);
     if (!order) return null;
