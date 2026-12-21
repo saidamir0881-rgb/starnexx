@@ -20,7 +20,16 @@ type BusinessMessage = TelegramMessage & {
 export type TelegramUpdate = {
   update_id: number;
   message?: TelegramMessage;
-  business_connection?: { id: string; is_enabled: boolean };
+  business_connection?: {
+    id: string;
+    is_enabled: boolean;
+    rights?: {
+      can_reply?: boolean;
+      can_read_messages?: boolean;
+      can_delete_sent_messages?: boolean;
+      can_delete_all_messages?: boolean;
+    };
+  };
   business_message?: BusinessMessage;
 };
 
@@ -40,14 +49,29 @@ export async function ensureTelegramWebhook(token: string, appUrl: string, secre
   await telegramCall(token, 'setWebhook', {
     url: webhookUrl,
     secret_token: secret,
-    allowed_updates: ['message', 'business_message'],
+    allowed_updates: ['message', 'business_connection', 'business_message'],
     drop_pending_updates: false,
   });
 }
 
 export async function handleTelegramUpdate(token: string, appUrl: string, update: TelegramUpdate) {
+  if (update.business_connection) {
+    console.info('Telegram Business connection update:', {
+      updateId: update.update_id,
+      enabled: update.business_connection.is_enabled,
+      canReadMessages: update.business_connection.rights?.can_read_messages ?? null,
+      canReply: update.business_connection.rights?.can_reply ?? null,
+    });
+    return;
+  }
   if (update.business_message) {
-    console.info('Telegram business message received:', { updateId: update.update_id, messageId: update.business_message.message_id });
+    console.info('Telegram business message received:', {
+      updateId: update.update_id,
+      messageId: update.business_message.message_id,
+      businessConnectionPresent: Boolean(update.business_message.business_connection_id),
+      senderIsBot: Boolean(update.business_message.from?.is_bot),
+      senderUsername: update.business_message.from?.username || null,
+    });
     await handleHumoBusinessMessage(token, update.business_message);
     return;
   }

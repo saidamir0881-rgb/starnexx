@@ -22,6 +22,7 @@ export async function GET() {
       webhook: {
         registered: Boolean(webhook.result?.url),
         correctPath: /\/api\/telegram\/webhook$/.test(webhook.result?.url || ''),
+        receivesBusinessConnections: updates.includes('business_connection'),
         receivesBusinessMessages: updates.includes('business_message'),
         receivesCommands: updates.includes('message'),
         pendingUpdateCount: webhook.result?.pending_update_count ?? null,
