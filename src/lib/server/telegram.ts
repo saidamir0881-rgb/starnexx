@@ -1,9 +1,13 @@
 import { confirmPaymentAmount } from '@/lib/server/orders';
 
 type TelegramMessage = {
+  message_id: number;
+  date: number;
   text?: string;
-  chat: { id: number };
-  from?: { is_bot?: boolean; username?: string; first_name?: string };
+  caption?: string;
+  chat: { id: number; type?: string };
+  from?: { id: number; is_bot?: boolean; username?: string; first_name?: string };
+  forward_origin?: { type: string; date: number; sender_user?: { id: number; is_bot?: boolean; username?: string } };
 };
 
 type BusinessMessage = TelegramMessage & {
@@ -47,6 +51,10 @@ export async function handleTelegramUpdate(token: string, appUrl: string, update
     await handleHumoBusinessMessage(token, update.business_message);
     return;
   }
+  if (update.message?.forward_origin) {
+    await handleForwardedHumoMessage(token, update.message);
+    return;
+  }
   const text = update.message?.text?.trim() || '';
   if (!update.message || !/^\/(start|help|buy)(?:@\w+)?(?:\s|$)/i.test(text)) return;
   const sender = update.message.from;
@@ -55,6 +63,37 @@ export async function handleTelegramUpdate(token: string, appUrl: string, update
     chat_id: update.message.chat.id,
     text: `Salom, ${name}! STARNEX botiga xush kelibsiz. Do‘konni ochish uchun tugmani bosing.\n\nEslatma: haqiqiy to‘lov va Stars yetkazib berish hozircha ulanmagan.`,
     reply_markup: { inline_keyboard: [[{ text: '⭐ Botni ochish', web_app: { url: appUrl } }]] },
+  });
+}
+
+async function handleForwardedHumoMessage(token: string, message: TelegramMessage) {
+  const origin = message.forward_origin;
+  const from = message.from;
+  if (message.chat.type !== 'private' || !from || message.chat.id !== from.id) {
+    console.info('Forwarded payment receipt ignored: not a private message from the same user.');
+    return;
+  }
+  if (origin?.type !== 'user' || !origin.sender_user?.is_bot || origin.sender_user.username?.toLowerCase() !== 'humocardbot') {
+    await telegramCall(token, 'sendMessage', { chat_id: message.chat.id, text: 'Bu xabar @HUMOcardbot’dan forward qilinmagan. Humo kirim xabarining o‘zini forward qiling.' });
+    return;
+  }
+  const amount = parseHumoCredit(message.text || message.caption || '');
+  if (amount === null) {
+    await telegramCall(token, 'sendMessage', { chat_id: message.chat.id, text: 'Humo xabaridagi to‘lov summasini o‘qiy olmadim. Asl @HUMOcardbot xabarini forward qiling.' });
+    return;
+  }
+  const confirmation = await confirmPaymentAmount(amount, origin.date * 1000 - 60_000, String(from.id));
+  if (!confirmation) {
+    await telegramCall(token, 'sendMessage', { chat_id: message.chat.id, text: 'Bu summaga mos, sizga tegishli kutilayotgan buyurtma topilmadi. Mini App’da ko‘rsatilgan summani tekshiring.' });
+    return;
+  }
+  const { order } = confirmation;
+  console.info('Forwarded HUMO payment matched and confirmed:', { orderId: order.id, kind: order.kind });
+  await telegramCall(token, 'sendMessage', {
+    chat_id: message.chat.id,
+    text: order.kind === 'balance'
+      ? `🎉 To‘lov tasdiqlandi! Balansingizga ${order.total.toLocaleString('uz-UZ')} so‘m qo‘shildi.`
+      : `✅ To‘lov tasdiqlandi! ${amount.toLocaleString('uz-UZ')} so‘m tushdi. ${order.quantity} ⭐ buyurtmangiz qabul qilindi.`,
   });
 }
 

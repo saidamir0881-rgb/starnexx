@@ -124,10 +124,10 @@ export async function getBalance(userId: string): Promise<number> {
   return new Map(state.balances).get(userId) || 0;
 }
 
-export async function confirmPaymentAmount(amount: number, minimumCreatedAt: number) {
-  if (onNetlify) return remote<{ order: Order; balance?: number } | null>('confirm-payment', { amount, minimumCreatedAt });
+export async function confirmPaymentAmount(amount: number, minimumCreatedAt: number, userId?: string) {
+  if (onNetlify) return remote<{ order: Order; balance?: number } | null>('confirm-payment', { amount, minimumCreatedAt, userId });
   return updateState(state => {
-    const order = state.orders.find(item => item.paymentStatus === 'pending' && item.paymentAmount === amount && Date.parse(item.createdAt) >= minimumCreatedAt);
+    const order = state.orders.find(item => item.paymentStatus === 'pending' && item.paymentAmount === amount && Date.parse(item.createdAt) >= minimumCreatedAt && (!userId || item.userId === userId));
     if (!order) return null;
     order.paymentStatus = 'confirmed';
     let balance: number | undefined;

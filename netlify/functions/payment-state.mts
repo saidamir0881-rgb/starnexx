@@ -93,9 +93,10 @@ export default async function handler(request: Request): Promise<Response> {
       case 'confirm-payment': {
         const amount = Number(args.amount);
         const minimumCreatedAt = Number(args.minimumCreatedAt);
+        const userId = typeof args.userId === 'string' ? args.userId : undefined;
         if (!Number.isSafeInteger(amount) || !Number.isFinite(minimumCreatedAt)) throw new Error('Invalid payment confirmation.');
         result = await updateState(store, state => {
-          const order = state.orders.find(item => item.paymentStatus === 'pending' && item.paymentAmount === amount && Date.parse(item.createdAt) >= minimumCreatedAt);
+          const order = state.orders.find(item => item.paymentStatus === 'pending' && item.paymentAmount === amount && Date.parse(item.createdAt) >= minimumCreatedAt && (!userId || item.userId === userId));
           if (!order) return null;
           order.paymentStatus = 'confirmed';
           let balance: number | undefined;
