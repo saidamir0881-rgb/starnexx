@@ -43,6 +43,7 @@ export async function ensureTelegramWebhook(token: string, appUrl: string, secre
 
 export async function handleTelegramUpdate(token: string, appUrl: string, update: TelegramUpdate) {
   if (update.business_message) {
+    console.info('Telegram business message received:', { updateId: update.update_id, messageId: update.business_message.message_id });
     await handleHumoBusinessMessage(token, update.business_message);
     return;
   }
@@ -71,13 +72,27 @@ function parseHumoCredit(text: string) {
 }
 
 async function handleHumoBusinessMessage(token: string, message: BusinessMessage) {
-  if (!message.business_connection_id || !message.from?.is_bot || message.from.username?.toLowerCase() !== 'humocardbot') return;
+  if (!message.business_connection_id) {
+    console.info('HUMO payment message ignored: business connection is missing.');
+    return;
+  }
+  if (!message.from?.is_bot || message.from.username?.toLowerCase() !== 'humocardbot') {
+    console.info('Business message ignored: sender is not @HUMOcardbot.', { senderIsBot: Boolean(message.from?.is_bot), senderUsername: message.from?.username || null });
+    return;
+  }
   const amount = parseHumoCredit(message.text || message.caption || '');
-  if (amount === null) return;
+  if (amount === null) {
+    console.info('HUMO payment message ignored: notification format did not match.');
+    return;
+  }
 
   const confirmation = await confirmPaymentAmount(amount, message.date * 1000 - 60_000);
-  if (!confirmation) return;
+  if (!confirmation) {
+    console.info('HUMO payment message received, but no pending order matched its amount and time.');
+    return;
+  }
   const { order } = confirmation;
+  console.info('HUMO payment matched and confirmed:', { orderId: order.id, kind: order.kind });
   try {
     const buyerChatId = Number(order.userId);
     if (Number.isSafeInteger(buyerChatId)) {

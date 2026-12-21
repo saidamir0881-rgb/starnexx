@@ -13,7 +13,9 @@ export async function POST(request: Request) {
   const appUrl = process.env.TELEGRAM_WEB_APP_URL;
   if (!appUrl) return NextResponse.json({ error: 'Telegram Mini App URL is not configured' }, { status: 503 });
   try {
-    await handleTelegramUpdate(token, appUrl, await request.json() as TelegramUpdate);
+    const update = await request.json() as TelegramUpdate;
+    console.info('Telegram webhook update:', { updateId: update.update_id, kind: update.business_message ? 'business_message' : update.message ? 'message' : update.business_connection ? 'business_connection' : 'other' });
+    await handleTelegramUpdate(token, appUrl, update);
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error('Telegram webhook handler failed:', error instanceof Error ? error.message : error);
