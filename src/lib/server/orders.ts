@@ -19,7 +19,7 @@ export type Order = {
 type State = { orders: Order[]; balances: Array<[string, number]> };
 type NewOrder = Omit<Order, 'paymentAmount'>;
 
-const dataDir = join(process.cwd(), '.local-data');
+const dataDir = process.env.STARNEX_DATA_DIR?.trim() || join(process.cwd(), '.local-data');
 const ordersPath = join(dataDir, 'orders.json');
 const onNetlify = process.env.NETLIFY === 'true'
   || Boolean(process.env.NETLIFY_SITE_ID)
