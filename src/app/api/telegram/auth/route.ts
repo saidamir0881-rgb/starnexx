@@ -6,12 +6,29 @@ export async function GET() {
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!botToken) return NextResponse.json({ ok: false, error: 'Bot token is not configured.' }, { status: 503 });
   try {
-    const response = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, { cache: 'no-store' });
-    const result = await response.json() as { ok?: boolean; result?: { username?: string }; description?: string };
-    if (!response.ok || !result.ok || !result.result?.username) {
+    const [meResponse, webhookResponse] = await Promise.all([
+      fetch(`https://api.telegram.org/bot${botToken}/getMe`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+      fetch(`https://api.telegram.org/bot${botToken}/getWebhookInfo`, { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+    ]);
+    const result = await meResponse.json() as { ok?: boolean; result?: { username?: string } };
+    const webhook = await webhookResponse.json() as { ok?: boolean; result?: { url?: string; allowed_updates?: string[]; pending_update_count?: number; last_error_date?: number; last_error_message?: string } };
+    if (!meResponse.ok || !result.ok || !result.result?.username) {
       return NextResponse.json({ ok: false, error: 'Telegram rejected the configured bot token.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
     }
-    return NextResponse.json({ ok: true, botUsername: `@${result.result.username}` }, { headers: { 'Cache-Control': 'no-store' } });
+    const updates = webhook.result?.allowed_updates || [];
+    return NextResponse.json({
+      ok: true,
+      botUsername: `@${result.result.username}`,
+      webhook: {
+        registered: Boolean(webhook.result?.url),
+        correctPath: /\/api\/telegram\/webhook$/.test(webhook.result?.url || ''),
+        receivesBusinessMessages: updates.includes('business_message'),
+        receivesCommands: updates.includes('message'),
+        pendingUpdateCount: webhook.result?.pending_update_count ?? null,
+        lastErrorDate: webhook.result?.last_error_date ?? null,
+        lastErrorMessage: webhook.result?.last_error_message ?? null,
+      },
+    }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ ok: false, error: 'Could not reach Telegram.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
   }
