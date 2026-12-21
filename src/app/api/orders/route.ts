@@ -5,6 +5,7 @@ import { MockPaymentProvider } from '@/lib/server/providers/payment';
 import { MockStarsProvider } from '@/lib/server/providers/stars';
 import { createPendingOrder } from '@/lib/server/orders';
 import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
+import { ensureTelegramWebhook } from '@/lib/server/telegram';
 import { calculateStarsPrice, MAX_STARS, MIN_STARS, PRICE_PER_STAR } from '../../../../shared/pricing';
 
 const payments = new MockPaymentProvider();
@@ -16,8 +17,17 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: 'Invalid order input', details: parsed.error.flatten() }, { status: 400 });
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!botToken) return NextResponse.json({ error: 'Telegram authentication is not configured' }, { status: 503 });
+  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  const appUrl = process.env.TELEGRAM_WEB_APP_URL?.trim();
+  if (!webhookSecret || !appUrl) return NextResponse.json({ error: 'Telegram payment confirmation is not configured on the server' }, { status: 503 });
   const telegramUser = verifyTelegramInitData(parsed.data.initData, botToken);
   if (!telegramUser) return NextResponse.json({ error: 'Telegram user could not be verified' }, { status: 401 });
+  try {
+    await ensureTelegramWebhook(botToken, appUrl, webhookSecret);
+  } catch (error) {
+    console.error('Could not configure Telegram payment webhook:', error instanceof Error ? error.message : 'Unknown error');
+    return NextResponse.json({ error: 'Telegram to‘lov xabarlari webhook’ga ulanmagan. Sozlamalarni tekshiring va qayta urinib ko‘ring.' }, { status: 503 });
+  }
   const paymentCard = process.env.NEXT_PUBLIC_HUMO_PAYMENT_CARD || '';
   const cardDigits = paymentCard.replace(/\D/g, '');
   if (!/^[\d\s-]{16,23}$/.test(paymentCard) || cardDigits.length < 16 || cardDigits.length > 19) {

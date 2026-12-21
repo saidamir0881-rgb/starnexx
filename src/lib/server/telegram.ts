@@ -30,6 +30,17 @@ async function telegramCall(token: string, method: string, body: unknown) {
   if (!response.ok || !result.ok) throw new Error(result.description || `Telegram ${method} failed`);
 }
 
+export async function ensureTelegramWebhook(token: string, appUrl: string, secret: string) {
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) throw new Error('Telegram webhook secret must use 1–256 letters, numbers, underscores, or hyphens.');
+  const webhookUrl = new URL('/api/telegram/webhook', appUrl).toString();
+  await telegramCall(token, 'setWebhook', {
+    url: webhookUrl,
+    secret_token: secret,
+    allowed_updates: ['message', 'business_message'],
+    drop_pending_updates: false,
+  });
+}
+
 export async function handleTelegramUpdate(token: string, appUrl: string, update: TelegramUpdate) {
   if (update.business_message) {
     await handleHumoBusinessMessage(token, update.business_message);
