@@ -1,0 +1,33 @@
+type TelegramWebApp = {
+  initData?: string;
+  initDataUnsafe?: { user?: { id: number; username?: string; first_name?: string; photo_url?: string } };
+  ready?: () => void; expand?: () => void;
+  openTelegramLink?: (url: string) => void;
+  HapticFeedback?: { selectionChanged?: () => void };
+  BackButton?: { show?: () => void; hide?: () => void; onClick?: (fn: () => void) => void; offClick?: (fn: () => void) => void };
+};
+declare global { interface Window { Telegram?: { WebApp?: TelegramWebApp } } }
+
+export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
+export type Order = {
+  id: string; userId: number; kind: 'stars' | 'balance'; method: 'card' | 'balance'; recipient: string; quantity: number;
+  total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null;
+};
+export const money = (n: number) => `${n.toLocaleString('ru-RU')} so'm`;
+export const formatDate = (value: string) => new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+export function statusLabel(order: Order) {
+  if (order.status === 'awaiting_payment') return order.claimedAt ? 'To‘lov tekshirilmoqda' : 'To‘lov kutilmoqda';
+  if (order.status === 'completed') return order.kind === 'balance' ? 'Balansga tushdi' : 'Yetkazildi';
+  return { paid: 'Yetkazilmoqda', expired: 'Muddati tugadi', cancelled: 'Bekor qilindi', refunded: 'Balansga qaytarildi' }[order.status];
+}
+
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'x-telegram-init-data': window.Telegram?.WebApp?.initData || '', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => { throw new Error('Internet aloqasini tekshiring.'); });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || 'Server javob bermadi. Qayta urinib ko‘ring.');
+  return data as T;
+}

@@ -1,9 +1,15 @@
 import { NextResponse } from 'next/server';
-import { getStorageStatus } from '@/lib/server/orders';
+import { getDb, transaction } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const storage = await getStorageStatus();
-  return NextResponse.json({ ok: storage.available, app: process.env.NEXT_PUBLIC_APP_NAME || 'STARNEX', storage }, { status: storage.available ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });
+  const headers = { 'Cache-Control': 'no-store' };
+  try {
+    await transaction(q => q('select 1'));
+    return NextResponse.json({ ok: true, storage: (await getDb()).backend }, { headers });
+  } catch (error) {
+    console.error('Health check failed:', error instanceof Error ? error.message : error);
+    return NextResponse.json({ ok: false }, { status: 503, headers });
+  }
 }

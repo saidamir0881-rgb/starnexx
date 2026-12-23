@@ -1,18 +1,19 @@
-import { NextResponse } from 'next/server';
-import { getOrder } from '@/lib/server/orders';
-import { verifyTelegramInitData } from '@/lib/server/telegram-auth';
+import { z } from 'zod';
+import { requireUser, respond } from '@/lib/server/http';
+import { cancelOrder, claimOrder, UserError } from '@/lib/server/store';
+import { announceClaim } from '@/lib/server/telegram';
 
-export const dynamic = 'force-dynamic';
-
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const initData = _request.headers.get('x-telegram-init-data');
-  if (!botToken || !initData) return NextResponse.json({ error: 'Telegram authentication required' }, { status: 401 });
-  const telegramUser = verifyTelegramInitData(initData, botToken);
-  if (!telegramUser) return NextResponse.json({ error: 'Telegram user could not be verified' }, { status: 401 });
-  const order = await getOrder(id);
-  if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
-  if (order.userId !== String(telegramUser.id)) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
-  return NextResponse.json({ order });
+export function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  return respond(async () => {
+    const user = requireUser(request);
+    const input = z.object({ id: z.string().uuid(), action: z.enum(['claim', 'cancel']) })
+      .safeParse({ ...await request.json().catch(() => null), id: (await params).id });
+    if (!input.success) throw new UserError('So‘rov noto‘g‘ri', 400);
+    if (input.data.action === 'cancel') await cancelOrder(user.id, input.data.id);
+    else {
+      const order = await claimOrder(user.id, input.data.id);
+      if (order) await announceClaim(order);
+    }
+    return { ok: true };
+  });
 }

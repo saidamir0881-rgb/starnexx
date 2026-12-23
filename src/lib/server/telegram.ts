@@ -1,189 +1,171 @@
-import { confirmPaymentAmount } from '@/lib/server/orders';
+import { getConfig, type AppConfig } from './config';
+import { completeOrder, confirmByReceipt, confirmManually, recordNotice, UserError, type Order } from './store';
 
+type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
 type TelegramMessage = {
   message_id: number;
   date: number;
   text?: string;
   caption?: string;
   chat: { id: number; type?: string };
-  from?: { id: number; is_bot?: boolean; username?: string; first_name?: string };
-  forward_origin?: { type: string; date: number; sender_user?: { id: number; is_bot?: boolean; username?: string } };
-};
-
-type BusinessMessage = TelegramMessage & {
-  message_id: number;
-  date: number;
+  from?: TelegramUser;
+  forward_origin?: { type: string; date: number; sender_user?: TelegramUser };
   business_connection_id?: string;
-  caption?: string;
 };
-
 export type TelegramUpdate = {
   update_id: number;
   message?: TelegramMessage;
-  business_connection?: {
-    id: string;
-    is_enabled: boolean;
-    rights?: {
-      can_reply?: boolean;
-      can_read_messages?: boolean;
-      can_delete_sent_messages?: boolean;
-      can_delete_all_messages?: boolean;
-    };
-  };
-  business_message?: BusinessMessage;
+  business_message?: TelegramMessage;
+  edited_business_message?: TelegramMessage;
+  business_connection?: { id: string; user: TelegramUser; is_enabled: boolean };
+  callback_query?: { id: string; from: TelegramUser; data?: string; message?: { message_id: number; chat: { id: number } } };
 };
 
-async function telegramCall(token: string, method: string, body: unknown) {
-  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
+const isHumoBot = (user?: TelegramUser) => Boolean(user?.is_bot && user.username?.toLowerCase() === 'humocardbot');
+
+export async function telegramCall<T = unknown>(method: string, body: unknown): Promise<T> {
+  const base = process.env.TELEGRAM_API_URL?.trim() || 'https://api.telegram.org';
+  const response = await fetch(`${base}/bot${getConfig().botToken}/${method}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(10_000),
   });
-  const result = await response.json() as { ok: boolean; description?: string };
+  const result = await response.json() as { ok: boolean; result: T; description?: string };
   if (!response.ok || !result.ok) throw new Error(result.description || `Telegram ${method} failed`);
+  return result.result;
 }
 
-export async function ensureTelegramWebhook(token: string, appUrl: string, secret: string) {
-  if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) throw new Error('Telegram webhook secret must use 1–256 letters, numbers, underscores, or hyphens.');
-  const webhookUrl = new URL('/api/telegram/webhook', appUrl).toString();
-  await telegramCall(token, 'setWebhook', {
-    url: webhookUrl,
-    secret_token: secret,
-    allowed_updates: ['message', 'business_connection', 'business_message'],
-    drop_pending_updates: false,
-  });
+let registeredWebhook = '';
+/** Registers the webhook once per server start and setting. */
+export async function ensureTelegramWebhook(config: AppConfig) {
+  const url = new URL('/api/telegram/webhook', config.appUrl).toString();
+  const key = `${url} ${config.webhookSecret}`;
+  if (registeredWebhook === key) return;
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(config.webhookSecret)) throw new Error('Telegram webhook secret must use 1–256 letters, numbers, underscores, or hyphens.');
+  await telegramCall('setWebhook', { url, secret_token: config.webhookSecret, allowed_updates: ['message', 'business_connection', 'business_message', 'edited_business_message', 'callback_query'] });
+  registeredWebhook = key;
 }
 
-export async function handleTelegramUpdate(token: string, appUrl: string, update: TelegramUpdate) {
-  if (update.business_connection) {
-    console.info('Telegram Business connection update:', {
-      updateId: update.update_id,
-      enabled: update.business_connection.is_enabled,
-      canReadMessages: update.business_connection.rights?.can_read_messages ?? null,
-      canReply: update.business_connection.rights?.can_reply ?? null,
-    });
-    return;
+/** Messages are sent after the database is saved, so a failed message must not undo or repeat the work. */
+async function notify(chatId: number, text: string, buttons?: unknown[][]) {
+  try {
+    await telegramCall('sendMessage', { chat_id: chatId, text, ...(buttons ? { reply_markup: { inline_keyboard: buttons } } : {}) });
+  } catch (error) {
+    console.error('Could not send a Telegram message:', error instanceof Error ? error.message : 'unknown error');
   }
-  if (update.business_message) {
-    console.info('Telegram business message received:', {
-      updateId: update.update_id,
-      messageId: update.business_message.message_id,
-      businessConnectionPresent: Boolean(update.business_message.business_connection_id),
-      senderIsBot: Boolean(update.business_message.from?.is_bot),
-      senderUsername: update.business_message.from?.username || null,
-    });
-    await handleHumoBusinessMessage(token, update.business_message);
-    return;
-  }
-  if (update.message?.forward_origin) {
-    await handleForwardedHumoMessage(token, update.message);
-    return;
-  }
-  const text = update.message?.text?.trim() || '';
-  if (!update.message || !/^\/(start|help|buy)(?:@\w+)?(?:\s|$)/i.test(text)) return;
-  const sender = update.message.from;
-  const name = sender?.username ? `@${sender.username}` : sender?.first_name || 'do‘stim';
-  await telegramCall(token, 'sendMessage', {
-    chat_id: update.message.chat.id,
-    text: `Salom, ${name}! STARNEX botiga xush kelibsiz. Do‘konni ochish uchun tugmani bosing.\n\nEslatma: haqiqiy to‘lov va Stars yetkazib berish hozircha ulanmagan.`,
-    reply_markup: { inline_keyboard: [[{ text: '⭐ Botni ochish', web_app: { url: appUrl } }]] },
-  });
+}
+const notifyAdmins = (text: string, buttons?: unknown[][]) => Promise.all(getConfig().adminIds.map(id => notify(id, text, buttons)));
+
+/** New Stars order with the money already in: someone has to deliver it. */
+export async function announcePaidOrder(order: Order) {
+  await notifyAdmins(`⭐ Yetkazish kerak\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\nStars yuborilgandan keyingina “Yetkazildi”ni bosing.`,
+    [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/stars/buy' }], [{ text: '✅ Yetkazildi', callback_data: `done:${order.id}` }]]);
 }
 
-async function handleForwardedHumoMessage(token: string, message: TelegramMessage) {
-  const origin = message.forward_origin;
-  const from = message.from;
-  if (message.chat.type !== 'private' || !from || message.chat.id !== from.id) {
-    console.info('Forwarded payment receipt ignored: not a private message from the same user.');
-    return;
-  }
-  if (origin?.type !== 'user' || !origin.sender_user?.is_bot || origin.sender_user.username?.toLowerCase() !== 'humocardbot') {
-    await telegramCall(token, 'sendMessage', { chat_id: message.chat.id, text: 'Bu xabar @HUMOcardbot’dan forward qilinmagan. Humo kirim xabarining o‘zini forward qiling.' });
-    return;
-  }
-  const amount = parseHumoCredit(message.text || message.caption || '');
-  if (amount === null) {
-    await telegramCall(token, 'sendMessage', { chat_id: message.chat.id, text: 'Humo xabaridagi to‘lov summasini o‘qiy olmadim. Asl @HUMOcardbot xabarini forward qiling.' });
-    return;
-  }
-  const confirmation = await confirmPaymentAmount(amount, origin.date * 1000 - 60_000, String(from.id));
-  if (!confirmation) {
-    await telegramCall(token, 'sendMessage', { chat_id: message.chat.id, text: 'Bu summaga mos, sizga tegishli kutilayotgan buyurtma topilmadi. Mini App’da ko‘rsatilgan summani tekshiring.' });
-    return;
-  }
-  const { order } = confirmation;
-  console.info('Forwarded HUMO payment matched and confirmed:', { orderId: order.id, kind: order.kind });
-  await telegramCall(token, 'sendMessage', {
-    chat_id: message.chat.id,
-    text: order.kind === 'balance'
-      ? `🎉 To‘lov tasdiqlandi! Balansingizga ${order.total.toLocaleString('uz-UZ')} so‘m qo‘shildi.`
-      : `✅ To‘lov tasdiqlandi! ${amount.toLocaleString('uz-UZ')} so‘m tushdi. ${order.quantity} ⭐ buyurtmangiz qabul qilindi.`,
-  });
+export async function announceConfirmedPayment(order: Order) {
+  if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.`);
+  await notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${order.quantity} ⭐ tez orada yuboriladi.`);
+  await announcePaidOrder(order);
 }
 
-function parseHumoCredit(text: string) {
-  if (!/to['’ʻ]?ldirish/i.test(text)) return null;
-  const amountMatch = text.match(/[➕+]\s*(?:\\?\*{1,2}\s*)?([\d\s.,]+?)\s*UZS\b/i);
-  // The notification's HUMOCARD suffix is not used as receiver validation; match its transfer type and unique amount.
-  if (!amountMatch || !/HUMOCARD\b/i.test(text) || !/CLICK\s+EWALLET\s+HUMO>T/i.test(text)) return null;
+export async function announceClaim(order: Order) {
+  await notifyAdmins(`💳 Mijoz to‘ladim deyapti\n\nSumma: ${som(order.paymentAmount)}\n${order.kind === 'balance' ? 'Balans to‘ldirish' : `${order.quantity} Stars → @${order.recipient}`}\nMijoz ID: ${order.userId}\n\nHUMO kirimlaringizda aynan shu summa borligini tekshiring.`,
+    [[{ text: '✅ Pul tushgan', callback_data: `paid:${order.id}` }]]);
+}
 
-  const normalized = amountMatch[1].replace(/[\s.]/g, '');
-  const [whole, fraction = '00'] = normalized.split(',');
-  if (!/^\d+$/.test(whole) || !/^\d{2}$/.test(fraction) || Number(fraction) !== 0) return null;
+export const announceDelivery = (order: Order, cashback: number) =>
+  notify(order.userId, `🎉 ${order.quantity} ⭐ @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`);
+export const announceRefund = (order: Order) =>
+  notify(order.userId, `↩️ ${order.quantity} ⭐ buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
+export const announceBonus = (userId: number, amount: number) =>
+  notify(userId, `🏆 O‘tgan hafta top-3 xaridorlar qatoridasiz! Balansingizga ${som(amount)} bonus qo‘shildi.`);
+
+export function parseHumoCredit(text: string): number | null {
+  if (!/to['’‘ʻ`]?ldirish/i.test(text) || !/HUMOCARD\b/i.test(text)) return null;
+  const match = text.match(/[➕+]\s*(?:\\?\*{1,2}\s*)?([\d\s.,]+?)\s*UZS\b/iu);
+  if (!match) return null;
+  const [whole, fraction = '00', ...rest] = match[1].replace(/[\s.]/g, '').split(',');
+  if (rest.length || !/^\d+$/.test(whole) || !/^0{2}$/.test(fraction)) return null;
   const amount = Number(whole);
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
-async function handleHumoBusinessMessage(token: string, message: BusinessMessage) {
-  if (!message.business_connection_id) {
-    console.info('HUMO payment message ignored: business connection is missing.');
-    return;
+const connectionOwners = new Map<string, number>();
+/** Anyone can connect a bot to their own Telegram Business account, so the account must be one of the admins'. */
+async function isAdminConnection(connectionId: string) {
+  let owner = connectionOwners.get(connectionId);
+  if (owner === undefined) {
+    owner = (await telegramCall<{ user: { id: number } }>('getBusinessConnection', { business_connection_id: connectionId })).user.id;
+    connectionOwners.set(connectionId, owner);
   }
-  if (!message.from?.is_bot || message.from.username?.toLowerCase() !== 'humocardbot') {
-    console.info('Business message ignored: sender is not @HUMOcardbot.', { senderIsBot: Boolean(message.from?.is_bot), senderUsername: message.from?.username || null });
-    return;
-  }
-  const amount = parseHumoCredit(message.text || message.caption || '');
-  if (amount === null) {
-    console.info('HUMO payment message ignored: notification format did not match.');
-    return;
-  }
+  return getConfig().adminIds.includes(owner);
+}
 
-  const confirmation = await confirmPaymentAmount(amount, message.date * 1000 - 60_000);
-  if (!confirmation) {
-    console.info('HUMO payment message received, but no pending order matched its amount and time.');
-    return;
-  }
-  const { order } = confirmation;
-  console.info('HUMO payment matched and confirmed:', { orderId: order.id, kind: order.kind });
+async function handleBusinessMessage(message: TelegramMessage) {
+  if (!message.business_connection_id || !isHumoBot(message.from)) return;
+  if (!await isAdminConnection(message.business_connection_id)) return;
+  const amount = parseHumoCredit(message.text || message.caption || '');
+  const receivedAt = new Date(message.date * 1000);
+  const order = amount === null ? null : await confirmByReceipt(amount, receivedAt);
+  const result = order ? 'matched' : amount === null ? 'unreadable' : 'no_order';
+  console.info('HUMO notice received through Telegram Business:', result);
+  await recordNotice(receivedAt, result);
+  if (!order) return;
+  await announceConfirmedPayment(order);
+  if (order.kind === 'balance') await notifyAdmins(`💰 ${som(order.paymentAmount)} avtomatik tasdiqlandi. Mijoz ${order.userId} balansi to‘ldirildi.`);
+}
+
+async function handleConnection(connection: NonNullable<TelegramUpdate['business_connection']>) {
+  connectionOwners.set(connection.id, connection.user.id);
+  if (!getConfig().adminIds.includes(connection.user.id)) return;
+  await notify(connection.user.id, connection.is_enabled
+    ? '✅ Bot biznes akkauntingizga ulandi. @HUMOcardbot chati bot uchun ochiq bo‘lsa, to‘lovlar avtomatik tasdiqlanadi.'
+    : '⚠️ Bot biznes akkauntingizdan uzildi. To‘lovlar endi avtomatik tasdiqlanmaydi.');
+}
+
+async function handleForward(message: TelegramMessage) {
+  const from = message.from;
+  const origin = message.forward_origin;
+  if (!from || !origin || message.chat.id !== from.id) return;
+  // A buyer's own notice only proves that some HUMO card was credited, not that ours was.
+  if (!getConfig().adminIds.includes(from.id)) return notify(from.id, 'To‘lovni tasdiqlash uchun xabar yuborish shart emas. Ilovada buyurtmani ochib “To‘lov qildim” tugmasini bosing.');
+  if (origin.type !== 'user' || !isHumoBot(origin.sender_user)) return notify(from.id, 'Bu xabar @HUMOcardbot’dan forward qilinmagan.');
+  const amount = parseHumoCredit(message.text || message.caption || '');
+  if (amount === null) return notify(from.id, 'Xabardan kirim summasini o‘qib bo‘lmadi. Buyurtmani admin panelda tasdiqlashingiz mumkin.');
+  const order = await confirmByReceipt(amount, new Date(origin.date * 1000));
+  if (!order) return notify(from.id, `${som(amount)} uchun kutilayotgan buyurtma topilmadi yoki bu xabar oldin ishlatilgan.`);
+  await announceConfirmedPayment(order);
+  await notify(from.id, `✅ ${som(amount)} to‘lov tasdiqlandi.`);
+}
+
+async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>) {
+  const answer = (text: string) => telegramCall('answerCallbackQuery', { callback_query_id: query.id, text }).catch(() => {});
+  const [, action, id] = query.data?.match(/^(paid|done):([0-9a-f-]{36})$/) || [];
+  if (!action || !getConfig().adminIds.includes(query.from.id)) return answer('Ruxsat yo‘q');
   try {
-    const buyerChatId = Number(order.userId);
-    if (Number.isSafeInteger(buyerChatId)) {
-      await telegramCall(token, 'sendMessage', { chat_id: buyerChatId, text: '🎉' });
-      await telegramCall(token, 'sendMessage', {
-        chat_id: buyerChatId,
-        text: order.kind === 'balance'
-          ? `🎉 To‘lov tasdiqlandi! Balansingizga ${order.total.toLocaleString('uz-UZ')} so‘m qo‘shildi.`
-          : `✅ To‘lov tasdiqlandi! ${amount.toLocaleString('uz-UZ')} so‘m tushdi. ${order.quantity} ⭐ buyurtmangiz qabul qilindi.`,
-      });
+    if (action === 'paid') await announceConfirmedPayment(await confirmManually(id, query.from.id));
+    else {
+      const { order, cashback } = await completeOrder(id, query.from.id);
+      await announceDelivery(order, cashback);
     }
+    await answer('Saqlandi ✅');
   } catch (error) {
-    console.error('Could not notify the buyer about the HUMO payment:', error instanceof Error ? error.message : 'unknown error');
+    if (!(error instanceof UserError)) throw error;
+    await answer(error.message);
   }
-  try {
-    await telegramCall(token, 'sendMessage', {
-      business_connection_id: message.business_connection_id,
-      chat_id: message.chat.id,
-      text: '🎉',
-    });
-    await telegramCall(token, 'sendMessage', {
-      business_connection_id: message.business_connection_id,
-      chat_id: message.chat.id,
-      text: order.kind === 'balance'
-        ? `🎉 To‘lov tasdiqlandi! Balansga ${order.total.toLocaleString('uz-UZ')} so‘m qo‘shildi.`
-        : `✅ To‘lov tasdiqlandi! ${amount.toLocaleString('uz-UZ')} so‘m, ${order.quantity} ⭐ buyurtma.`,
-    });
-  } catch (error) {
-    console.error('Could not send HUMO payment confirmation:', error instanceof Error ? error.message : 'unknown error');
-  }
+  if (query.message) await telegramCall('editMessageReplyMarkup', { chat_id: query.message.chat.id, message_id: query.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+}
+
+export async function handleTelegramUpdate(update: TelegramUpdate) {
+  if (update.callback_query) return handleButton(update.callback_query);
+  if (update.business_connection) return handleConnection(update.business_connection);
+  const businessMessage = update.business_message || update.edited_business_message;
+  if (businessMessage) return handleBusinessMessage(businessMessage);
+  const message = update.message;
+  if (!message) return;
+  if (message.forward_origin) return handleForward(message);
+  const command = message.text?.trim().match(/^\/(start|help|buy|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
+  if (!command || message.chat.type !== 'private') return;
+  if (command === 'id') return notify(message.chat.id, `Telegram ID: ${message.chat.id}`);
+  const name = message.from?.first_name || 'do‘stim';
+  await notify(message.chat.id, `Salom, ${name}! STARNEX’ga xush kelibsiz.\n\nTelegram Stars xarid qilish uchun do‘konni oching.`, [[{ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().appUrl } }]]);
 }

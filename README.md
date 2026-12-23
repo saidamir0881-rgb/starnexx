@@ -1,99 +1,56 @@
 # STARNEX
 
-Telegram Stars uchun mobilga mos do‘kon. Next.js frontend va API bitta ilovada. Ilovani o‘z kompyuteringizda ishga tushirib, HTTPS tunnel orqali Telegram Mini App sifatida ochish mumkin. GitHub yoki tashqi database shart emas.
+Telegram Stars sotadigan Mini App: do‘kon, balans, haftalik reyting va admin panel. Next.js + Postgres.
 
-## Ishga tushirish
+## Qanday ishlaydi
 
-Node.js 20+ va npm talab qilinadi.
+1. Mijoz botdan do‘konni ochadi. Kirish Telegram `initData` imzosi bilan serverda tekshiriladi.
+2. Buyurtma beradi: balansdan to‘laydi yoki HUMO kartaga o‘tkazadi. Har bir ochiq buyurtmaga 1–99 so‘m kamaytirilgan, takrorlanmaydigan summa beriladi — to‘lov shu summa orqali taniladi.
+3. To‘lov uch yo‘ldan biri bilan tasdiqlanadi:
+   - admin `@HUMOcardbot` xabarini botga forward qiladi;
+   - admin Telegram Business orqali botni ulagan bo‘lsa va Telegram xabarni botga yetkazsa — avtomatik;
+   - mijoz “To‘lov qildim”ni bosadi, adminga “Pul tushgan” tugmali xabar keladi (yoki admin panel).
+4. Admin Stars’ni yuboradi (masalan, fragment.com orqali) va “Yetkazildi”ni bosadi. Mijozga xabar va keshbek boradi.
+
+Mijoz forward qilgan HUMO xabari to‘lovni **tasdiqlamaydi**: u faqat qaysidir HUMO kartaga pul tushganini isbotlaydi.
+
+## Lokal ishga tushirish
+
+Node.js 20+ kerak. `.env.example` dan `.env.local` nusxa oling va to‘ldiring.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Sayt va API bir manzilda ishlaydi: http://localhost:3000 · holat: http://localhost:3000/health. `.env.example` dan `.env.local` nusxa oling va kerakli kalitlarni kiriting.
+`DATABASE_URL` bo‘sh bo‘lsa, `.local-data/` ichidagi Postgres (PGlite) ishlatiladi. Telegram uchun HTTPS manzil kerak: `cloudflared tunnel --url http://localhost:3000`, so‘ng manzilni `TELEGRAM_WEB_APP_URL` ga yozing. Diqqat: birinchi buyurtmada bot webhook’i shu manzilga o‘tadi, shuning uchun lokal sinovda alohida test bot ishlating.
 
-## Telegram Mini App’ni localhost bilan ishlatish
+## Render’ga joylash
 
-Telegram `localhost` manzilini ocholmaydi. Sayt kompyuteringizda ishlaydi, HTTPS tunnel esa Telegram’dan unga vaqtincha kirish beradi. GitHub’ga yuklash va database o‘rnatish shart emas.
+1. Doimiy Postgres oching (masalan, Neon) va ulanish manzilini oling.
+2. Render’da **New → Blueprint** orqali repozitoriyani ulang; sozlamalar `render.yaml` da.
+3. Env qiymatlarini kiriting (`.env.example` ga qarang). `ADMIN_TELEGRAM_IDS` uchun botga `/id` yuboring yoki ID’ingizni boshqa yo‘l bilan aniqlang.
+4. BotFather’da menu button URL’ini sayt manziliga qo‘ying.
 
-1. BotFather’da bot yarating (yoki mavjud bot tokenini oling). Tokenni faqat `.env.local` ichiga yozing:
+Jadvallar birinchi ulanishda `starnex` sxemasida avtomatik yaratiladi. Production’da bot webhook’i server ishga tushganda ro‘yxatdan o‘tadi. `/health` baza ishlayotganini ko‘rsatadi.
 
-   ```env
-   TELEGRAM_BOT_TOKEN=BotFather_bergan_token
-   ```
+## Avtomatik tasdiqlash (Telegram Business)
 
-2. Birinchi terminalda Next.js serverni ishga tushiring:
+1. BotFather’da bot uchun Business/Secretary Mode va Bot-to-Bot Communication Mode’ni yoqing.
+2. Telegram Business → Chatbots’da botni ulang va `@HUMOcardbot` chatini ruxsat berilgan chatlarga qo‘shing. Ulagan akkaunt `ADMIN_TELEGRAM_IDS` da bo‘lishi shart.
+3. Kichik to‘lov bilan sinang. Admin paneldagi “Avtomatik tasdiqlash” qatorida oxirgi HUMO xabari ko‘rinadi.
 
-   ```bash
-   npm run dev
-   ```
+Telegram hujjatida boshqa bot yuborgan xabar biznes-botga yetkazilishi aniq yozilmagan. Qatorda hech narsa chiqmasa, xabar botga yetib kelmayapti — forward yoki “Pul tushgan” tugmasidan foydalaning.
 
-3. Cloudflare Tunnel (`cloudflared`) ni o‘rnating. Ikkinchi terminalda vaqtinchalik HTTPS tunnel oching:
+## Admin panel
 
-   ```bash
-   cloudflared tunnel --url http://localhost:3000
-   ```
+`/admin` — faqat `ADMIN_TELEGRAM_IDS` dagi akkauntlar uchun, do‘kon ichidagi menyu tugmasidan ochiladi. To‘lovni tasdiqlash, yetkazilgan deb belgilash, balansga qaytarish va o‘tgan hafta top-3 bonusini berish mumkin. Balansdagi har bir o‘zgarish `starnex.ledger` da yoziladi.
 
-   Terminal ko‘rsatgan `https://....trycloudflare.com` manzilini nusxalang. Tunnel terminalini ochiq qoldiring.
+## Tekshirish
 
-4. BotFather’da `/setmenubutton` buyrug‘ini yuboring, botni tanlang, tugma nomini kiriting (masalan, `Do‘kon`) va tunnel bergan HTTPS manzilni URL sifatida yuboring. Shundan so‘ng bot chatidagi Menu tugmasi Mini App’ni ochadi.
-
-5. `.env.local` ichiga bot tokeni bilan birga quyidagini kiriting va Next.js serverini qayta ishga tushiring:
-
-   ```env
-   TELEGRAM_WEB_APP_URL=https://....trycloudflare.com
-   ```
-
-Tunnel URL’i har ishga tushirganda o‘zgarishi mumkin. Yangi URL chiqqanda BotFather’dagi menu button URL’ini va `.env.local` dagi `TELEGRAM_WEB_APP_URL` qiymatini yangilang. URL o‘zgargach serverni qayta ishga tushiring.
-
-Telegram ichida Mini App ochilganda foydalanuvchi `initData` serverda bot tokeni bilan tekshiriladi. Mini App’ni ochish uchun bot webhooki shart emas; BotFather’dagi menu button yetarli.
-
-## Telegram Business va HUMO xabarlari
-
-1. BotFather’da bot uchun **Business Mode** va botlararo aloqa rejimini yoqing.
-2. Telegram Business sozlamalarida `@starnex_app` botini ulang; `@HUMOcardbot` chatiga kirish va javob yozish huquqlarini bering.
-3. `.env.local` ga qabul qiluvchi HUMO karta raqamini `NEXT_PUBLIC_HUMO_PAYMENT_CARD` ga va karta egasining ismini `NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME` ga yozing. To‘liq karta raqamini Git’ga qo‘shmang.
-
-Bot `@HUMOcardbot` dan kelgan `CLICK EWALLET HUMO>T` “To‘ldirish” xabaridagi kirim summasini aynan shu summadagi kutilayotgan buyurtma bilan bog‘laydi. Xabardagi `HUMOCARD` oxirgi raqamlari qabul qiluvchi karta raqami bilan taqqoslanmaydi. Asosiy summadan 1–99 so‘m kamaytirib, har bir faol buyurtmaga takrorlanmaydigan to‘lov summasi ajratiladi. Balans buyurtmalari va balanslar `.local-data/orders.json` faylida saqlanadi. CLICK tugmasi uchun merchant ma’lumotlari (`CLICK_MERCHANT_ID`, `CLICK_SERVICE_ID`) talab qilinadi.
-
-Buyurtma to‘lovi tasdiqlanadi; Telegram Stars’ni avtomatik yuborish uchun yetkazib berish provayderi alohida ulanishi kerak.
-
-## Vercel deploy (ixtiyoriy)
-
-GitHub’dagi `starnexx` repozitoriyasini Vercel’ga import qiling. **Root Directory** repo root (`.`) bo‘lsin; alohida frontend/backend project yaratmang. Framework `Next.js`, Build Command `npm run build` va Output Directory avtomatik aniqlanadi.
-
-Deploydan keyin Vercel project env qiymatlariga quyidagilarni kiriting:
-
-- `TELEGRAM_BOT_TOKEN` — BotFather bergan maxfiy token.
-- `TELEGRAM_WEB_APP_URL` — Vercel’dagi shu saytning HTTPS domeni.
-- `TELEGRAM_WEBHOOK_SECRET` — Telegram webhook so‘rovlari uchun maxfiy tasodifiy qiymat.
-- `NEXT_PUBLIC_API_URL` — bo‘sh qoldiring; frontend API’ni shu origin’dan chaqiradi.
-
-Env’larni qo‘shgach redeploy qiling. So‘ng Telegram webhookni bir marta ro‘yxatdan o‘tkazing:
-
-```text
-POST https://api.telegram.org/bot<TOKEN>/setWebhook
-url=https://<VERCEL-DOMAIN>/api/telegram/webhook
-secret_token=<WEBHOOK-SECRET>
+```bash
+npm run build
+npm test
 ```
 
-Bot chatida `/start` yuborilganda do‘konni ochish tugmasi chiqadi. Bot tokenini kodga, frontend env’iga yoki GitHub’ga joylamang.
-
-## Hozirgi ulanish holati
-
-Mini App Telegram `initData` imzosini `TELEGRAM_BOT_TOKEN` bilan tekshiradi. Bot webhook maxfiy header bilan himoyalangan. Lokal buyurtmalar `.local-data/orders.json` faylida turadi. Bu fayl faqat shu kompyuterda; Git’ga qo‘shilmaydi.
-
-## Narx va provayderlar
-
-1 Star = 200 so‘m, miqdor chegarasi 1–10 000. Markaziy hisob `shared/pricing.ts` da. Buyurtma va balanslar serverdagi `.local-data/orders.json` faylida saqlanadi; brauzer keshi balans manbai hisoblanmaydi. Payment va Stars provider interfeyslari `src/lib/server/providers/` da; haqiqiy provayder API shartnomalarisiz tashqi so‘rov yuborilmaydi.
-
-## REST API
-
-- `GET /health` — API holati.
-- `GET /api/config` — narx va miqdor cheklovlari.
-- `POST /api/orders` — `{ "username": "some_user", "quantity": 50 }`.
-- `GET /api/orders/:id` — shu Telegram foydalanuvchisining buyurtmasi.
-- `POST /api/telegram/auth` — Telegram Mini App foydalanuvchisini tekshiradi.
-- `POST /api/telegram/webhook` — botning webhook update’lari.
-- `POST /api/webhooks/payment` — 501; provayder webhook shartnomasi sozlanmagan.
+Testlar soxta Telegram serveri bilan ishlaydi, haqiqiy botga tegmaydi. `TEST_DATABASE_URL` berilsa, production build o‘sha (bo‘sh) Postgres bazasida tekshiriladi.

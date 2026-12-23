@@ -1,11 +1,43 @@
-export const config = {
-  port: Number(process.env.PORT || 4000),
-  appName: process.env.NEXT_PUBLIC_APP_NAME || 'STARNEX',
-  pricePerStar: 200,
-  minStars: 1,
-  maxStars: 10_000,
-  paymentMode: process.env.PAYMENT_MODE || 'mock',
-  starsProvider: process.env.STARS_PROVIDER || 'mock',
-  paystarsEnabled: process.env.PAYSTARS_ENABLED === 'true',
-  walletEnabled: process.env.WALLET_ENABLED === 'true',
-};
+function int(name: string, fallback: number, min: number, max: number) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`${name} must be an integer from ${min} to ${max}`);
+  return value;
+}
+
+const cardIsValid = (card: string) => /^[\d\s-]{16,23}$/.test(card) && /^\d{16,19}$/.test(card.replace(/\D/g, ''));
+
+/** Read at request time so that changing an env value only needs a restart, not a rebuild. */
+export function getConfig() {
+  const env = process.env;
+  const card = (env['HUMO_PAYMENT_CARD'] || env['NEXT_PUBLIC_HUMO_PAYMENT_CARD'] || '').trim();
+  return {
+    botToken: env.TELEGRAM_BOT_TOKEN?.trim() || '',
+    webhookSecret: env.TELEGRAM_WEBHOOK_SECRET?.trim() || '',
+    appUrl: (env.TELEGRAM_WEB_APP_URL || env.RENDER_EXTERNAL_URL || '').trim(),
+    /** Telegram IDs that may open the admin panel. Payment notices are trusted only from these accounts. */
+    adminIds: (env.ADMIN_TELEGRAM_IDS || '').split(',').map(id => Number(id.trim())).filter(id => Number.isSafeInteger(id) && id > 0),
+    card: cardIsValid(card) ? card : null,
+    cardName: (env['HUMO_PAYMENT_CARD_NAME'] || env['NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME'] || '').trim(),
+    pricePerStar: int('PRICE_PER_STAR', 200, 1, 1_000_000),
+    minStars: int('MIN_STARS', 50, 1, 1_000_000),
+    maxStars: int('MAX_STARS', 10_000, 1, 1_000_000),
+    cashbackPercent: int('CASHBACK_PERCENT', 1, 0, 50),
+    weeklyBonus: int('WEEKLY_BONUS', 10_000, 0, 10_000_000),
+    paymentMinutes: int('PAYMENT_WINDOW_MINUTES', 30, 5, 1440),
+  };
+}
+
+export type AppConfig = ReturnType<typeof getConfig>;
+
+/** What still has to be set before customers can pay by card. */
+export function missingSettings(config: AppConfig) {
+  const missing: string[] = [];
+  if (!config.botToken) missing.push('TELEGRAM_BOT_TOKEN');
+  if (!config.webhookSecret) missing.push('TELEGRAM_WEBHOOK_SECRET');
+  if (!config.appUrl) missing.push('TELEGRAM_WEB_APP_URL');
+  if (!config.adminIds.length) missing.push('ADMIN_TELEGRAM_IDS');
+  if (!config.card) missing.push('HUMO_PAYMENT_CARD');
+  return missing;
+}

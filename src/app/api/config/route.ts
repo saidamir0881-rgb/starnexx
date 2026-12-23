@@ -1,8 +1,14 @@
-import { NextResponse } from 'next/server';
-import { MAX_STARS, MIN_STARS, PRICE_PER_STAR } from '../../../../shared/pricing';
+import { getConfig, missingSettings } from '@/lib/server/config';
+import { respond } from '@/lib/server/http';
+
+export const dynamic = 'force-dynamic';
 
 export function GET() {
-  const card = process.env.NEXT_PUBLIC_HUMO_PAYMENT_CARD || '';
-  const humoPaymentCard = /^[\d\s-]{16,23}$/.test(card) && card.replace(/\D/g, '').length >= 16 && card.replace(/\D/g, '').length <= 19 ? card : null;
-  return NextResponse.json({ pricePerStar: PRICE_PER_STAR, minStars: MIN_STARS, maxStars: MAX_STARS, paymentMode: 'local', starsProvider: 'mock', humoPaymentCard });
+  return respond(async () => {
+    const config = getConfig();
+    return {
+      pricePerStar: config.pricePerStar, minStars: config.minStars, maxStars: config.maxStars,
+      cashbackPercent: config.cashbackPercent, weeklyBonus: config.weeklyBonus, paymentsReady: missingSettings(config).length === 0,
+    };
+  });
 }
