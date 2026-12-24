@@ -1,4 +1,5 @@
 import type { Screen } from './bot';
+import { handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
 import { completeOrder, confirmByReceipt, confirmManually, recordNotice, UserError, type Order } from './store';
 
@@ -19,6 +20,7 @@ export type TelegramUpdate = {
   business_message?: TelegramMessage;
   edited_business_message?: TelegramMessage;
   business_connection?: { id: string; user: TelegramUser; is_enabled: boolean };
+  my_chat_member?: MemberUpdate;
   callback_query?: { id: string; from: TelegramUser; data?: string; message?: { message_id: number; chat: { id: number } } };
 };
 
@@ -51,7 +53,7 @@ export async function ensureTelegramWebhook(config: AppConfig) {
   const key = `${url} ${config.webhookSecret}`;
   if (registeredWebhook === key) return;
   if (!/^[A-Za-z0-9_-]{1,256}$/.test(config.webhookSecret)) throw new Error('Telegram webhook secret must use 1–256 letters, numbers, underscores, or hyphens.');
-  await telegramCall('setWebhook', { url, secret_token: config.webhookSecret, allowed_updates: ['message', 'business_connection', 'business_message', 'edited_business_message', 'callback_query'] });
+  await telegramCall('setWebhook', { url, secret_token: config.webhookSecret, allowed_updates: ['message', 'business_connection', 'business_message', 'edited_business_message', 'callback_query', 'my_chat_member'] });
   registeredWebhook = key;
 }
 
@@ -98,8 +100,7 @@ export async function announceClaim(order: Order) {
     [[{ text: '✅ Pul tushgan', callback_data: `paid:${order.id}` }]]);
 }
 
-export const announceDelivery = (order: Order, cashback: number) =>
-  notify(order.userId, `🎉 ${order.quantity} ⭐ @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`);
+export const announceDelivery = (order: Order, cashback: number) => Promise.all([postSale(order), notify(order.userId, `🎉 ${order.quantity} ⭐ @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`)]);
 export const announceRefund = (order: Order) =>
   notify(order.userId, `↩️ ${order.quantity} ⭐ buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
 export const announceBonus = (userId: number, place: number, amount: number) =>
@@ -196,6 +197,7 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
 }
 
 export async function handleTelegramUpdate(update: TelegramUpdate) {
+  if (update.my_chat_member) return handleChannelMember(update.my_chat_member);
   if (update.callback_query) return handleButton(update.callback_query);
   if (update.business_connection) return handleConnection(update.business_connection);
   const businessMessage = update.business_message || update.edited_business_message;

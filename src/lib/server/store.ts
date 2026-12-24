@@ -321,6 +321,18 @@ export const getBotProfile = () => transaction(async q => (await q<{ value: numb
 export const saveBotProfile = (version: number) => transaction(async q => { await q(`insert into starnex.settings(name, value, updated_by) values ('botProfile', $1, 0)
   on conflict (name) do update set value = excluded.value, updated_at = now()`, [version]); });
 
+/** The Telegram channel where sales are posted, 0 when there is none. */
+export const getChannelId = () => transaction(async q => (await q<{ value: number }>(`select value from starnex.settings where name = 'channelId'`))[0]?.value ?? 0);
+export const saveChannelId = (id: number) => transaction(async q => { await q(`insert into starnex.settings(name, value, updated_by) values ('channelId', $1, 0)
+  on conflict (name) do update set value = excluded.value, updated_at = now()`, [id]); });
+
+/** Which sale of its day a delivered order was, and how long the buyer waited after paying. */
+export const saleNumber = (id: string) => transaction(async q => (await q<{ number: number; seconds: number }>(`select
+    greatest(1, round(extract(epoch from o.completed_at - o.paid_at)))::int as seconds,
+    (select count(*) from starnex.orders s where s.kind = 'stars' and s.status = 'completed' and s.completed_at <= o.completed_at
+      and s.completed_at >= date_trunc('day', o.completed_at at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')::int as number
+  from starnex.orders o where o.id = $1`, [id]))[0]);
+
 /** Remembers whether Fragment is reachable with the shop's login. True when that has just changed. */
 export async function noteFragmentLogin(lost: boolean) {
   return transaction(async q => (await q(lost

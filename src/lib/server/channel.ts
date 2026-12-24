@@ -1,0 +1,86 @@
+import { getConfig } from './config';
+import { getChannelId, getShopConfig, saleNumber, saveChannelId, type Order } from './store';
+import { telegramCall } from './telegram';
+
+/** The shop's Telegram channel. It is connected by making the bot its admin; every sale is posted there. */
+export type Channel = { id: number; title: string; url: string | null };
+export type MemberUpdate = {
+  chat: { id: number; type: string; title?: string };
+  from: { id: number };
+  new_chat_member: { status: string; can_post_messages?: boolean };
+};
+
+const failed = (what: string) => (error: unknown) => { console.error(`${what}:`, error instanceof Error ? error.message : error); return null; };
+
+let known: { channel: Channel; at: number } | undefined;
+export async function getChannel(): Promise<Channel | null> {
+  const id = await getChannelId();
+  if (!id) return null;
+  if (known?.channel.id === id && Date.now() - known.at < 10 * 60_000) return known.channel;
+  const chat = await telegramCall<{ title?: string; username?: string; invite_link?: string }>('getChat', { chat_id: id });
+  known = { channel: { id, title: chat.title || 'Kanal', url: chat.username ? `https://t.me/${chat.username}` : chat.invite_link ?? null }, at: Date.now() };
+  return known.channel;
+}
+
+/** Anyone can add the bot to a channel, so only a shop admin's channel counts. */
+export async function handleChannelMember({ chat, from, new_chat_member: bot }: MemberUpdate) {
+  if (chat.type !== 'channel') return;
+  const { adminIds } = getConfig(), current = await getChannelId();
+  const tell = (text: string) => Promise.all(adminIds.map(id => telegramCall('sendMessage', { chat_id: id, text }).catch(failed('Could not report the channel'))));
+  known = undefined;
+  members.clear();
+  if (bot.status !== 'administrator') {
+    if (chat.id !== current) return;
+    await saveChannelId(0);
+    await tell(`📢 Bot “${chat.title}” kanalidan chiqarildi. Sotuvlar chiqmaydi, majburiy obuna ham to‘xtadi.`);
+  } else if (adminIds.includes(from.id)) {
+    if (!bot.can_post_messages) return void await tell(`⚠️ “${chat.title}” kanalida botga xabar joylash huquqini bering.`);
+    if (chat.id === current) return;
+    await saveChannelId(chat.id);
+    await tell(`✅ “${chat.title}” kanali ulandi.\n\nHar bir sotuv kanalga chiqadi, xarid uchun kanalga obuna majburiy. Ikkalasini admin panel → Sozlamalarda o‘chirish mumkin.`);
+  }
+}
+
+const members = new Map<number, number>();
+async function isMember(channelId: number, userId: number) {
+  if ((members.get(userId) ?? 0) > Date.now()) return true;
+  const joined = await telegramCall<{ status: string; is_member?: boolean }>('getChatMember', { chat_id: channelId, user_id: userId }).then(
+    member => ['creator', 'administrator', 'member'].includes(member.status) || member.is_member === true,
+    error => { if (error instanceof Error && /participant|member not found|user not found/i.test(error.message)) return false; throw error; });
+  if (joined) {
+    if (members.size > 5000) members.clear();
+    members.set(userId, Date.now() + 5 * 60_000);
+  }
+  return joined;
+}
+
+/** The channel this customer still has to join, or null. A Telegram problem must never stop sales. */
+export async function channelToJoin(userId: number): Promise<{ title: string; url: string } | null> {
+  const check = async () => {
+    if (!(await getShopConfig()).channelRequired || getConfig().adminIds.includes(userId)) return null;
+    const channel = await getChannel();
+    if (!channel?.url || await isMember(channel.id, userId)) return null;
+    return { title: channel.title, url: channel.url };
+  };
+  const tooSlow = new Promise<null>(resolve => setTimeout(resolve, 4000, null));
+  return Promise.race([check().catch(failed('Could not check the channel membership')), tooSlow]);
+}
+
+let botName = '';
+/** One post per delivered order. The buyer stays unknown: only the ends of the ID are shown. */
+export async function postSale(order: Order) {
+  const post = async () => {
+    const id = await getChannelId();
+    if (!id || !(await getShopConfig()).channelPosts) return;
+    botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
+    const { number, seconds } = await saleNumber(order.id);
+    const buyer = String(order.userId);
+    await telegramCall('sendMessage', {
+      chat_id: id,
+      text: [`🛍 Yangi xarid · bugungi ${number}-xarid`, '', `⭐ ${order.quantity.toLocaleString('ru-RU')} Stars`, `💰 ${order.total.toLocaleString('ru-RU')} so‘m`,
+        seconds <= 120 ? `⚡ ${seconds} soniyada yetkazildi` : '✅ Yetkazildi', '', `🆔 ${buyer.slice(0, 2)}***${buyer.slice(-2)}`].join('\n'),
+      reply_markup: { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${botName}?start=kanal` }]] },
+    });
+  };
+  await post().catch(failed('Could not post the sale to the channel'));
+}

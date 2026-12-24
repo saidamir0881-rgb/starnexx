@@ -5,12 +5,13 @@ import { ArrowLeft, Bot, ChevronRight, CircleDollarSign, Clock3, Minus, PackageC
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
-type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number };
+type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelRequired: number };
 type DeliveryTest = { address: string; balance: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
   orders: AdminOrder[];
   settings: Settings;
+  channel: { title: string; url: string | null } | null;
   missing: string[];
   missingDelivery: string[];
   starsToday: number;
@@ -148,6 +149,19 @@ function AutoDelivery({ data, say, onChanged }: { data: Overview; say: Say; onCh
   </SettingsForm>;
 }
 
+function ChannelSettings({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
+  const toggle = async (name: 'channelPosts' | 'channelRequired') => {
+    try { await api('/api/admin', { action: 'settings', values: { [name]: data.settings[name] ? 0 : 1 } }); say('Saqlandi.'); onChanged(); }
+    catch (error) { say(problem(error), true); }
+  };
+  const row = (name: 'channelPosts' | 'channelRequired', title: string, hint: string) => <div className="config-row"><div><strong className={data.settings[name] ? 'auto-on' : ''}>{title}</strong><span>{hint}</span></div>
+    <Confirm key={data.settings[name]} className={`admin-action${data.settings[name] ? '' : ' complete'}`} label={data.settings[name] ? 'O‘chirish' : 'Yoqish'} onConfirm={() => toggle(name)}/></div>;
+  return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Telegram kanal</h2><p>{data.channel ? data.channel.title : 'Ulash uchun botni kanalingizga admin qiling'}</p></div></div>
+    {data.channel && <>{row('channelPosts', 'Sotuvlar kanalga chiqadi', 'Mijoz ID’si yashirin ko‘rsatiladi')}
+      {row('channelRequired', 'Majburiy obuna', data.channel.url ? 'Obuna bo‘lmaganlar xarid qila olmaydi' : 'Ishlamayapti: kanalga ochiq havola bering')}</>}
+  </section>;
+}
+
 export default function AdminPage() {
   const [tab, setTab] = useState<Tab>('orders');
   const [data, setData] = useState<Overview | null>(null);
@@ -216,6 +230,7 @@ export default function AdminPage() {
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}
       {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>
         <AutoDelivery data={data} say={say} onChanged={load}/>
+        <ChannelSettings data={data} say={say} onChanged={load}/>
         <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>To‘lov va bonus</h2></div></div>
           <div className="config-row"><div><strong>Avtomatik tasdiqlash</strong><span>{data.notice ? `Oxirgi HUMO xabari: ${formatDate(data.notice.receivedAt)}` : 'Telegram Business orqali HUMO xabari hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div>
           {data.settings.weeklyBonus + data.settings.weeklyBonus2 + data.settings.weeklyBonus3 > 0 && <div className="config-row"><div><strong>O‘tgan hafta top-3 bonusi</strong><span>🥇 {money(data.settings.weeklyBonus)} · 🥈 {money(data.settings.weeklyBonus2)} · 🥉 {money(data.settings.weeklyBonus3)}</span></div><Confirm disabled={busy} label="Bonusni berish" onConfirm={() => act({ action: 'weekly_bonus' })}/></div>}

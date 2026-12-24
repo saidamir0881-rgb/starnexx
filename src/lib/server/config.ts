@@ -15,6 +15,8 @@ export const settingLimits = {
   weeklyBonus: [0, 10_000_000], weeklyBonus2: [0, 10_000_000], weeklyBonus3: [0, 10_000_000],
   /** Automatic Stars delivery: on or off, Stars per day, so'm per TON (0: market rate), TON left in the wallet that triggers a warning. */
   autoDelivery: [0, 1], dailyStars: [0, 1_000_000], tonRate: [0, 10_000_000], lowTon: [0, 10_000],
+  /** Telegram channel: post every sale, ask customers to join before they buy. */
+  channelPosts: [0, 1], channelRequired: [0, 1],
 } as const satisfies Record<string, readonly [number, number]>;
 export type SettingName = keyof typeof settingLimits;
 
@@ -43,6 +45,8 @@ export function getConfig() {
     dailyStars: 1000,
     tonRate: 0,
     lowTon: 5,
+    channelPosts: 1,
+    channelRequired: 1,
     paymentMinutes: int('PAYMENT_WINDOW_MINUTES', 30, 5, 1440),
   };
 }

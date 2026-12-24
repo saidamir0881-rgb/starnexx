@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { statusLabel } from '@/app/client';
 import { supportName, supportUrl } from '@/app/support';
+import { getChannel } from './channel';
 import { getConfig, weeklyPrizes } from './config';
 import { getAccount, getBotProfile, getShopConfig, saveBotProfile } from './store';
 import { telegramCall, telegramUpload } from './telegram';
@@ -13,8 +14,9 @@ export type Screen = 'start' | 'balance' | 'orders' | 'help' | 'support';
 const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
 const writeButton = () => ({ text: '✍️ Yordamga yozish', url: supportUrl() });
 const shopButton = () => ({ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().openUrl } });
-const menu = () => ({ inline_keyboard: [
+const menu = (channelUrl?: string | null) => ({ inline_keyboard: [
   [shopButton()],
+  ...(channelUrl ? [[{ text: '📢 Sotuvlar kanali', url: channelUrl }]] : []),
   [{ text: '💰 Balansim', callback_data: 'show:balance' }, { text: '📦 Buyurtmalarim', callback_data: 'show:orders' }],
   [{ text: '❓ Qanday olinadi', callback_data: 'show:help' }, { text: '💬 Yordam', callback_data: 'show:support' }],
 ] });
@@ -59,10 +61,11 @@ async function text(screen: Exclude<Screen, 'start'>, user: User) {
 
 export async function show(screen: Screen, chatId: number, user: User) {
   if (screen !== 'start') return telegramCall('sendMessage', { chat_id: chatId, text: await text(screen, user), reply_markup: back(screen) });
-  const caption = await welcome(user);
+  const [caption, channel] = await Promise.all([welcome(user), getChannel().catch(() => null)]);
+  const buttons = menu(channel?.url);
   // Without the picture the welcome still has to arrive.
-  await telegramCall('sendPhoto', { chat_id: chatId, photo: new URL('/bot/welcome.jpg', getConfig().appUrl).toString(), caption, reply_markup: menu() })
-    .catch(() => telegramCall('sendMessage', { chat_id: chatId, text: caption, reply_markup: menu() }));
+  await telegramCall('sendPhoto', { chat_id: chatId, photo: new URL('/bot/welcome.jpg', getConfig().appUrl).toString(), caption, reply_markup: buttons })
+    .catch(() => telegramCall('sendMessage', { chat_id: chatId, text: caption, reply_markup: buttons }));
 }
 
 /** Raise this to publish a changed profile. Between versions the owner's own edits in BotFather are left alone. */

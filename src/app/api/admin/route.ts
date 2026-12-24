@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { getChannel } from '@/lib/server/channel';
 import { missingSettings, settingLimits } from '@/lib/server/config';
 import { DeliveryError } from '@/lib/server/delivery-error';
 import { missingDeliverySettings, runDeliveries, testDelivery } from '@/lib/server/delivery';
@@ -17,12 +18,14 @@ export function GET(request: Request) {
     requireAdmin(request);
     const params = new URL(request.url).searchParams;
     const config = await getShopConfig();
-    const [overview, webhook] = await Promise.all([
+    const [overview, webhook, channel] = await Promise.all([
       getAdminOverview((params.get('search') || '').trim().replace(/^@/, '').slice(0, 100), params.get('status') || 'all'),
       telegramCall<WebhookInfo>('getWebhookInfo', {}).catch(() => null),
+      getChannel().catch(() => null),
     ]);
     return {
       ...overview,
+      channel,
       settings: Object.fromEntries(Object.keys(settingLimits).map(name => [name, config[name as keyof typeof settingLimits]])),
       missingDelivery: missingDeliverySettings(),
       missing: missingSettings(config),

@@ -26,7 +26,7 @@ function RecipientCheck({ username, complete, wrong, checked }: { username: stri
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
-type Account = { balance: number; orders: Order[]; credits: Credit[]; card: string | null; cardName: string; isAdmin: boolean };
+type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
 type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
@@ -173,7 +173,7 @@ export default function Home() {
     try { await work(); } catch (error) { flash(error instanceof Error ? error.message : 'Xatolik yuz berdi.'); } finally { setBusy(false); }
   };
   const submit = (body: unknown) => run(async () => {
-    const { order } = await api<{ order: Order }>('/api/orders', body).catch(error => { void loadConfig(); throw error; });
+    const { order } = await api<{ order: Order }>('/api/orders', body).catch(error => { void loadConfig(); void refresh(); throw error; });
     setAccount(current => current && { ...current, orders: [order, ...current.orders] });
     setPayOrderId(order.id); setModal('pay');
     void refresh();
@@ -185,7 +185,13 @@ export default function Home() {
     flash(action === 'cancel' ? 'Buyurtma bekor qilindi.' : 'Xabar yuborildi. To‘lov tekshirilmoqda.');
   });
   const copy = (text: string, message: string) => { navigator.clipboard.writeText(text).then(() => flash(message)).catch(() => flash('Nusxalab bo‘lmadi.')); };
-  const openSupport = (orderId?: string) => { const open = window.Telegram?.WebApp?.openTelegramLink; if (open && window.Telegram?.WebApp?.initData) open(supportUrl(orderId)); else window.open(supportUrl(orderId), '_blank', 'noopener'); };
+  const openLink = (url: string) => { const open = window.Telegram?.WebApp?.openTelegramLink; if (open && window.Telegram?.WebApp?.initData) open(url); else window.open(url, '_blank', 'noopener'); };
+  const openSupport = (orderId?: string) => openLink(supportUrl(orderId));
+  const checkJoined = () => run(async () => {
+    const fresh = await api<Account>('/api/me');
+    setAccount(fresh);
+    flash(fresh.join ? 'Hali obuna bo‘lmadingiz. Kanalga qo‘shilib, qayta bosing.' : 'Rahmat! Endi xarid qilishingiz mumkin.');
+  });
 
   const modalTitle = modal === 'buy' ? 'Stars xarid qilish'
     : modal === 'topup' ? 'Balansni to‘ldirish' : modal === 'pay' ? (payOrder ? statusLabel(payOrder) : 'Buyurtma') : modal === 'profile' ? 'Profil' : 'Yordam markazi';
@@ -225,6 +231,9 @@ export default function Home() {
     <footer className="footer">@{supportName} <span>· TELEGRAM STARS</span></footer>
 
     {notice && <div className="toast" role="status"><Info size={17}/>{notice}<button onClick={() => setNotice('')} aria-label="Yopish"><X size={15}/></button></div>}
+
+    {account?.join && !modal && !party && <div className="modal-backdrop"><section className="modal join-gate" role="dialog" aria-modal="true" aria-label="Kanalga obuna"><span className="join-icon">📢</span><h2>Kanalimizga obuna bo‘ling</h2><p>Xarid qilish uchun <b>{account.join.title}</b> kanaliga qo‘shiling. Har bir sotuv o‘sha yerda chiqadi.</p>
+      <button className="primary-button shine" onClick={() => openLink(account.join!.url)}>Kanalga o‘tish <ArrowRight size={18}/></button><button className="back-button" disabled={busy} onClick={checkJoined}><Check size={16}/> {busy ? 'Tekshirilmoqda…' : 'Obuna bo‘ldim'}</button><button className="support-link" onClick={() => openSupport()}><Headphones size={15}/> Yordamga yozing</button></section></div>}
 
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'buy' ? 'buy-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modalTitle} onClick={event => event.stopPropagation()}><div className="modal-handle"/><div className="modal-header">{modal === 'buy' ? <span/> : <div><span className="eyebrow">STARNEX</span><h2>{modalTitle}</h2></div>}<button className="icon-button" onClick={() => setModal(null)} aria-label="Yopish"><X size={20}/></button></div>
       {modal === 'buy' && <><div className="buy-hero"><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing

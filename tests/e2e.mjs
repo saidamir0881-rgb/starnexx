@@ -13,6 +13,7 @@ const TOKEN = '1:test', SECRET = 'test-secret', ADMIN = 900, OUTSIDER = 666, POR
 const databaseUrl = process.env.TEST_DATABASE_URL || '';
 const base = `http://localhost:${PORT}`;
 const sent = [];
+const channel = { id: -1001234567890, members: new Set(), down: false };
 let dropped = 0;
 const telegram = createServer((request, response) => {
   let raw = '';
@@ -22,7 +23,9 @@ const telegram = createServer((request, response) => {
     if (body.chat_id === 32 && (dropped += 1) <= 2) return request.socket.destroy();
     sent.push({ method, body });
     if (method === 'sendPhoto' && body.chat_id === 31) return response.end('{"ok":false,"description":"no picture"}');
-    const result = method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
+    if (method === 'getChatMember' && channel.down) return response.end('{"ok":false,"description":"Internal Server Error"}');
+    const result = method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
+      : method === 'getChatMember' ? { status: channel.members.has(body.user_id) ? 'member' : 'left' } : method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({ ok: true, result }));
   });
@@ -85,6 +88,7 @@ const buy = async (quantity = 50, recipient = 'receiver') => { const { order } =
 const told = (id, ...texts) => sent.some(m => m.body.chat_id === id && texts.every(text => m.body.text.includes(text)));
 // A message leaves just after the state it reports is saved.
 const heard = async (...what) => { for (let i = 0; i < 40 && !told(...what); i += 1) await new Promise(resolve => setTimeout(resolve, 50)); return told(...what); };
+const setChannel = (from, status = 'administrator') => hook({ my_chat_member: { chat: { id: channel.id, type: 'channel', title: 'Sotuvlar' }, from: { id: from }, date: now(), new_chat_member: { status, can_post_messages: status === 'administrator' } } });
 const paidFor = last => world.payments.at(-last).quantity;
 async function settled(order, state) {
   let found;
@@ -387,6 +391,40 @@ const tests = {
     assert.deepEqual(after.map((balance, i) => balance - before[i]), [10000, 5000, 3000, 0]);
     assert.ok(await heard(72, '2-o‘rin'));
   },
+  async 'sales are posted to the channel, which customers have to join'() {
+    const posts = () => sent.filter(m => m.method === 'sendMessage' && m.body.chat_id === channel.id);
+    const sell = async id => { const { order } = await stars(id, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); };
+    for (const id of [12381, 12382]) { await me(id); await fund(id, 50000); }
+    await setChannel(OUTSIDER);
+    assert.equal((await me(12381)).join, null);
+    await sell(12381);
+    assert.equal(posts().length, 0);
+
+    await setChannel(ADMIN);
+    assert.ok(told(ADMIN, 'kanali ulandi'));
+    assert.deepEqual((await me(12381)).join, { title: 'Sotuvlar', url: 'https://t.me/sotuvlar' });
+    assert.equal((await me(ADMIN)).join, null);
+    assert.equal((await stars(12381, 'balance')).status, 403);
+    channel.down = true;
+    assert.equal((await me(12381)).join, null); // A Telegram problem does not stop sales.
+    channel.down = false;
+    channel.members.add(12381);
+    assert.equal((await me(12381)).join, null);
+    await sell(12381);
+    assert.equal(posts().length, 1);
+    assert.match(posts()[0].body.text, /bugungi \d+-xarid[^]*50 Stars[^]*💰 10.250 so‘m[^]*soniyada yetkazildi[^]*12\*\*\*81$/);
+    assert.ok(!/12381|user12381|receiver/.test(JSON.stringify(posts()[0].body)));
+    assert.equal(posts()[0].body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/shop_bot?start=kanal');
+
+    await shop({ channelPosts: 0, channelRequired: 0 });
+    assert.equal((await me(12382)).join, null);
+    await sell(12382);
+    assert.equal(posts().length, 1);
+    await shop({ channelPosts: 1, channelRequired: 1 });
+    assert.equal((await stars(12382, 'balance')).status, 403);
+    await setChannel(OUTSIDER, 'left');
+    assert.equal((await me(12382)).join, null);
+  },
 };
 
 let failed = 0;
@@ -395,7 +433,7 @@ try {
   for (const [name, test] of Object.entries(tests)) {
     try { await test(); console.log(`ok   ${name}`); } catch (error) { failed += 1; console.log(`FAIL ${name}\n${error.stack}`); }
   }
-  if (process.env.KEEP_OPEN) { console.log(`Open at ${base}\ncustomer: ${initData(1)}\nadmin: ${initData(ADMIN)}`); await new Promise(() => {}); }
+  if (process.env.KEEP_OPEN) { await setChannel(ADMIN); console.log(`Open at ${base}\ncustomer: ${initData(1)}\nadmin: ${initData(ADMIN)}`); await new Promise(() => {}); }
 } catch (error) { failed += 1; console.log(error); } finally {
   if (failed) console.log(log.slice(-6000));
   stopApp(); closeWorld();
