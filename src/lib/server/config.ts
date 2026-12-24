@@ -20,7 +20,7 @@ export function getConfig() {
     adminIds: (env.ADMIN_TELEGRAM_IDS || '').split(',').map(id => Number(id.trim())).filter(id => Number.isSafeInteger(id) && id > 0),
     card: cardIsValid(card) ? card : null,
     cardName: (env['HUMO_PAYMENT_CARD_NAME'] || env['NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME'] || '').trim(),
-    pricePerStar: int('PRICE_PER_STAR', 200, 1, 1_000_000),
+    pricePerStar: int('PRICE_PER_STAR', 205, 1, 1_000_000),
     minStars: int('MIN_STARS', 50, 1, 1_000_000),
     maxStars: int('MAX_STARS', 10_000, 1, 1_000_000),
     cashbackPercent: int('CASHBACK_PERCENT', 1, 0, 50),
