@@ -29,9 +29,15 @@ export const telegramUpload = (method: string, form: FormData) => send(method, {
 
 async function send<T = unknown>(method: string, init: RequestInit): Promise<T> {
   const base = process.env.TELEGRAM_API_URL?.trim() || 'https://api.telegram.org';
-  const response = await fetch(`${base}/bot${getConfig().botToken}/${method}`, {
-    ...init, method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(10_000),
-  });
+  const attempt = () => fetch(`${base}/bot${getConfig().botToken}/${method}`, { ...init, method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+  // A TypeError is a broken connection. A message that arrives twice is better than one that is lost.
+  const again = (wait: number) => async (error: unknown) => {
+    if (!(error instanceof TypeError)) throw error;
+    console.warn(`Telegram ${method}: connection failed (${(error.cause as { code?: string } | undefined)?.code ?? 'unknown'}), trying again`);
+    await new Promise(resolve => setTimeout(resolve, wait));
+    return attempt();
+  };
+  const response = await attempt().catch(again(300)).catch(again(1500));
   const result = await response.json() as { ok: boolean; result: T; description?: string };
   if (!response.ok || !result.ok) throw new Error(result.description || `Telegram ${method} failed`);
   return result.result;

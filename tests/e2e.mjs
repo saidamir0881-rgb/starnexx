@@ -13,11 +13,13 @@ const TOKEN = '1:test', SECRET = 'test-secret', ADMIN = 900, OUTSIDER = 666, POR
 const databaseUrl = process.env.TEST_DATABASE_URL || '';
 const base = `http://localhost:${PORT}`;
 const sent = [];
+let dropped = 0;
 const telegram = createServer((request, response) => {
   let raw = '';
   request.on('data', chunk => { raw += chunk; });
   request.on('end', () => {
     const method = request.url.split('/').pop(), body = request.headers['content-type']?.startsWith('multipart/') ? { form: raw } : JSON.parse(raw || '{}');
+    if (body.chat_id === 32 && (dropped += 1) <= 2) return request.socket.destroy();
     sent.push({ method, body });
     if (method === 'sendPhoto' && body.chat_id === 31) return response.end('{"ok":false,"description":"no picture"}');
     const result = method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
@@ -102,6 +104,8 @@ const tests = {
     assert.ok(last(30).body.reply_markup.inline_keyboard[0][0].web_app.url);
     await write(31, 'salom');
     assert.equal(last(31).method, 'sendMessage'); // The picture failed, the greeting did not.
+    await write(32, '/help');
+    assert.deepEqual([dropped, last(32)?.method], [3, 'sendMessage']); // Two broken connections, one message.
     await press(30, 'show:balance'); assert.match(last(30).body.text, /Balansingiz: 0 so‘m/);
     await write(30, '/orders'); assert.match(last(30).body.text, /hali buyurtma yo‘q/);
     const order = await topup(30, 10000);
