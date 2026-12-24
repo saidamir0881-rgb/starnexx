@@ -1,7 +1,7 @@
 type TelegramWebApp = {
   initData?: string;
   initDataUnsafe?: { user?: { id: number; username?: string; first_name?: string; photo_url?: string } };
-  ready?: () => void; expand?: () => void;
+  ready?: () => void; expand?: () => void; close?: () => void;
   openTelegramLink?: (url: string) => void;
   HapticFeedback?: { selectionChanged?: () => void; notificationOccurred?: (type: 'success') => void };
   BackButton?: { show?: () => void; hide?: () => void; onClick?: (fn: () => void) => void; offClick?: (fn: () => void) => void };
@@ -25,6 +25,7 @@ export function statusLabel(order: Pick<Order, 'status' | 'kind'> & { claimedAt:
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method: body === undefined ? 'GET' : 'POST',
+    keepalive: body !== undefined, // Finishes even when the window closes right away.
     headers: { 'x-telegram-init-data': window.Telegram?.WebApp?.initData || '', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => { throw new Error('Internet aloqasini tekshiring.'); });

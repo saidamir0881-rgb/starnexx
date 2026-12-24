@@ -431,6 +431,8 @@ const tests = {
     for (const text of ['/start', '/balance']) { await write(text); assert.match(last().body.text, /obuna bo‘ling/); }
     assert.equal(last().body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/sotuvlar');
     await write('/support'); assert.match(last().body.text, /Saidagzamov_7/);
+    await Promise.all([1, 2].map(() => call(12382, '/api/join', {})));
+    assert.equal(sent.filter(m => m.body.chat_id === 12382 && /obuna bo‘ling/.test(m.body.text)).length, 3); // Two from the chat, one from the shop.
     await press(12382, 'show:joined');
     assert.ok(sent.some(m => m.method === 'answerCallbackQuery' && m.body.show_alert));
     channel.members.add(12382);

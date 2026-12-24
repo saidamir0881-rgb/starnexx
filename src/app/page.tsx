@@ -185,7 +185,14 @@ export default function Home() {
     flash(action === 'cancel' ? 'Buyurtma bekor qilindi.' : 'Xabar yuborildi. To‘lov tekshirilmoqda.');
   });
   const copy = (text: string, message: string) => { navigator.clipboard.writeText(text).then(() => flash(message)).catch(() => flash('Nusxalab bo‘lmadi.')); };
-  const openLink = (url: string) => { const open = window.Telegram?.WebApp?.openTelegramLink; if (open && window.Telegram?.WebApp?.initData) open(url); else window.open(url, '_blank', 'noopener'); };
+  // Telegram opens the chat behind this window, so the window has to go or nothing seems to happen.
+  const openLink = (url: string) => {
+    const webApp = window.Telegram?.WebApp;
+    if (!webApp?.openTelegramLink || !webApp.initData) { window.open(url, '_blank', 'noopener'); return; }
+    webApp.openTelegramLink(url);
+    window.setTimeout(() => webApp.close?.(), 500);
+  };
+  const openChannel = (url: string) => { openLink(url); void api('/api/join', {}).catch(() => {}); };
   const openSupport = (orderId?: string) => openLink(supportUrl(orderId));
   const checkJoined = () => run(async () => {
     const fresh = await api<Account>('/api/me');
@@ -233,7 +240,7 @@ export default function Home() {
     {notice && <div className="toast" role="status"><Info size={17}/>{notice}<button onClick={() => setNotice('')} aria-label="Yopish"><X size={15}/></button></div>}
 
     {account?.join && !modal && !party && <div className="modal-backdrop"><section className="modal join-gate" role="dialog" aria-modal="true" aria-label="Kanalga obuna"><span className="join-icon">📢</span><h2>Kanalimizga obuna bo‘ling</h2><p>Xarid qilish uchun <b>{account.join.title}</b> kanaliga qo‘shiling. Har bir sotuv o‘sha yerda chiqadi.</p>
-      <button className="primary-button shine" onClick={() => openLink(account.join!.url)}>Kanalga o‘tish <ArrowRight size={18}/></button><button className="back-button" disabled={busy} onClick={checkJoined}><Check size={16}/> {busy ? 'Tekshirilmoqda…' : 'Obuna bo‘ldim'}</button><button className="support-link" onClick={() => openSupport()}><Headphones size={15}/> Yordamga yozing</button></section></div>}
+      <button className="primary-button shine" onClick={() => openChannel(account.join!.url)}>Kanalga o‘tish <ArrowRight size={18}/></button><button className="back-button" disabled={busy} onClick={checkJoined}><Check size={16}/> {busy ? 'Tekshirilmoqda…' : 'Obuna bo‘ldim'}</button><button className="support-link" onClick={() => openSupport()}><Headphones size={15}/> Yordamga yozing</button></section></div>}
 
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'buy' ? 'buy-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modalTitle} onClick={event => event.stopPropagation()}><div className="modal-handle"/><div className="modal-header">{modal === 'buy' ? <span/> : <div><span className="eyebrow">STARNEX</span><h2>{modalTitle}</h2></div>}<button className="icon-button" onClick={() => setModal(null)} aria-label="Yopish"><X size={20}/></button></div>
       {modal === 'buy' && <><div className="buy-hero"><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
