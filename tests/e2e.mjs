@@ -425,6 +425,19 @@ const tests = {
     assert.equal(posts().length, 11);
     await shop({ channelPosts: 1, channelRequired: 1 });
     assert.equal((await stars(12382, 'balance')).status, 403);
+    // The bot asks on every visit, also after somebody has left the channel again.
+    const last = () => sent.filter(m => m.body.chat_id === 12382).at(-1);
+    const write = text => hook({ message: { message_id: 1, date: now(), chat: { id: 12382, type: 'private' }, from: { id: 12382, first_name: 'Ali' }, text } });
+    for (const text of ['/start', '/balance']) { await write(text); assert.match(last().body.text, /obuna bo‘ling/); }
+    assert.equal(last().body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/sotuvlar');
+    await write('/support'); assert.match(last().body.text, /Saidagzamov_7/);
+    await press(12382, 'show:joined');
+    assert.ok(sent.some(m => m.method === 'answerCallbackQuery' && m.body.show_alert));
+    channel.members.add(12382);
+    await press(12382, 'show:joined'); assert.equal(last().method, 'sendPhoto');
+    channel.members.delete(12382);
+    await new Promise(resolve => setTimeout(resolve, 15_500));
+    await write('/start'); assert.match(last().body.text, /obuna bo‘ling/);
     await setChannel(OUTSIDER, 'left');
     assert.equal((await me(12382)).join, null);
   },

@@ -59,6 +59,11 @@ async function text(screen: Exclude<Screen, 'start'>, user: User) {
     `${icons[order.status]} ${order.kind === 'balance' ? 'Balans to‘ldirish' : `${order.quantity} ⭐ → @${order.recipient}`} · ${som(order.total)}\n     ${statusLabel(order)}`)].join('\n');
 }
 
+export const showJoin = (chatId: number, channel: { title: string; url: string }) => telegramCall('sendMessage', {
+  chat_id: chatId, text: `📢 Botdan foydalanish uchun “${channel.title}” kanaliga obuna bo‘ling.\n\nHar bir sotuv o‘sha yerda chiqadi. Obuna bo‘lgach, “✅ Obuna bo‘ldim” tugmasini bosing.`,
+  reply_markup: { inline_keyboard: [[{ text: '📢 Kanalga o‘tish', url: channel.url }], [{ text: '✅ Obuna bo‘ldim', callback_data: 'show:joined' }], [{ text: '💬 Yordam', callback_data: 'show:support' }]] },
+});
+
 export async function show(screen: Screen, chatId: number, user: User) {
   if (screen !== 'start') return telegramCall('sendMessage', { chat_id: chatId, text: await text(screen, user), reply_markup: back(screen) });
   const [caption, channel] = await Promise.all([welcome(user), getChannel().catch(() => null)]);

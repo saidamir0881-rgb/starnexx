@@ -1,5 +1,5 @@
 import type { Screen } from './bot';
-import { handleChannelMember, postSale, type MemberUpdate } from './channel';
+import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
 import { completeOrder, confirmByReceipt, confirmManually, recordNotice, UserError, type Order } from './store';
 
@@ -169,12 +169,20 @@ async function handleForward(message: TelegramMessage) {
 
 /** A customer may have blocked the bot, which must not make Telegram send the update again. */
 async function reply(screen: Screen, chatId: number, user: TelegramUser) {
-  const { show } = await import('./bot');
-  await show(screen, chatId, user).catch(error => console.error('Bot reply failed:', error instanceof Error ? error.message : error));
+  const { show, showJoin } = await import('./bot');
+  // Help stays open to everyone: somebody may have a problem with an order they already paid for.
+  const join = screen === 'support' ? null : await channelToJoin(user.id);
+  await (join ? showJoin(chatId, join) : show(screen, chatId, user)).catch(error => console.error('Bot reply failed:', error instanceof Error ? error.message : error));
 }
 
 async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>) {
-  const answer = (text: string) => telegramCall('answerCallbackQuery', { callback_query_id: query.id, text }).catch(() => {});
+  const answer = (text: string, show_alert = false) => telegramCall('answerCallbackQuery', { callback_query_id: query.id, text, show_alert }).catch(() => {});
+  if (query.data === 'show:joined') {
+    if (await channelToJoin(query.from.id)) return answer('Hali obuna bo‘lmadingiz. Kanalga qo‘shilib, qayta bosing.', true);
+    await answer('Rahmat! ✅');
+    if (query.message) await telegramCall('deleteMessage', { chat_id: query.message.chat.id, message_id: query.message.message_id }).catch(() => {});
+    return reply('start', query.from.id, query.from);
+  }
   const screen = query.data?.match(/^show:(start|balance|orders|help|support)$/)?.[1] as Screen | undefined;
   if (screen) {
     await telegramCall('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});

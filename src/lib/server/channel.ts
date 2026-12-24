@@ -42,6 +42,7 @@ export async function handleChannelMember({ chat, from, new_chat_member: bot }: 
   }
 }
 
+// Only spares Telegram the same question every two seconds while an order is watched; every new visit is checked.
 const members = new Map<number, number>();
 async function isMember(channelId: number, userId: number) {
   if ((members.get(userId) ?? 0) > Date.now()) return true;
@@ -50,7 +51,7 @@ async function isMember(channelId: number, userId: number) {
     error => { if (error instanceof Error && /participant|member not found|user not found/i.test(error.message)) return false; throw error; });
   if (joined) {
     if (members.size > 5000) members.clear();
-    members.set(userId, Date.now() + 5 * 60_000);
+    members.set(userId, Date.now() + 15_000);
   }
   return joined;
 }
