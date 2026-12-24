@@ -239,3 +239,4 @@ body{background:radial-gradient(ellipse 620px 380px at 50% -90px,#3b2a0c,transpa
 @keyframes recipient-wait{to{opacity:.4}}
 @media(prefers-reduced-motion:reduce){.recipient-check,.recipient-photo.loading{animation:none}}
 .support-link{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:14px;padding:10px;border:0;background:none;color:var(--muted);font-size:13px}.support-link:hover{color:var(--text)}
+.prizes{display:flex;justify-content:center;gap:8px;width:100%;margin:6px 0 4px}.prizes>div{flex:1;min-width:0;display:grid;justify-items:center;gap:4px;padding:10px 4px;border:1px solid var(--line);border-radius:16px;background:#ffffff08}.prizes b{font-size:24px;line-height:1}.prizes em{font-style:normal;font-weight:700;font-size:13px;white-space:nowrap}

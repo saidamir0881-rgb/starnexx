@@ -44,8 +44,8 @@ export function POST(request: Request) {
     if (!input.success) throw new UserError('So‘rov noto‘g‘ri', 400);
     const command = input.data;
     if (command.action === 'weekly_bonus') {
-      const { amount, winners } = await payWeeklyBonus();
-      await Promise.all(winners.map(winner => announceBonus(winner.userId, amount)));
+      const winners = await payWeeklyBonus();
+      await Promise.all(winners.map(winner => announceBonus(winner.userId, winner.place, winner.amount)));
     } else if (command.action === 'test_delivery') {
       if (!admin.username) throw new UserError('Tekshirish uchun Telegram username’ingiz bo‘lishi kerak', 400);
       return { ok: true, test: await testDelivery(admin.username).catch(error => { throw error instanceof DeliveryError ? new UserError(error.message) : error; }) };

@@ -5,7 +5,7 @@ import { ArrowLeft, Bot, ChevronRight, CircleDollarSign, Clock3, Minus, PackageC
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
-type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number };
+type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number };
 type DeliveryTest = { address: string; balance: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
@@ -32,7 +32,8 @@ const entryLabels: Record<string, string> = { topup: 'Karta orqali to‘ldirdi',
 const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar', Users], ['settings', 'Sozlamalar', SlidersHorizontal]] as const;
 const settingFields = [
   ['pricePerStar', '1 Star narxi', 'so‘m, yangi buyurtmalar uchun'], ['minStars', 'Eng kam miqdor', 'Stars'], ['maxStars', 'Eng ko‘p miqdor', 'Stars'],
-  ['cashbackPercent', 'Keshbek', 'foiz, 0 — o‘chirilgan'], ['weeklyBonus', 'Haftalik top-3 bonusi', 'so‘m, har biriga'],
+  ['cashbackPercent', 'Keshbek', 'foiz, 0 — o‘chirilgan'], ['weeklyBonus', 'Haftalik 1-o‘rin', 'so‘m, 0 — bonus yo‘q'],
+  ['weeklyBonus2', 'Haftalik 2-o‘rin', 'so‘m'], ['weeklyBonus3', 'Haftalik 3-o‘rin', 'so‘m'],
 ] as const;
 const deliveryFields = [
   ['dailyStars', 'Kunlik limit', 'Stars, bir kunda ko‘pi bilan'], ['tonRate', '1 TON narxi', 'so‘m, siz olgan narx. 0 — bozor kursi'], ['lowTon', 'Ogohlantirish', 'TON, shundan kam qolsa xabar keladi'],
@@ -217,7 +218,7 @@ export default function AdminPage() {
         <AutoDelivery data={data} say={say} onChanged={load}/>
         <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>To‘lov va bonus</h2></div></div>
           <div className="config-row"><div><strong>Avtomatik tasdiqlash</strong><span>{data.notice ? `Oxirgi HUMO xabari: ${formatDate(data.notice.receivedAt)}` : 'Telegram Business orqali HUMO xabari hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div>
-          {data.settings.weeklyBonus > 0 && <div className="config-row"><div><strong>O‘tgan hafta top-3 bonusi</strong><span>Har biriga {money(data.settings.weeklyBonus)}</span></div><Confirm disabled={busy} label="Bonusni berish" onConfirm={() => act({ action: 'weekly_bonus' })}/></div>}
+          {data.settings.weeklyBonus + data.settings.weeklyBonus2 + data.settings.weeklyBonus3 > 0 && <div className="config-row"><div><strong>O‘tgan hafta top-3 bonusi</strong><span>🥇 {money(data.settings.weeklyBonus)} · 🥈 {money(data.settings.weeklyBonus2)} · 🥉 {money(data.settings.weeklyBonus3)}</span></div><Confirm disabled={busy} label="Bonusni berish" onConfirm={() => act({ action: 'weekly_bonus' })}/></div>}
         </section></>}
     </>}
     {toast && <div className={`toast admin-toast${toast.bad ? ' bad' : ''}`} role="status"><Wallet size={17}/>{toast.text}<button onClick={() => setToast(null)} aria-label="Yopish"><X size={15}/></button></div>}

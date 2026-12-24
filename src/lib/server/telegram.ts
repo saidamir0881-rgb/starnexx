@@ -102,8 +102,8 @@ export const announceDelivery = (order: Order, cashback: number) =>
   notify(order.userId, `🎉 ${order.quantity} ⭐ @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`);
 export const announceRefund = (order: Order) =>
   notify(order.userId, `↩️ ${order.quantity} ⭐ buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
-export const announceBonus = (userId: number, amount: number) =>
-  notify(userId, `🏆 O‘tgan hafta top-3 xaridorlar qatoridasiz! Balansingizga ${som(amount)} bonus qo‘shildi.`);
+export const announceBonus = (userId: number, place: number, amount: number) =>
+  notify(userId, `${['🥇', '🥈', '🥉'][place - 1]} O‘tgan hafta reytingida ${place}-o‘rinni oldingiz! Balansingizga ${som(amount)} bonus qo‘shildi.`);
 
 export const announceAdjustment = (userId: number, amount: number, note: string) =>
   notify(userId, `${amount > 0 ? `💰 Balansingizga ${som(amount)} qo‘shildi.` : `Balansingizdan ${som(-amount)} ayirildi.`}${note ? `\nIzoh: ${note}` : ''}`);

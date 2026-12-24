@@ -10,7 +10,9 @@ const cardIsValid = (card: string) => /^[\d\s-]{16,23}$/.test(card) && /^\d{16,1
 
 /** Shop settings an admin may change in the panel; the env value is only the starting one. */
 export const settingLimits = {
-  pricePerStar: [1, 1_000_000], minStars: [1, 1_000_000], maxStars: [1, 1_000_000], cashbackPercent: [0, 50], weeklyBonus: [0, 10_000_000],
+  pricePerStar: [1, 1_000_000], minStars: [1, 1_000_000], maxStars: [1, 1_000_000], cashbackPercent: [0, 50], 
+  /** Weekly prizes in so'm for the first, second and third place. */
+  weeklyBonus: [0, 10_000_000], weeklyBonus2: [0, 10_000_000], weeklyBonus3: [0, 10_000_000],
   /** Automatic Stars delivery: on or off, Stars per day, so'm per TON (0: market rate), TON left in the wallet that triggers a warning. */
   autoDelivery: [0, 1], dailyStars: [0, 1_000_000], tonRate: [0, 10_000_000], lowTon: [0, 10_000],
 } as const satisfies Record<string, readonly [number, number]>;
@@ -35,6 +37,8 @@ export function getConfig() {
     maxStars: int('MAX_STARS', 10_000, ...settingLimits.maxStars),
     cashbackPercent: int('CASHBACK_PERCENT', 1, ...settingLimits.cashbackPercent),
     weeklyBonus: int('WEEKLY_BONUS', 10_000, ...settingLimits.weeklyBonus),
+    weeklyBonus2: 5_000,
+    weeklyBonus3: 3_000,
     autoDelivery: 0,
     dailyStars: 1000,
     tonRate: 0,
@@ -44,6 +48,8 @@ export function getConfig() {
 }
 
 export type AppConfig = ReturnType<typeof getConfig>;
+
+export const weeklyPrizes = (config: AppConfig) => [config.weeklyBonus, config.weeklyBonus2, config.weeklyBonus3];
 
 /** What still has to be set before customers can pay by card. */
 export function missingSettings(config: AppConfig) {

@@ -44,7 +44,7 @@ Telegram hujjatida boshqa bot yuborgan xabar biznes-botga yetkazilishi aniq yozi
 
 ## Admin panel
 
-`/admin` — faqat `ADMIN_TELEGRAM_IDS` dagi akkauntlar uchun, do‘kon ichidagi menyu tugmasidan ochiladi. To‘lovni tasdiqlash, yetkazilgan deb belgilash, balansga qaytarish va o‘tgan hafta top-3 bonusini berish mumkin. Balansdagi har bir o‘zgarish `starnex.ledger` da yoziladi.
+`/admin` — faqat `ADMIN_TELEGRAM_IDS` dagi akkauntlar uchun, do‘kon ichidagi menyu tugmasidan ochiladi. To‘lovni tasdiqlash, yetkazilgan deb belgilash, balansga qaytarish va o‘tgan hafta top-3 bonusini (o‘rinlarga qarab) berish mumkin. Balansdagi har bir o‘zgarish `starnex.ledger` da yoziladi.
 
 ## Tekshirish
 

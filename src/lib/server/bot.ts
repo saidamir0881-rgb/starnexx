@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { statusLabel } from '@/app/client';
 import { supportName, supportUrl } from '@/app/support';
-import { getConfig } from './config';
+import { getConfig, weeklyPrizes } from './config';
 import { getAccount, getBotProfile, getShopConfig, saveBotProfile } from './store';
 import { telegramCall, telegramUpload } from './telegram';
 
@@ -21,7 +21,8 @@ const menu = () => ({ inline_keyboard: [
 const back = (screen: Screen) => ({ inline_keyboard: [[screen === 'support' ? writeButton() : shopButton()], [...(screen === 'orders' || screen === 'help' ? [{ text: '💬 Yordam', callback_data: 'show:support' }] : []), { text: '◀️ Bosh menyu', callback_data: 'show:start' }]] });
 
 async function welcome(user: User) {
-  const { pricePerStar, minStars, cashbackPercent, weeklyBonus } = await getShopConfig();
+  const config = await getShopConfig(), prizes = weeklyPrizes(config);
+  const { pricePerStar, minStars, cashbackPercent } = config;
   return [
     `Salom, ${(user.first_name || 'do‘stim').slice(0, 64)}! 👋`, '',
     'STARNEX — Telegram Stars do‘koni.', '',
@@ -29,7 +30,7 @@ async function welcome(user: User) {
     '💳 To‘lov HUMO orqali yoki balansdan',
     '👥 O‘zingizga yoki do‘stingizga, faqat username kerak',
     ...(cashbackPercent ? [`🎁 Har xariddan ${cashbackPercent}% keshbek`] : []),
-    ...(weeklyBonus ? [`🏆 Haftaning top-3 xaridoriga ${som(weeklyBonus)}dan`] : []),
+    ...(prizes.some(Boolean) ? [`🏆 Haftalik reyting: ${prizes.map((prize, i) => prize && `${['🥇', '🥈', '🥉'][i]} ${som(prize)}`).filter(Boolean).join(', ')}`] : []),
     '', 'Boshlash uchun do‘konni oching 👇',
   ].join('\n');
 }

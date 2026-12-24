@@ -47,6 +47,11 @@ async function untilReady() {
   }
 }
 startApp();
+/** Straight to the database; only while the app is stopped, because the embedded one allows a single user. */
+async function sql(text) {
+  if (databaseUrl) { const { default: pg } = await import('pg'); const client = new pg.Client(databaseUrl); await client.connect(); await client.query(text); await client.end(); }
+  else { const { PGlite } = await import('@electric-sql/pglite'); const db = await PGlite.create(join(dataDir, 'pg')); await db.query(text); await db.close(); }
+}
 
 function initData(id, token = TOKEN) {
   const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id, first_name: `U${id}`, username: `user${id}` }) });
@@ -361,6 +366,26 @@ const tests = {
       assert.equal((await admin({ action: 'complete', id: order.id })).status, 200);
     }
     await shop({ autoDelivery: 0 });
+  },
+  async 'weekly prizes differ by place and are paid once'() {
+    assert.deepEqual((await call(1, '/api/config')).weeklyPrizes, [10000, 5000, 3000]);
+    const places = [71, 72, 73, 74];
+    for (const [i, id] of places.entries()) {
+      await me(id);
+      await admin({ action: 'adjust', userId: id, amount: 100000, note: '', requestId: crypto.randomUUID() });
+      const { order } = await stars(id, 'balance', 400 - i * 50);
+      assert.equal((await admin({ action: 'complete', id: order.id })).status, 200);
+    }
+    // Only a direct change of the database can move these purchases to last week.
+    stopApp(); await new Promise(resolve => setTimeout(resolve, 1000));
+    await sql(`update starnex.orders set completed_at = completed_at - interval '7 days' where user_id in (${places})`);
+    startApp(); await untilReady();
+    const before = await Promise.all(places.map(async id => (await me(id)).balance));
+    const answers = await Promise.all([1, 2].map(() => admin({ action: 'weekly_bonus' })));
+    assert.deepEqual(answers.map(a => a.status).sort(), [200, 409]);
+    const after = await Promise.all(places.map(async id => (await me(id)).balance));
+    assert.deepEqual(after.map((balance, i) => balance - before[i]), [10000, 5000, 3000, 0]);
+    assert.ok(await heard(72, '2-o‘rin'));
   },
 };
 

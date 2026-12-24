@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { DeliveryError } from './delivery-error';
-import { getConfig, settingLimits, type AppConfig, type SettingName } from './config';
+import { getConfig, weeklyPrizes, settingLimits, type AppConfig, type SettingName } from './config';
 import { transaction, type Query } from './db';
 import type { TelegramWebAppUser } from './telegram-auth';
 
@@ -365,15 +365,16 @@ export async function getLeaderboard(userId: number) {
 
 export async function payWeeklyBonus() {
   return transaction(async q => {
-    const { weeklyBonus } = await readShop(q);
+    const prizes = weeklyPrizes(await readShop(q));
     const [week] = await q<{ key: string }>(`select to_char((${weekStart} - interval '7 days') at time zone 'Asia/Tashkent', 'YYYY-MM-DD') as key`);
     await q('select pg_advisory_xact_lock(746103)');
     const prefix = `weekly:${week.key}:`;
     if ((await q('select 1 from starnex.ledger where key like $1 limit 1', [`${prefix}%`])).length) throw new UserError('O‘tgan hafta bonusi allaqachon berilgan');
-    const winners = await ranking(q, `${weekStart} - interval '7 days'`, weekStart, 3);
-    if (!winners.length || !weeklyBonus) throw new UserError('O‘tgan hafta uchun g‘oliblar yo‘q');
-    for (const winner of winners) await changeBalance(q, { key: `${prefix}${winner.userId}`, userId: winner.userId, orderId: null, type: 'weekly_bonus', amount: weeklyBonus });
-    return { amount: weeklyBonus, winners };
+    const leaders = await ranking(q, `${weekStart} - interval '7 days'`, weekStart, prizes.length);
+    const winners = leaders.map(({ userId }, i) => ({ userId, place: i + 1, amount: prizes[i] })).filter(winner => winner.amount > 0);
+    if (!winners.length) throw new UserError('O‘tgan hafta uchun g‘oliblar yo‘q');
+    for (const winner of winners) await changeBalance(q, { key: `${prefix}${winner.userId}`, userId: winner.userId, orderId: null, type: 'weekly_bonus', amount: winner.amount });
+    return winners;
   });
 }
 

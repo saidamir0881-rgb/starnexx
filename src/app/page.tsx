@@ -27,7 +27,8 @@ type Identity = { telegramId: number; username: string | null; firstName: string
 type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { balance: number; orders: Order[]; credits: Credit[]; card: string | null; cardName: string; isAdmin: boolean };
-type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; paymentsReady: boolean };
+const medals = ['🥇', '🥈', '🥉'];
+type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
 
 function Stars({ size = 26 }: { size?: number }) {
@@ -132,6 +133,7 @@ export default function Home() {
   const price = config?.pricePerStar ?? 0;
   const minStars = config?.minStars ?? 50;
   const maxStars = config?.maxStars ?? 10_000;
+  const prizes = config?.weeklyPrizes ?? [], hasPrizes = prizes.some(Boolean);
   const balance = account?.balance ?? 0;
   const orders = account?.orders ?? [];
   const total = quantity * price;
@@ -195,7 +197,7 @@ export default function Home() {
     {tab === 'Do\'kon' && <>
       {config && !config.paymentsReady && <div className="service-note warning"><Info size={17}/><span>Do‘kon hozircha buyurtma qabul qilmayapti.</span></div>}
       <section className={`balance-card${gain ? ' gained' : ''}`}><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span>{Boolean(config?.cashbackPercent) && <button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek {config?.cashbackPercent}% <ChevronRight size={15}/></button>}</div><div className="balance-bottom"><div className="balance-amount"><CountUp value={balance} hold={party !== null}/> <small>so'm</small>{gain > 0 && <span className="gain">+{money(gain)}</span>}</div><button className="primary-button" onClick={() => start('topup')}><Plus size={20}/> To‘ldirish</button></div></section>
-      {Boolean(config?.weeklyBonus) && <button className="weekly-card" onClick={() => setTab('Reyting')}><span className="weekly-icon">🏆</span><div><strong>Haftalik top-3 ga {money(config!.weeklyBonus)}</strong><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Xarid qiling — reytingga kiring'}</span></div><ChevronRight className="weekly-arrow"/></button>}
+      {hasPrizes && <button className="weekly-card" onClick={() => setTab('Reyting')}><span className="weekly-icon">🏆</span><div><strong>Haftalik bonus: {money(Math.max(...prizes))} gacha</strong><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Xarid qiling — reytingga kiring'}</span></div><ChevronRight className="weekly-arrow"/></button>}
       <section className="section-heading"><div><h1>Telegram Stars</h1>{config && <span>1 Star = {money(price)}</span>}</div><button className="text-link" onClick={() => setModal('help')}>Stars nima uchun kerak? <CircleHelp size={16}/></button></section>
       {!config && <div className="product-list" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="product-row skeleton" key={n}><i/><b/><em/></div>)}</div>}
       {config && <div className="product-list">{presets.filter(quantityOk).map((n, i) => <button className={`product-row${n === 250 ? ' popular' : ''}`} key={n} style={{ animationDelay: `${i * 45}ms` }} onClick={() => start('buy', n)}><div className={`stars-art count-${starCount(n)}`}>{Array.from({ length: starCount(n) }, (_, star) => <Stars key={star} size={starCount(n) === 4 ? 26 : 32}/>)}</div><div className="product-info"><strong>{n.toLocaleString('ru-RU')}</strong><span>Stars{n === 250 && <em className="popular-tag">Ommabop</em>}</span></div><span className="price-chip">{money(n * price)}</span></button>)}</div>}
@@ -204,14 +206,14 @@ export default function Home() {
     </>}
 
     {tab === 'Reyting' && <section className="page-content"><PageTitle title="Haftalik reyting" subtitle="Shu hafta eng ko‘p Stars olgan xaridorlar"/>
-      {Boolean(config?.weeklyBonus) && <div className="hero-panel ranking-hero"><Trophy size={48}/><strong>Hafta yakunida top-3 ga<br/>{money(config!.weeklyBonus)} bonus</strong><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Reyting har hafta yangilanadi'}</span></div>}
-      {board?.leaders.length ? <div className="order-list">{board.leaders.map((leader, i) => <article className="order-card" key={i}><div className="order-card-top"><div className="order-stars"><strong>{['🥇', '🥈', '🥉'][i] ?? `${i + 1}.`} {leader.name}{leader.isMe ? ' (siz)' : ''}</strong></div><strong>{leader.stars.toLocaleString('ru-RU')} ⭐</strong></div></article>)}</div>
+      {hasPrizes && <div className="hero-panel ranking-hero"><Trophy size={48}/><strong>Hafta yakunidagi bonuslar</strong><div className="prizes">{prizes.map((prize, i) => prize > 0 && <div key={i}><b>{medals[i]}</b><em>{money(prize)}</em></div>)}</div><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Reyting har hafta yangilanadi'}</span></div>}
+      {board?.leaders.length ? <div className="order-list">{board.leaders.map((leader, i) => <article className="order-card" key={i}><div className="order-card-top"><div className="order-stars"><strong>{medals[i] ?? `${i + 1}.`} {leader.name}{leader.isMe ? ' (siz)' : ''}</strong></div><strong>{leader.stars.toLocaleString('ru-RU')} ⭐</strong></div></article>)}</div>
         : <div className="empty-state ranking-empty"><div className="empty-icon"><Trophy size={28}/></div><strong>Bu hafta hali xaridlar yo‘q</strong><p>Birinchi bo‘lib Stars xarid qiling va reytingni boshlang.</p></div>}</section>}
 
     {tab === 'Bonuslar' && <section className="page-content"><PageTitle title="Bonuslar" subtitle="Xaridlaringiz uchun qo'shimcha imkoniyatlar"/>
       {config?.cashbackPercent ? <div className="hero-panel bonus-hero"><Gift size={43}/><strong>Har bir xariddan {config.cashbackPercent}% keshbek</strong><span>Stars yetkazilgach balansingizga tushadi</span></div> : null}
-      {config?.weeklyBonus ? <div className="list-card bonus-detail"><div className="bonus-icon"><TicketPercent/></div><div><strong>Haftalik top-3</strong><p>Hafta yakunida eng faol 3 xaridorning har biriga {money(config.weeklyBonus)} beriladi.</p></div><span className="green-label">Faol</span></div> : null}
-      {!config?.cashbackPercent && !config?.weeklyBonus && <div className="empty-state"><strong>Hozircha bonuslar yo‘q</strong></div>}</section>}
+      {hasPrizes ? <div className="list-card bonus-detail"><div className="bonus-icon"><TicketPercent/></div><div><strong>Haftalik top-3</strong><p>Hafta yakunida eng ko‘p Stars olganlarga: {prizes.map((prize, i) => prize && `${i + 1}-o‘rin ${money(prize)}`).filter(Boolean).join(', ')}.</p></div><span className="green-label">Faol</span></div> : null}
+      {!config?.cashbackPercent && !hasPrizes && <div className="empty-state"><strong>Hozircha bonuslar yo‘q</strong></div>}</section>}
 
     {tab === 'Tarix' && <section className="page-content"><PageTitle title="Buyurtmalar tarixi" subtitle="Oxirgi 50 ta buyurtmangiz"/><div className="history-filter"><span>Barcha buyurtmalar</span><span className="count-pill">{orders.length}</span></div>
       {orders.length === 0 ? <div className="empty-state"><div className="empty-icon"><History size={30}/></div><strong>{authError || 'Hozircha buyurtmalar yo‘q'}</strong><p>Telegram Stars xarid qilganingizdan so'ng buyurtmalar shu yerda ko'rinadi.</p><button className="primary-button" onClick={() => setTab('Do\'kon')}>Do'konga o'tish <ArrowRight size={17}/></button></div>
