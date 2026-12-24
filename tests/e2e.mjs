@@ -440,6 +440,19 @@ const tests = {
     channel.members.delete(12382);
     await new Promise(resolve => setTimeout(resolve, 15_500));
     await write('/start'); assert.match(last().body.text, /obuna bo‘ling/);
+    // The day's total is posted once the day is over, also when the server slept through 23:59.
+    const total = async () => { stopApp(); await new Promise(resolve => setTimeout(resolve, 1000)); await sql("update starnex.settings set value = value - 1 where name = 'reportedDay'"); startApp(); await untilReady(); };
+    const reports = () => posts().filter(m => /Kun yakuni/.test(m.body.text));
+    await total();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.equal(reports().length, 0); // Nothing was sold yesterday.
+    stopApp(); await new Promise(resolve => setTimeout(resolve, 1000));
+    await sql("update starnex.orders set completed_at = completed_at - interval '1 day' where user_id in (12381, 12382)");
+    await total();
+    for (let i = 0; i < 60 && !reports().length; i += 1) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.match(reports()[0].body.text, /Sotildi: 150 Stars\n👥 Xaridorlar: 2 kishi$/);
+    await new Promise(resolve => setTimeout(resolve, 21_000)); // Its next look at the clock.
+    assert.equal(reports().length, 1);
     await setChannel(OUTSIDER, 'left');
     assert.equal((await me(12382)).join, null);
   },

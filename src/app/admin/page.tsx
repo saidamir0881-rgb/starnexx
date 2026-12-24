@@ -5,7 +5,7 @@ import { ArrowLeft, Bot, ChevronRight, CircleDollarSign, Clock3, Minus, PackageC
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
-type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelRequired: number };
+type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number };
 type DeliveryTest = { address: string; balance: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
@@ -149,15 +149,17 @@ function AutoDelivery({ data, say, onChanged }: { data: Overview; say: Say; onCh
   </SettingsForm>;
 }
 
+type ChannelSetting = 'channelPosts' | 'channelReport' | 'channelRequired';
 function ChannelSettings({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
-  const toggle = async (name: 'channelPosts' | 'channelRequired') => {
+  const toggle = async (name: ChannelSetting) => {
     try { await api('/api/admin', { action: 'settings', values: { [name]: data.settings[name] ? 0 : 1 } }); say('Saqlandi.'); onChanged(); }
     catch (error) { say(problem(error), true); }
   };
-  const row = (name: 'channelPosts' | 'channelRequired', title: string, hint: string) => <div className="config-row"><div><strong className={data.settings[name] ? 'auto-on' : ''}>{title}</strong><span>{hint}</span></div>
+  const row = (name: ChannelSetting, title: string, hint: string) => <div className="config-row"><div><strong className={data.settings[name] ? 'auto-on' : ''}>{title}</strong><span>{hint}</span></div>
     <Confirm key={data.settings[name]} className={`admin-action${data.settings[name] ? '' : ' complete'}`} label={data.settings[name] ? 'O‘chirish' : 'Yoqish'} onConfirm={() => toggle(name)}/></div>;
   return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Telegram kanal</h2><p>{data.channel ? data.channel.title : 'Ulash uchun botni kanalingizga admin qiling'}</p></div></div>
     {data.channel && <>{row('channelPosts', 'Sotuvlar kanalga chiqadi', 'Mijoz ID’si yashirin ko‘rsatiladi')}
+      {row('channelReport', 'Kunlik hisob, 23:59 da', 'Kunda necha Stars sotilgani va necha kishi olgani')}
       {row('channelRequired', 'Majburiy obuna', data.channel.url ? 'Obuna bo‘lmaganlar xarid qila olmaydi' : 'Ishlamayapti: kanalga ochiq havola bering')}</>}
   </section>;
 }

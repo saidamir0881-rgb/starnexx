@@ -10,7 +10,7 @@ export type MemberUpdate = {
   new_chat_member: { status: string; can_post_messages?: boolean };
 };
 
-const failed = (what: string) => (error: unknown) => { console.error(`${what}:`, error instanceof Error ? error.message : error); return null; };
+export const failed = (what: string) => (error: unknown) => { console.error(`${what}:`, error instanceof Error ? error.message : error); return null; };
 
 let known: { channel: Channel; at: number } | undefined;
 export async function getChannel(): Promise<Channel | null> {
@@ -69,12 +69,17 @@ export async function channelToJoin(userId: number): Promise<{ title: string; ur
 }
 
 let botName = '';
+export async function buyButton() {
+  botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
+  return { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${botName}?start=kanal` }]] };
+}
+
 /** One post per delivered order. The buyer stays unknown: only the ends of the ID are shown. */
 export async function postSale(order: Order) {
   const post = async () => {
     const id = await getChannelId();
     if (!id) return;
-    botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
+    const reply_markup = await buyButton();
     if (!await claimPost(order.id) || !(await getShopConfig()).channelPosts) return;
     const { number, seconds, today } = await saleNumber(order.id);
     const buyer = String(order.userId);
@@ -82,7 +87,7 @@ export async function postSale(order: Order) {
       chat_id: id,
       text: [today ? `🛍 Yangi xarid · bugungi ${number}-xarid` : '🛍 Xarid', '', `⭐ ${order.quantity.toLocaleString('ru-RU')} Stars`, `💰 ${order.total.toLocaleString('ru-RU')} so‘m`,
         seconds <= 120 ? `⚡ ${seconds} soniyada yetkazildi` : '✅ Yetkazildi', '', `🆔 ${buyer.slice(0, 2)}***${buyer.slice(-2)}`].join('\n'),
-      reply_markup: { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${botName}?start=kanal` }]] },
+      reply_markup,
     }).catch(async error => { await releasePost(order.id); throw error; });
   };
   await post().catch(failed('Could not post the sale to the channel'));

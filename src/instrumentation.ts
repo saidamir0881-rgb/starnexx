@@ -9,5 +9,6 @@ export async function register() {
     const { runDeliveries, watchFragment } = await import('./lib/server/delivery');
     runDeliveries();
     watchFragment();
+    (await import('./lib/server/report')).watchReports();
   }
 }

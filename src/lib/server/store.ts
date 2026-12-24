@@ -343,6 +343,18 @@ export const saleNumber = (id: string) => transaction(async q => (await q<{ numb
       and s.completed_at >= date_trunc('day', o.completed_at at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')::int as number
   from starnex.orders o where o.id = $1`, [id]))[0]);
 
+/** Takes on the daily reports up to this day (counted since 1970) and returns the first one still to post. The very first call only sets the start. */
+export const takeReports = (day: number) => transaction(async q => {
+  await q("insert into starnex.settings(name, value, updated_by) values ('reportedDay', $1, 0) on conflict (name) do nothing", [day]);
+  const [{ value }] = await q<{ value: number }>("select value from starnex.settings where name = 'reportedDay' for update");
+  if (value < day) await q("update starnex.settings set value = $1, updated_at = now() where name = 'reportedDay'", [day]);
+  return value + 1;
+});
+/** A report could not be posted: this is the last day that was. */
+export const returnReports = (day: number) => transaction(async q => { await q("update starnex.settings set value = $1, updated_at = now() where name = 'reportedDay'", [day]); });
+export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; buyers: number }>(`select coalesce(sum(quantity), 0)::int as stars, count(distinct user_id)::int as buyers
+  from starnex.orders where kind = 'stars' and status = 'completed' and completed_at >= $1 and completed_at < $2`, [from.toISOString(), to.toISOString()]))[0]);
+
 /** Remembers whether Fragment is reachable with the shop's login. True when that has just changed. */
 export async function noteFragmentLogin(lost: boolean) {
   return transaction(async q => (await q(lost
