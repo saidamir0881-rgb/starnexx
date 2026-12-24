@@ -1,0 +1,18 @@
+name: Wake the shop for the daily report
+# The free server sleeps without visitors. GitHub often starts late, so it is woken several times before 23:59 in Tashkent (18:59 UTC);
+# once awake, the server stays awake by itself until the report is posted.
+on:
+  schedule:
+    - cron: '47 17 * * *'
+    - cron: '4 18 * * *'
+    - cron: '19 18 * * *'
+    - cron: '34 18 * * *'
+    - cron: '49 18 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: curl -sS --fail --max-time 90 --retry 3 --retry-all-errors https://starnexx-ym2k.onrender.com/health
