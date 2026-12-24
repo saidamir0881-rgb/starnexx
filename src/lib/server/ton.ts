@@ -109,9 +109,9 @@ export async function signPayment(payment: Payment, state: { seqno: number; acti
 export const broadcast = (boc: string) => call<unknown>('sendBoc', { boc }, true);
 
 /** Looks for the signed message among the wallet's latest transactions. */
-export async function findPayment(bodyHash: string, payment: { to: string; amount: bigint }): Promise<'sent' | 'rejected' | null> {
+export async function findPayment(bodyHash: string, payment: { to: string; amount: bigint }, latest = 30): Promise<'sent' | 'rejected' | null> {
   const { contract } = await openWallet();
-  const rows = await call<{ data: string }[]>('getTransactions', { address: contract.address.toString(), limit: '30' });
+  const rows = await call<{ data: string }[]>('getTransactions', { address: contract.address.toString(), limit: String(latest) });
   for (const row of rows) {
     const transaction = loadTransaction(Cell.fromBase64(row.data).beginParse());
     if (transaction.inMessage?.info.type !== 'external-in' || transaction.inMessage.body.hash().toString('hex') !== bodyHash) continue;

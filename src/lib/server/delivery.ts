@@ -10,8 +10,8 @@ import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, w
  * The chain accepts it once. An order returns to manual delivery only when it is certain that no money left.
  */
 const tick = Number(process.env.DELIVERY_TICK_MS) || 5000;
-/** Pause between looks at a payment that is on its way. Short, but within toncenter's one request per second. */
-const poll = Math.min(tick, 1500);
+/** Pauses between looks: at the chain, where toncenter allows about one request per second, and at Fragment. */
+const chainPause = Math.min(tick, 900), fragmentPause = Math.min(tick, 600);
 const ticks = (count: number) => (count * tick) / 1000; // in seconds
 const FEE = 50_000_000n; // 0.05 TON kept for network fees
 const nano = (amount: bigint) => Number(amount) / 1e9;
@@ -36,6 +36,21 @@ export async function testDelivery(username: string) {
   return { address: wallet.address, balance: nano(wallet.balance), rate: Math.round(rate), quantity, ton: nano(invoice.amount), cost, price: quantity * pricePerStar };
 }
 
+/** How long each step of the running delivery took, for the server's log. */
+let steps: { at: number; text: string[] } = { at: 0, text: [] };
+function step(name: string) {
+  if (steps.at) steps.text.push(`${name} ${((Date.now() - steps.at) / 1000).toFixed(1)}s`);
+  steps.at = Date.now();
+}
+
+let reported = '';
+/** Tells Fragment about the payment, as its page does. Fragment also sees the chain by itself, so a failure is harmless. */
+async function report(orderId: string, confirm: Invoice['confirm'], boc: string) {
+  if (!confirm || reported === orderId) return;
+  const answer = await reportPayment(confirm, boc).catch(() => null);
+  if (answer && !answer.error) reported = orderId;
+}
+
 let lastBroadcast = 0;
 function send(boc: string) {
   lastBroadcast = Date.now();
@@ -43,6 +58,7 @@ function send(boc: string) {
 }
 
 async function start(delivery: Delivery) {
+  steps = { at: Date.now(), text: [] };
   try {
     const { wallet, invoice, cost } = await quote(delivery.recipient, delivery.quantity);
     if (cost > delivery.income) throw new DeliveryError(`Zarar bo‘ladi: tannarx ${cost} so‘m, tushum ${delivery.income} so‘m. Star narxini ko‘taring.`);
@@ -55,7 +71,9 @@ async function start(delivery: Delivery) {
       ...signed, seqno: wallet.seqno, validUntil, payTo: invoice.to, payNano: Number(invoice.amount), cost, confirm: invoice.confirm,
     });
     if (!saved) return; // Delivered by hand, refunded or taken over in the meantime.
+    step('prepared');
     await send(signed.boc);
+    void report(delivery.orderId, invoice.confirm, signed.boc);
     const { lowTon } = await getShopConfig();
     const left = nano(wallet.balance - invoice.amount);
     if (left < lowTon && nano(wallet.balance) >= lowTon) await announceLowWallet(left, wallet.address);
@@ -73,19 +91,28 @@ async function doubt(delivery: Delivery, reason: string) {
   if (order) await announceDeliveryDoubt(order, reason);
 }
 
-/** Finds out what became of a payment that was sent. Safe to run any number of times, in any process. */
-async function settle(delivery: Delivery) {
+/** Finds out what became of a payment that was sent. Safe to run any number of times, in any process. True when Fragment can be asked right away. */
+async function settle(delivery: Delivery): Promise<boolean> {
   const payment = { to: delivery.payTo, amount: BigInt(delivery.payNano) };
-  const wallet = await walletState();
-  const found = wallet.seqno > delivery.seqno ? await findPayment(delivery.bodyHash, payment) : null;
+  // One request is enough to see the payment arrive. The wallet itself is asked only when something has to be decided.
+  let found = await findPayment(delivery.bodyHash, payment, 5);
+  if (!found && Date.now() - lastBroadcast < tick) return false;
+  const wallet = found ? null : await walletState();
+  if (wallet && wallet.seqno > delivery.seqno) found = await findPayment(delivery.bodyHash, payment);
   if (found === 'sent') {
-    if (await markLanded(delivery) && delivery.confirm) await reportPayment(delivery.confirm as NonNullable<Invoice['confirm']>, delivery.boc).catch(() => { /* Fragment sees the chain too. */ });
-  } else if (found === 'rejected') {
+    const early = reported === delivery.orderId;
+    if (await markLanded(delivery)) await report(delivery.orderId, delivery.confirm as Invoice['confirm'], delivery.boc);
+    step('on chain');
+    return early; // Fragment gets a moment to notice a payment it has only just been told about.
+  }
+  if (found === 'rejected') {
     const reason = 'Hamyon to‘lovni o‘tkazmadi, pul yechilmadi (balansni tekshiring)';
     const order = await failDelivery(delivery, reason);
     if (order) await announceDeliveryProblem(order, reason);
+  } else if (!wallet) {
+    return false;
   } else if (now() < delivery.validUntil) {
-    if (wallet.seqno === delivery.seqno && Date.now() - lastBroadcast >= tick) await send(delivery.boc);
+    if (wallet.seqno === delivery.seqno) await send(delivery.boc);
   } else if (now() > delivery.validUntil + ticks(12)) {
     // The wallet never used this message, and by now the chain refuses it for good.
     if (wallet.seqno === delivery.seqno && wallet.readAt > delivery.validUntil) {
@@ -94,6 +121,7 @@ async function settle(delivery: Delivery) {
       if (order) await announceDeliveryProblem(order, reason);
     } else if (wallet.seqno > delivery.seqno) await doubt(delivery, 'To‘lov o‘tgan-o‘tmagani aniqlanmadi');
   }
+  return false;
 }
 
 let mode = 'new';
@@ -103,6 +131,8 @@ async function confirm(delivery: Delivery) {
   if (state?.done) {
     mode = 'new';
     const result = await finishDelivery(delivery);
+    step('Stars given');
+    console.info('Delivery steps:', steps.text.join(', '));
     if (result) await announceDelivery(result.order, result.cashback);
   } else if (now() > delivery.landedAt + ticks(48)) {
     mode = 'new';
@@ -114,9 +144,10 @@ async function work() {
   for (;;) {
     const active = await getActiveDelivery();
     if (active) {
-      try { if (active.state === 'sending') await settle(active); else await confirm(active); }
+      let askNow = false;
+      try { if (active.state === 'sending') askNow = await settle(active); else await confirm(active); }
       catch (error) { console.error('Delivery check failed:', error instanceof Error ? error.message : error); }
-      await wait(poll);
+      if (!askNow) await wait(active.state === 'sending' ? chainPause : fragmentPause);
       continue;
     }
     const next = await claimDelivery(missingDeliverySettings().length === 0);
