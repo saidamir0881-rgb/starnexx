@@ -38,6 +38,10 @@ const shop = 'https://starnexx-ym2k.onrender.com';
 const target = shop + '/' + location.search + location.hash;
 const started = Date.now(), text = document.getElementById('text'), open = document.getElementById('open');
 open.href = target;
+// Phones take these commands only from the page Telegram opened first, so the shop cannot give them itself.
+for (const [name, data] of [['web_app_ready', {}], ['web_app_expand', {}], ['web_app_set_header_color', { color: '#090909' }], ['web_app_set_background_color', { color: '#090909' }]]) {
+  try { window.TelegramWebviewProxy?.postEvent(name, JSON.stringify(data)); } catch { /* Not inside Telegram. */ }
+}
 for (let i = 0; i < 16; i += 1) {
   const flake = document.createElement('i');
   flake.textContent = '❄';

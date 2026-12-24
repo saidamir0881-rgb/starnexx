@@ -185,11 +185,14 @@ export default function Home() {
     flash(action === 'cancel' ? 'Buyurtma bekor qilindi.' : 'Xabar yuborildi. To‘lov tekshirilmoqda.');
   });
   const copy = (text: string, message: string) => { navigator.clipboard.writeText(text).then(() => flash(message)).catch(() => flash('Nusxalab bo‘lmadi.')); };
-  // Telegram opens the chat behind this window, so the window has to go or nothing seems to happen.
   const openLink = (url: string) => {
     const webApp = window.Telegram?.WebApp;
     if (!webApp?.openTelegramLink || !webApp.initData) { window.open(url, '_blank', 'noopener'); return; }
+    // On phones Telegram obeys only the address it opened first, the waiting page in splash/, and ignores the shop's
+    // commands. An ordinary link to t.me works from any address.
+    if (/^(ios|android)/.test(webApp.platform ?? '')) { window.location.href = url; return; }
     webApp.openTelegramLink(url);
+    // On a computer the chat opens behind this window, so the window has to go or nothing seems to happen.
     window.setTimeout(() => webApp.close?.(), 500);
   };
   const openChannel = (url: string) => { openLink(url); void api('/api/join', {}).catch(() => {}); };

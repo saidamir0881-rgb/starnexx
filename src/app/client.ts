@@ -1,5 +1,6 @@
 type TelegramWebApp = {
   initData?: string;
+  platform?: string;
   initDataUnsafe?: { user?: { id: number; username?: string; first_name?: string; photo_url?: string } };
   ready?: () => void; expand?: () => void; close?: () => void;
   openTelegramLink?: (url: string) => void;
