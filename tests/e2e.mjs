@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeWorld, world, worldEnv } from './fake-fragment.mjs';
+import { closeWorld, walletAddress, world, worldEnv } from './fake-fragment.mjs';
 
 const TOKEN = '1:test', SECRET = 'test-secret', ADMIN = 900, OUTSIDER = 666, PORT = Number(process.env.TEST_PORT || 3111);
 const databaseUrl = process.env.TEST_DATABASE_URL || '';
@@ -239,7 +239,7 @@ const tests = {
     assert.ok(await heard(ADMIN, 'Yetkazish kerak', order.id));
     assert.equal((await admin({ action: 'deliver', id: order.id })).status, 409);
     const { test } = await admin({ action: 'test_delivery' });
-    assert.deepEqual([test.quantity, test.ton, test.balance], [50, 1, 100]);
+    assert.deepEqual([test.quantity, test.ton, test.balance, test.address], [50, 1, 100, walletAddress]);
     assert.equal(world.sends, 0);
     assert.equal((await call(20, '/api/admin', { action: 'test_delivery' })).status, 403);
     await shop({ autoDelivery: 1, dailyStars: 5000 });

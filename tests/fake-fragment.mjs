@@ -1,9 +1,11 @@
 // A pretend fragment.com and TON network, so that automatic delivery can be tested without money.
 import { createServer } from 'node:http';
 import { Address, beginCell, Cell, Dictionary, loadMessage, storeMessage, storeTransaction } from '@ton/core';
-import { mnemonicNew } from '@ton/crypto';
+import { WalletContractV5R1 } from '@ton/ton';
 
-export const words = (await mnemonicNew(24)).join(' ');
+// The public BIP39 example phrase, with the TON key that Tonkeeper's own tests expect for it.
+const words = `${'abandon '.repeat(11)}about`;
+export const walletAddress = WalletContractV5R1.create({ workchain: 0, publicKey: Buffer.from('7952e94118f34607c75e23258dd9220d66ccac5a3ee074125c25068e8107bfbf', 'hex') }).address.toString({ bounceable: false });
 const FRAGMENT_WALLET = Address.parse('0:852443f8599fe6a5da34fe43049ac4e0beb3071bb2bfb56635ea9421287c283a');
 /** `network`: accept, lose-reply (accepted, but answers an error), drop (never arrives), swallow (used up without a trace). */
 export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, transactions: [], invoices: new Map(), used: new Set() };

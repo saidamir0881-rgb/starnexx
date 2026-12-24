@@ -1,5 +1,6 @@
 import { Address, beginCell, Cell, external, internal, loadTransaction, SendMode, storeMessage } from '@ton/core';
-import { mnemonicToPrivateKey, mnemonicValidate } from '@ton/crypto';
+import { createHash, pbkdf2Sync } from 'node:crypto';
+import { deriveEd25519Path, keyPairFromSeed, mnemonicToPrivateKey, mnemonicValidate, mnemonicWordList } from '@ton/crypto';
 import { WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { DeliveryError } from './delivery-error';
 
@@ -13,6 +14,24 @@ const env = () => ({
 });
 export const missingWalletSettings = () => (env().words.length ? [] : ['TON_WALLET_WORDS']);
 
+/** Checks the last bits of a BIP39 phrase: a mistyped word would otherwise open a different, empty wallet. */
+function isBip39(words: string[]) {
+  const indexes = words.map(word => mnemonicWordList.indexOf(word));
+  if (![12, 24].includes(words.length) || indexes.includes(-1)) return false;
+  const bits = indexes.map(index => index.toString(2).padStart(11, '0')).join('');
+  const check = words.length / 3;
+  const entropy = Buffer.from(bits.slice(0, -check).match(/.{8}/g)!.map(byte => parseInt(byte, 2)));
+  return createHash('sha256').update(entropy).digest()[0].toString(2).padStart(8, '0').slice(0, check) === bits.slice(-check);
+}
+
+/** Older TON wallets have their own 24 words; Tonkeeper's newer ones use BIP39, usually 12 words. */
+async function readKeys(words: string[]) {
+  if (words.length === 24 && await mnemonicValidate(words)) return mnemonicToPrivateKey(words);
+  if (!isBip39(words)) throw new DeliveryError('TON_WALLET_WORDS noto‘g‘ri: 12 yoki 24 ta so‘zni tartibi bilan, xatosiz yozing');
+  const seed = pbkdf2Sync(words.join(' '), 'mnemonic', 2048, 64, 'sha512');
+  return keyPairFromSeed(await deriveEd25519Path(seed, [44, 607, 0]));
+}
+
 type Wallet = { contract: WalletContractV4 | WalletContractV5R1; secretKey: Buffer };
 let opened: { id: string; wallet: Promise<Wallet> } | undefined;
 
@@ -22,8 +41,7 @@ function openWallet(): Promise<Wallet> {
   if (opened?.id !== id) {
     opened = { id, wallet: (async () => {
       if (version !== 'v5r1' && version !== 'v4r2') throw new DeliveryError('TON_WALLET_VERSION v5r1 yoki v4r2 bo‘lishi kerak');
-      if (words.length !== 24 || !await mnemonicValidate(words)) throw new DeliveryError('TON_WALLET_WORDS noto‘g‘ri: hamyonning 24 ta so‘zi kerak');
-      const { publicKey, secretKey } = await mnemonicToPrivateKey(words);
+      const { publicKey, secretKey } = await readKeys(words);
       return { contract: version === 'v4r2' ? WalletContractV4.create({ workchain: 0, publicKey }) : WalletContractV5R1.create({ workchain: 0, publicKey }), secretKey };
     })() };
   }
