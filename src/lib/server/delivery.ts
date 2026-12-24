@@ -2,7 +2,7 @@ import { DeliveryError } from './delivery-error';
 import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, type Invoice } from './fragment';
 import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markLanded, noteFragmentLogin, parkDelivery, recordSending, retryDelivery, type Delivery } from './store';
 import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet } from './telegram';
-import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletState } from './ton';
+import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletAddress, walletState } from './ton';
 
 /*
  * Sends paid Stars orders through Fragment, one at a time. The rule that keeps an order from being paid twice:
@@ -10,18 +10,19 @@ import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, w
  * The chain accepts it once. An order returns to manual delivery only when it is certain that no money left.
  */
 const tick = Number(process.env.DELIVERY_TICK_MS) || 5000;
+/** Pause between looks at a payment that is on its way. Short, but within toncenter's one request per second. */
+const poll = Math.min(tick, 1500);
 const ticks = (count: number) => (count * tick) / 1000; // in seconds
 const FEE = 50_000_000n; // 0.05 TON kept for network fees
 const nano = (amount: bigint) => Number(amount) / 1e9;
 const now = () => Math.floor(Date.now() / 1000);
-const wait = () => new Promise(resolve => setTimeout(resolve, tick));
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export const missingDeliverySettings = () => [...missingWalletSettings(), ...missingFragmentSettings()];
 
 async function quote(username: string, quantity: number) {
   const { tonRate } = await getShopConfig();
-  const [wallet, rate] = [await walletState(), await tonPrice(tonRate)];
-  const invoice = await createInvoice(username, quantity, wallet.address);
+  const [wallet, rate, invoice] = await Promise.all([walletState(), tonPrice(tonRate), walletAddress().then(address => createInvoice(username, quantity, address))]);
   return { wallet, rate, invoice, cost: Math.ceil(nano(invoice.amount + FEE / 5n) * rate) };
 }
 
@@ -33,6 +34,12 @@ export async function testDelivery(username: string) {
   const quantity = Math.max(50, minStars);
   const { wallet, rate, invoice, cost } = await quote(username, quantity);
   return { address: wallet.address, balance: nano(wallet.balance), rate: Math.round(rate), quantity, ton: nano(invoice.amount), cost, price: quantity * pricePerStar };
+}
+
+let lastBroadcast = 0;
+function send(boc: string) {
+  lastBroadcast = Date.now();
+  return broadcast(boc).catch(() => { /* It may have arrived; settle() finds out and tries again. */ });
 }
 
 async function start(delivery: Delivery) {
@@ -48,7 +55,7 @@ async function start(delivery: Delivery) {
       ...signed, seqno: wallet.seqno, validUntil, payTo: invoice.to, payNano: Number(invoice.amount), cost, confirm: invoice.confirm,
     });
     if (!saved) return; // Delivered by hand, refunded or taken over in the meantime.
-    await broadcast(signed.boc).catch(() => { /* It may have arrived; settle() finds out. */ });
+    await send(signed.boc);
     const { lowTon } = await getShopConfig();
     const left = nano(wallet.balance - invoice.amount);
     if (left < lowTon && nano(wallet.balance) >= lowTon) await announceLowWallet(left, wallet.address);
@@ -78,7 +85,7 @@ async function settle(delivery: Delivery) {
     const order = await failDelivery(delivery, reason);
     if (order) await announceDeliveryProblem(order, reason);
   } else if (now() < delivery.validUntil) {
-    if (wallet.seqno === delivery.seqno) await broadcast(delivery.boc).catch(() => { /* Tried again on the next round. */ });
+    if (wallet.seqno === delivery.seqno && Date.now() - lastBroadcast >= tick) await send(delivery.boc);
   } else if (now() > delivery.validUntil + ticks(12)) {
     // The wallet never used this message, and by now the chain refuses it for good.
     if (wallet.seqno === delivery.seqno && wallet.readAt > delivery.validUntil) {
@@ -109,12 +116,12 @@ async function work() {
     if (active) {
       try { if (active.state === 'sending') await settle(active); else await confirm(active); }
       catch (error) { console.error('Delivery check failed:', error instanceof Error ? error.message : error); }
-      await wait();
+      await wait(poll);
       continue;
     }
     const next = await claimDelivery(missingDeliverySettings().length === 0);
     if (!next) return;
-    if (next === 'later') { await wait(); continue; }
+    if (next === 'later') { await wait(tick); continue; }
     if ('off' in next) await announceDeliveryProblem(next.off, 'Avtomatik yuborish o‘chirilgan');
     else await start(next);
   }

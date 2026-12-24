@@ -117,11 +117,13 @@ export default function Home() {
 
   // While something is in progress, keep its state fresh.
   const hasOpenOrders = Boolean(account?.orders.some(order => order.status === 'awaiting_payment' || order.status === 'paid'));
+  // Automatic delivery takes seconds; an old paid order waits for the admin instead.
+  const isArriving = Boolean(account?.orders.some(order => order.status === 'paid' && Date.now() - Date.parse(order.createdAt) < 45 * 60_000));
   useEffect(() => {
     if (!hasOpenOrders) return;
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, isArriving ? 2000 : 5000);
     return () => window.clearInterval(timer);
-  }, [hasOpenOrders, refresh]);
+  }, [hasOpenOrders, isArriving, refresh]);
 
   useEffect(() => {
     const button = window.Telegram?.WebApp?.BackButton;

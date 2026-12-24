@@ -64,10 +64,11 @@ async function call<T>(method: string, params: Record<string, unknown>, post = f
   }
 }
 
+export const walletAddress = async () => (await openWallet()).contract.address.toString({ bounceable: false });
+
 /** `readAt` is the chain time of the answer: it proves that an expired payment can no longer land. */
 export async function walletState() {
-  const { contract } = await openWallet();
-  const address = contract.address.toString({ bounceable: false });
+  const address = await walletAddress();
   const info = await call<{ balance: string | number; state: string; sync_utime: number }>('getAddressInformation', { address });
   let seqno = 0;
   if (info.state === 'active') {
