@@ -46,6 +46,14 @@ create table if not exists starnex.ledger (
   amount bigint not null,
   created_at timestamptz not null default now()
 );
+alter table starnex.ledger add column if not exists note text;
+alter table starnex.ledger add column if not exists admin_id bigint;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'ledger_type_v2') then
+    alter table starnex.ledger drop constraint if exists ledger_type_check;
+    alter table starnex.ledger add constraint ledger_type_v2 check (type in ('topup','purchase','refund','cashback','weekly_bonus','adjustment'));
+  end if;
+end $$;
 create index if not exists ledger_user on starnex.ledger(user_id, created_at desc);
 
 create table if not exists starnex.receipts (
@@ -54,6 +62,13 @@ create table if not exists starnex.receipts (
   amount bigint not null,
   paid_at timestamptz not null,
   created_at timestamptz not null default now()
+);
+
+create table if not exists starnex.settings (
+  name text primary key,
+  value bigint not null,
+  updated_by bigint not null,
+  updated_at timestamptz not null default now()
 );
 
 create table if not exists starnex.last_notice (

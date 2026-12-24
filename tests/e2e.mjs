@@ -141,6 +141,48 @@ const tests = {
     assert.deepEqual(overview.missing, []);
     assert.equal((await call(ADMIN, '/api/admin', { action: 'weekly_bonus' })).status, 409);
   },
+  async 'admin changes a balance once, with a trace'() {
+    await me(8);
+    const add = { action: 'adjust', userId: 8, amount: 15000, note: 'Sovg‘a', requestId: crypto.randomUUID() };
+    assert.equal((await call(8, '/api/admin', add)).status, 403);
+    const results = await Promise.all([1, 2, 3].map(() => call(ADMIN, '/api/admin', add)));
+    assert.deepEqual(results.map(r => r.status), [200, 200, 200]);
+    const account = await me(8);
+    assert.equal(account.balance, 15000);
+    assert.deepEqual(account.credits.map(c => c.amount), [15000]);
+    assert.equal(sent.filter(m => m.body.chat_id === 8 && m.body.text.includes('Sovg‘a')).length, 1);
+    const change = amount => call(ADMIN, '/api/admin', { action: 'adjust', userId: 8, amount, note: '', requestId: crypto.randomUUID() });
+    assert.equal((await change(-15001)).status, 409);
+    assert.equal((await change(0)).status, 400);
+    assert.equal((await change(1.5)).status, 400);
+    assert.equal((await change(-5000)).balance, 10000);
+    assert.equal((await call(ADMIN, '/api/admin', { ...add, userId: 12345, requestId: crypto.randomUUID() })).status, 404);
+    const { customer, history } = await call(ADMIN, '/api/admin/customers?id=8');
+    assert.equal(customer.balance, 10000);
+    assert.deepEqual(history.map(h => [h.type, h.amount, h.note]), [['adjustment', -5000, null], ['adjustment', 15000, 'Sovg‘a']]);
+  },
+  async 'admin sees customers, customers do not'() {
+    assert.equal((await call(1, '/api/admin/customers')).status, 403);
+    assert.equal((await call(1, '/api/admin/customers?id=8')).status, 403);
+    const { customers } = await call(ADMIN, '/api/admin/customers?search=@USER8');
+    assert.deepEqual(customers.map(c => c.id), [8]);
+    const byBalance = (await call(ADMIN, '/api/admin/customers?sort=balance')).customers.map(c => c.balance);
+    assert.deepEqual(byBalance, [...byBalance].sort((a, b) => b - a));
+    assert.equal((await call(ADMIN, '/api/admin/customers?sort=drop')).status, 200);
+  },
+  async 'admin settings apply at once and protect the shown price'() {
+    const save = values => call(ADMIN, '/api/admin', { action: 'settings', values });
+    assert.equal((await call(8, '/api/admin', { action: 'settings', values: { pricePerStar: 1 } })).status, 403);
+    assert.equal((await save({ pricePerStar: 100, cashbackPercent: 2 })).status, 200);
+    assert.equal((await call(8, '/api/config')).pricePerStar, 100);
+    const buy = unitPrice => call(8, '/api/orders', { kind: 'stars', method: 'balance', recipient: 'receiver', quantity: 50, unitPrice });
+    assert.equal((await buy(200)).status, 409);
+    assert.equal((await me(8)).balance, 10000);
+    assert.equal((await buy(100)).order.total, 5000);
+    for (const values of [{ pricePerStar: 0 }, { cashbackPercent: 51 }, { minStars: 20000 }, { botToken: 1 }]) assert.equal((await save(values)).status, 400);
+    const config = await call(8, '/api/config');
+    assert.deepEqual([config.pricePerStar, config.cashbackPercent, config.minStars], [100, 2, 50]);
+  },
 };
 
 let failed = 0;

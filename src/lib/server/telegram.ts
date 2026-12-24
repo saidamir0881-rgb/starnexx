@@ -79,6 +79,9 @@ export const announceRefund = (order: Order) =>
 export const announceBonus = (userId: number, amount: number) =>
   notify(userId, `🏆 O‘tgan hafta top-3 xaridorlar qatoridasiz! Balansingizga ${som(amount)} bonus qo‘shildi.`);
 
+export const announceAdjustment = (userId: number, amount: number, note: string) =>
+  notify(userId, `${amount > 0 ? `💰 Balansingizga ${som(amount)} qo‘shildi.` : `Balansingizdan ${som(-amount)} ayirildi.`}${note ? `\nIzoh: ${note}` : ''}`);
+
 export function parseHumoCredit(text: string): number | null {
   if (!/to['’‘ʻ`]?ldirish/i.test(text) || !/HUMOCARD\b/i.test(text)) return null;
   const match = text.match(/[➕+]\s*(?:\\?\*{1,2}\s*)?([\d\s.,]+?)\s*UZS\b/iu);

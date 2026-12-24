@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { getConfig } from './config';
+import { getConfig, settingLimits, type AppConfig, type SettingName } from './config';
 import { transaction, type Query } from './db';
 import type { TelegramWebAppUser } from './telegram-auth';
 
@@ -28,11 +28,34 @@ async function upsertUser(q: Query, user: TelegramWebAppUser) {
   [user.id, user.username ?? null, user.first_name ?? null]);
 }
 
-async function changeBalance(q: Query, entry: { key: string; userId: number; orderId: string | null; type: string; amount: number }) {
-  if (entry.amount === 0) return;
-  const added = await q(`insert into starnex.ledger(key, user_id, order_id, type, amount) values ($1,$2,$3,$4,$5) on conflict (key) do nothing returning id`,
-    [entry.key, entry.userId, entry.orderId, entry.type, entry.amount]);
+/** Returns false when this change was already made. */
+async function changeBalance(q: Query, entry: { key: string; userId: number; orderId: string | null; type: string; amount: number; note?: string; adminId?: number }) {
+  if (entry.amount === 0) return false;
+  const added = await q(`insert into starnex.ledger(key, user_id, order_id, type, amount, note, admin_id) values ($1,$2,$3,$4,$5,$6,$7) on conflict (key) do nothing returning id`,
+    [entry.key, entry.userId, entry.orderId, entry.type, entry.amount, entry.note || null, entry.adminId ?? null]);
   if (added.length) await q('update starnex.users set balance = balance + $2, updated_at = now() where id = $1', [entry.userId, entry.amount]);
+  return added.length > 0;
+}
+
+/** Env settings with the admin's changes on top. */
+async function readShop(q: Query): Promise<AppConfig> {
+  const rows = await q<{ name: string; value: number }>('select name, value from starnex.settings');
+  return { ...getConfig(), ...Object.fromEntries(rows.filter(row => row.name in settingLimits).map(row => [row.name, row.value])) };
+}
+export const getShopConfig = () => transaction(readShop);
+
+export async function saveSettings(changes: Partial<Record<SettingName, number>>, adminId: number) {
+  return transaction(async q => {
+    await q('select pg_advisory_xact_lock(746104)');
+    for (const [name, value] of Object.entries(changes)) {
+      const [min, max] = settingLimits[name as SettingName];
+      if (value < min || value > max) throw new UserError(`Qiymat ${min} dan ${max} gacha bo‘lishi kerak`, 400);
+      await q(`insert into starnex.settings(name, value, updated_by) values ($1,$2,$3)
+        on conflict (name) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`, [name, value, adminId]);
+    }
+    const shop = await readShop(q);
+    if (shop.minStars > shop.maxStars) throw new UserError('Eng kam miqdor eng ko‘pidan katta bo‘lmasligi kerak', 400);
+  });
 }
 
 const expireOrders = (q: Query) => q(`update starnex.orders set status = 'expired' where id in (
@@ -59,11 +82,16 @@ async function reserveAmount(q: Query, total: number) {
   throw new UserError('Hozir bu summa uchun buyurtmalar juda ko‘p. Boshqa summa tanlang yoki birozdan keyin urinib ko‘ring.', 503);
 }
 
-type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number } | { kind: 'balance'; amount: number };
+type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number } | { kind: 'balance'; amount: number };
 
 export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Promise<Order> {
-  const config = getConfig();
   return transaction(async q => {
+    const config = await readShop(q);
+    if (input.kind === 'stars') {
+      if (input.quantity < config.minStars || input.quantity > config.maxStars) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
+      // The buyer must pay the price they saw, not one that changed a moment ago.
+      if (input.unitPrice !== undefined && input.unitPrice !== config.pricePerStar) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
+    }
     await upsertUser(q, user);
     const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1 for update', [user.id]);
     await expireOrders(q);
@@ -95,7 +123,10 @@ export async function getAccount(user: TelegramWebAppUser) {
     await expireOrders(q);
     const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1', [user.id]);
     const orders = await q<Order>(`select ${columns} from starnex.orders o where o.user_id = $1 order by o.created_at desc limit 50`, [user.id]);
-    return { balance: account.balance, orders };
+    // Money that arrived without an order, so that the app can announce it.
+    const credits = await q<{ id: number; amount: number }>(`select id, amount from starnex.ledger
+      where user_id = $1 and amount > 0 and type in ('adjustment','weekly_bonus') order by id desc limit 10`, [user.id]);
+    return { balance: account.balance, orders, credits };
   });
 }
 
@@ -196,8 +227,8 @@ export async function getLeaderboard(userId: number) {
 }
 
 export async function payWeeklyBonus() {
-  const { weeklyBonus } = getConfig();
   return transaction(async q => {
+    const { weeklyBonus } = await readShop(q);
     const [week] = await q<{ key: string }>(`select to_char((${weekStart} - interval '7 days') at time zone 'Asia/Tashkent', 'YYYY-MM-DD') as key`);
     await q('select pg_advisory_xact_lock(746103)');
     const prefix = `weekly:${week.key}:`;
@@ -209,10 +240,50 @@ export async function payWeeklyBonus() {
   });
 }
 
+/** Adds money to a customer or takes it away. The request id makes a repeated press harmless. */
+export async function adjustBalance(input: { userId: number; amount: number; note: string; requestId: string }, adminId: number) {
+  return transaction(async q => {
+    const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1 for update', [input.userId]);
+    if (!account) throw new UserError('Mijoz topilmadi', 404);
+    const key = `adjust:${input.requestId}`;
+    if ((await q('select 1 from starnex.ledger where key = $1', [key])).length) return { changed: false, balance: account.balance };
+    if (account.balance + input.amount < 0) throw new UserError('Mijoz balansida buncha mablag‘ yo‘q');
+    const changed = await changeBalance(q, { key, userId: input.userId, orderId: null, type: 'adjustment', amount: input.amount, note: input.note, adminId });
+    return { changed, balance: account.balance + input.amount };
+  });
+}
+
+export type Customer = { id: number; username: string | null; name: string | null; balance: number; createdAt: Date; seenAt: Date; orders: number; stars: number; spent: number };
+const customerColumns = `u.id, u.username, u.first_name as name, u.balance, u.created_at as "createdAt", u.updated_at as "seenAt",
+  coalesce(s.orders, 0)::int as orders, coalesce(s.stars, 0)::int as stars, coalesce(s.spent, 0)::bigint as spent
+  from starnex.users u left join (select user_id, count(*) as orders, sum(quantity) as stars, sum(total) as spent
+    from starnex.orders where kind = 'stars' and status in ('paid','completed') group by user_id) s on s.user_id = u.id`;
+const customerSorts = { recent: 'u.updated_at desc', balance: 'u.balance desc, u.id', stars: 'stars desc, u.id' };
+export type CustomerSort = keyof typeof customerSorts;
+
+export async function getCustomers(search: string, sort: CustomerSort) {
+  return transaction(q => q<Customer>(`select ${customerColumns}
+    where $1 = '' or strpos(lower(concat_ws(' ', u.id, u.username, u.first_name)), lower($1)) > 0
+    order by ${customerSorts[sort]} limit 100`, [search]));
+}
+
+export async function getCustomer(id: number) {
+  return transaction(async q => {
+    const [customer] = await q<Customer>(`select ${customerColumns} where u.id = $1`, [id]);
+    if (!customer) throw new UserError('Mijoz topilmadi', 404);
+    const history = await q<{ id: number; type: string; amount: number; note: string | null; createdAt: Date }>(`select id, type, amount, note, created_at as "createdAt"
+      from starnex.ledger where user_id = $1 order by id desc limit 50`, [id]);
+    return { customer, history };
+  });
+}
+
 export async function getAdminOverview(search: string, status: string) {
   return transaction(async q => {
     await expireOrders(q);
-    const [stats] = await q<{ users: number; balances: number; waiting: number; completed: number; revenue: number }>(`select
+    const today = `(date_trunc('day', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
+    const [stats] = await q<{ users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number }>(`select
+      (select coalesce(sum(payment_amount), 0) from starnex.orders where method = 'card' and paid_at >= ${today})::bigint as "todayRevenue",
+      (select coalesce(sum(quantity), 0) from starnex.orders where kind = 'stars' and status in ('paid','completed') and paid_at >= ${today})::int as "todayStars",
       (select count(*) from starnex.users)::int as users,
       (select coalesce(sum(balance), 0) from starnex.users)::bigint as balances,
       (select count(*) from starnex.orders where kind = 'stars' and status = 'paid')::int as waiting,

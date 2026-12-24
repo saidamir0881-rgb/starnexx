@@ -6,6 +6,8 @@ import type { Order, OrderStatus } from './client';
 
 const PARTY_MS = 5200;
 const COUNT_MS = 1100;
+/** Money that came without an order: from the admin, or a weekly bonus. */
+export type Credit = { id: number; amount: number };
 export type Party = { id: string; kind: 'topup' | 'paid' | 'stars'; amount: number; recipient: string };
 
 function partyFor(order: Order, before: OrderStatus | undefined): Party | null {
@@ -18,7 +20,7 @@ function partyFor(order: Order, before: OrderStatus | undefined): Party | null {
 }
 
 /** Notices what changed since the last look, also when the app was closed while the buyer paid in the bank app. */
-export function useParties(orders: Order[] | undefined, userId: number | undefined) {
+export function useParties(orders: Order[] | undefined, credits: Credit[] | undefined, userId: number | undefined) {
   const [parties, setParties] = useState<Party[]>([]);
   const seen = useRef<Record<string, OrderStatus> | null>(null);
   const shown = useRef(new Set<string>());
@@ -33,6 +35,15 @@ export function useParties(orders: Order[] | undefined, userId: number | undefin
     try { localStorage.setItem(key, JSON.stringify(seen.current)); } catch { /* storage may be blocked */ }
     if (news.length) setParties(current => [...current, ...news]);
   }, [orders, userId]);
+  useEffect(() => {
+    if (!credits || !userId) return;
+    const key = `starnex-credit-${userId}`, newest = credits[0]?.id ?? 0;
+    let last: string | null = null;
+    try { last = localStorage.getItem(key); localStorage.setItem(key, String(Math.max(newest, Number(last)))); } catch { return; }
+    // On the first visit there is nothing to compare with.
+    const news = last === null ? [] : credits.filter(credit => credit.id > Number(last)).reverse();
+    if (news.length) setParties(current => [...current, ...news.map(({ id, amount }): Party => ({ id: `credit:${id}`, kind: 'topup', amount, recipient: '' }))]);
+  }, [credits, userId]);
   const next = useCallback(() => setParties(current => current.slice(1)), []);
   return { party: parties[0] ?? null, next };
 }

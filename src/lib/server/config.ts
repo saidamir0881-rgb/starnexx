@@ -8,6 +8,12 @@ function int(name: string, fallback: number, min: number, max: number) {
 
 const cardIsValid = (card: string) => /^[\d\s-]{16,23}$/.test(card) && /^\d{16,19}$/.test(card.replace(/\D/g, ''));
 
+/** Shop settings an admin may change in the panel; the env value is only the starting one. */
+export const settingLimits = {
+  pricePerStar: [1, 1_000_000], minStars: [1, 1_000_000], maxStars: [1, 1_000_000], cashbackPercent: [0, 50], weeklyBonus: [0, 10_000_000],
+} as const satisfies Record<string, readonly [number, number]>;
+export type SettingName = keyof typeof settingLimits;
+
 /** Read at request time so that changing an env value only needs a restart, not a rebuild. */
 export function getConfig() {
   const env = process.env;
@@ -20,11 +26,11 @@ export function getConfig() {
     adminIds: (env.ADMIN_TELEGRAM_IDS || '').split(',').map(id => Number(id.trim())).filter(id => Number.isSafeInteger(id) && id > 0),
     card: cardIsValid(card) ? card : null,
     cardName: (env['HUMO_PAYMENT_CARD_NAME'] || env['NEXT_PUBLIC_HUMO_PAYMENT_CARD_NAME'] || '').trim(),
-    pricePerStar: int('PRICE_PER_STAR', 205, 1, 1_000_000),
-    minStars: int('MIN_STARS', 50, 1, 1_000_000),
-    maxStars: int('MAX_STARS', 10_000, 1, 1_000_000),
-    cashbackPercent: int('CASHBACK_PERCENT', 1, 0, 50),
-    weeklyBonus: int('WEEKLY_BONUS', 10_000, 0, 10_000_000),
+    pricePerStar: int('PRICE_PER_STAR', 205, ...settingLimits.pricePerStar),
+    minStars: int('MIN_STARS', 50, ...settingLimits.minStars),
+    maxStars: int('MAX_STARS', 10_000, ...settingLimits.maxStars),
+    cashbackPercent: int('CASHBACK_PERCENT', 1, ...settingLimits.cashbackPercent),
+    weeklyBonus: int('WEEKLY_BONUS', 10_000, ...settingLimits.weeklyBonus),
     paymentMinutes: int('PAYMENT_WINDOW_MINUTES', 30, 5, 1440),
   };
 }

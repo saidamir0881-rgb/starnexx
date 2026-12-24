@@ -10,7 +10,7 @@ export function POST(request: Request) {
     const config = getConfig();
     if (missingSettings(config).length) throw new UserError('Do‘kon hozircha buyurtma qabul qilmayapti', 503);
     const input = z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('stars'), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), quantity: z.number().int().min(config.minStars).max(config.maxStars) }),
+      z.object({ kind: z.literal('stars'), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), quantity: z.number().int().min(1).max(1_000_000), unitPrice: z.number().int().optional() }),
       z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }),
     ]).safeParse(await request.json().catch(() => null));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, CircleHelp, Clock3, Copy, CreditCard, Gift, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Snowflake, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type Order } from './client';
-import { Celebration, CountUp, PayTimer, useParties } from './celebrate';
+import { Celebration, CountUp, PayTimer, useParties, type Credit } from './celebrate';
 import { NewYearGreeting, Snow, useFestive } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
@@ -11,7 +11,7 @@ const supportUrl = 'https://t.me/starnex_uz';
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
-type Account = { balance: number; orders: Order[]; card: string | null; cardName: string; isAdmin: boolean };
+type Account = { balance: number; orders: Order[]; credits: Credit[]; card: string | null; cardName: string; isAdmin: boolean };
 type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
 
@@ -48,7 +48,7 @@ export default function Home() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [authError, setAuthError] = useState('');
 
-  const { party, next } = useParties(account?.orders, identity?.telegramId);
+  const { party, next } = useParties(account?.orders, account?.credits, identity?.telegramId);
   const [greet, setGreet] = useState(true);
   const [gain, setGain] = useState(0);
   // Money news matters more than the greeting, so it does not wait for it.
@@ -71,13 +71,14 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  const loadConfig = useCallback(() => api<Config>('/api/config').then(setConfig).catch(error => flash(error.message)), [flash]);
   const refresh = useCallback(async () => {
     try { setAccount(await api<Account>('/api/me')); setAuthError(''); }
     catch (error) { setAuthError(error instanceof Error ? error.message : 'Xatolik'); }
   }, []);
 
   useEffect(() => {
-    api<Config>('/api/config').then(setConfig).catch(error => flash(error.message));
+    void loadConfig();
     const webApp = window.Telegram?.WebApp;
     if (!webApp?.initData) { setAuthError('Telegram botidan oching'); return; }
     webApp.ready?.(); webApp.expand?.();
@@ -86,7 +87,14 @@ export default function Home() {
     void refresh();
     api<Leaderboard>('/api/leaderboard').then(setBoard).catch(() => {});
     api<{ user: Identity }>('/api/telegram/auth', { initData: webApp.initData }).then(data => setIdentity(data.user)).catch(() => {});
-  }, [refresh, flash]);
+  }, [refresh, loadConfig]);
+
+  // Balance and prices may have changed while the app was in the background.
+  useEffect(() => {
+    const look = () => { if (!document.hidden && window.Telegram?.WebApp?.initData) { void refresh(); void loadConfig(); } };
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [refresh, loadConfig]);
 
   useEffect(() => { if (tab === 'Reyting' && window.Telegram?.WebApp?.initData) api<Leaderboard>('/api/leaderboard').then(setBoard).catch(() => {}); }, [tab]);
 
@@ -133,7 +141,7 @@ export default function Home() {
     try { await work(); } catch (error) { flash(error instanceof Error ? error.message : 'Xatolik yuz berdi.'); } finally { setBusy(false); }
   };
   const submit = (body: unknown) => run(async () => {
-    const { order } = await api<{ order: Order }>('/api/orders', body);
+    const { order } = await api<{ order: Order }>('/api/orders', body).catch(error => { void loadConfig(); throw error; });
     setAccount(current => current && { ...current, orders: [order, ...current.orders] });
     setPayOrderId(order.id); setModal('pay');
     void refresh();
@@ -193,7 +201,7 @@ export default function Home() {
         <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className="username-input"><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>
         <span className="field-label">To‘lov usuli</span><div className="preset-grid pay-methods"><button className={payMethod === 'balance' ? 'selected' : ''} disabled={balance < total} onClick={() => setMethod('balance')}><Wallet size={16}/> Balans<small>{money(balance)}</small></button><button className={payMethod === 'card' ? 'selected' : ''} onClick={() => setMethod('card')}><CreditCard size={16}/> HUMO karta<small>O‘tkazma orqali</small></button></div>
         <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
-        <button className="primary-button shine" disabled={busy || !quantityOk(quantity) || !usernameOk} onClick={() => submit({ kind: 'stars', method: payMethod, recipient: username, quantity })}>{busy ? 'Kuting…' : payMethod === 'balance' ? 'Balansdan to‘lash' : 'Buyurtma berish'} <ArrowRight size={18}/></button>
+        <button className="primary-button shine" disabled={busy || !quantityOk(quantity) || !usernameOk} onClick={() => submit({ kind: 'stars', method: payMethod, recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : payMethod === 'balance' ? 'Balansdan to‘lash' : 'Buyurtma berish'} <ArrowRight size={18}/></button>
         {!editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so'm)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so'm</span></div><div className="form-hint">10 000 dan 10 000 000 so'mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
       {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="payment-card-number"><span>HUMO karta{account?.cardName ? ` · ${account.cardName}` : ''}</span><strong>{account?.card}</strong><button className="copy-button" aria-label="Karta raqamini nusxalash" onClick={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}><Copy size={16}/></button></div>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>To‘lovingiz tekshirilmoqda. Natija bot orqali keladi.</span></div>}</div>{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘lov qildim <Check size={18}/></button></div>}</>
