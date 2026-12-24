@@ -326,8 +326,18 @@ export const getChannelId = () => transaction(async q => (await q<{ value: numbe
 export const saveChannelId = (id: number) => transaction(async q => { await q(`insert into starnex.settings(name, value, updated_by) values ('channelId', $1, 0)
   on conflict (name) do update set value = excluded.value, updated_at = now()`, [id]); });
 
+/** Marks a sale as posted. False when it already was, so that no sale appears twice. */
+export const claimPost = (id: string) => transaction(async q => (await q('update starnex.orders set posted_at = now() where id = $1 and posted_at is null returning id', [id])).length > 0);
+export const releasePost = (id: string) => transaction(async q => { await q('update starnex.orders set posted_at = null where id = $1', [id]); });
+/** Sales since automatic delivery first worked that the channel has not shown yet, oldest first. */
+export const unpostedSales = () => transaction(q => q<Order>(`select * from (select ${columns} from starnex.orders o
+  where o.kind = 'stars' and o.status = 'completed' and o.posted_at is null
+    and o.completed_at >= (select min(f.completed_at) from starnex.orders f join starnex.deliveries d on d.order_id = f.id where d.state = 'done')
+  order by o.completed_at desc limit 10) s order by "completedAt"`));
+
 /** Which sale of its day a delivered order was, and how long the buyer waited after paying. */
-export const saleNumber = (id: string) => transaction(async q => (await q<{ number: number; seconds: number }>(`select
+export const saleNumber = (id: string) => transaction(async q => (await q<{ number: number; seconds: number; today: boolean }>(`select
+    (o.completed_at at time zone 'Asia/Tashkent')::date = (now() at time zone 'Asia/Tashkent')::date as today,
     greatest(1, round(extract(epoch from o.completed_at - o.paid_at)))::int as seconds,
     (select count(*) from starnex.orders s where s.kind = 'stars' and s.status = 'completed' and s.completed_at <= o.completed_at
       and s.completed_at >= date_trunc('day', o.completed_at at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')::int as number

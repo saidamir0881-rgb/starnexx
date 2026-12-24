@@ -46,6 +46,8 @@ create table if not exists starnex.ledger (
   amount bigint not null,
   created_at timestamptz not null default now()
 );
+-- When the sale was posted to the Telegram channel.
+alter table starnex.orders add column if not exists posted_at timestamptz;
 alter table starnex.ledger add column if not exists note text;
 alter table starnex.ledger add column if not exists admin_id bigint;
 do $$ begin

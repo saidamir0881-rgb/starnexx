@@ -402,6 +402,9 @@ const tests = {
 
     await setChannel(ADMIN);
     assert.ok(told(ADMIN, 'kanali ulandi'));
+    const shown = async count => { for (let i = 0; i < 60 && posts().length < count; i += 1) await new Promise(resolve => setTimeout(resolve, 50)); await new Promise(resolve => setTimeout(resolve, 200)); return posts().length; };
+    assert.equal(await shown(10), 10); // The latest sales from before the channel, this one last.
+    assert.match(posts()[9].body.text, /12\*\*\*81$/);
     assert.deepEqual((await me(12381)).join, { title: 'Sotuvlar', url: 'https://t.me/sotuvlar' });
     assert.equal((await me(ADMIN)).join, null);
     assert.equal((await stars(12381, 'balance')).status, 403);
@@ -411,15 +414,15 @@ const tests = {
     channel.members.add(12381);
     assert.equal((await me(12381)).join, null);
     await sell(12381);
-    assert.equal(posts().length, 1);
-    assert.match(posts()[0].body.text, /bugungi \d+-xarid[^]*50 Stars[^]*💰 10.250 so‘m[^]*soniyada yetkazildi[^]*12\*\*\*81$/);
-    assert.ok(!/12381|user12381|receiver/.test(JSON.stringify(posts()[0].body)));
-    assert.equal(posts()[0].body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/shop_bot?start=kanal');
+    assert.equal(posts().length, 11);
+    assert.match(posts()[10].body.text, /bugungi \d+-xarid[^]*50 Stars[^]*💰 10.250 so‘m[^]*soniyada yetkazildi[^]*12\*\*\*81$/);
+    assert.ok(!/12381|user12381|receiver/.test(JSON.stringify(posts()[10].body)));
+    assert.equal(posts()[10].body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/shop_bot?start=kanal');
 
     await shop({ channelPosts: 0, channelRequired: 0 });
     assert.equal((await me(12382)).join, null);
     await sell(12382);
-    assert.equal(posts().length, 1);
+    assert.equal(posts().length, 11);
     await shop({ channelPosts: 1, channelRequired: 1 });
     assert.equal((await stars(12382, 'balance')).status, 403);
     await setChannel(OUTSIDER, 'left');

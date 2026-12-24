@@ -1,5 +1,5 @@
 import { getConfig } from './config';
-import { getChannelId, getShopConfig, saleNumber, saveChannelId, type Order } from './store';
+import { claimPost, getChannelId, getShopConfig, releasePost, saleNumber, saveChannelId, unpostedSales, type Order } from './store';
 import { telegramCall } from './telegram';
 
 /** The shop's Telegram channel. It is connected by making the bot its admin; every sale is posted there. */
@@ -38,6 +38,7 @@ export async function handleChannelMember({ chat, from, new_chat_member: bot }: 
     if (chat.id === current) return;
     await saveChannelId(chat.id);
     await tell(`✅ “${chat.title}” kanali ulandi.\n\nHar bir sotuv kanalga chiqadi, xarid uchun kanalga obuna majburiy. Ikkalasini admin panel → Sozlamalarda o‘chirish mumkin.`);
+    void postMissedSales();
   }
 }
 
@@ -71,16 +72,23 @@ let botName = '';
 export async function postSale(order: Order) {
   const post = async () => {
     const id = await getChannelId();
-    if (!id || !(await getShopConfig()).channelPosts) return;
+    if (!id) return;
     botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
-    const { number, seconds } = await saleNumber(order.id);
+    if (!await claimPost(order.id) || !(await getShopConfig()).channelPosts) return;
+    const { number, seconds, today } = await saleNumber(order.id);
     const buyer = String(order.userId);
     await telegramCall('sendMessage', {
       chat_id: id,
-      text: [`🛍 Yangi xarid · bugungi ${number}-xarid`, '', `⭐ ${order.quantity.toLocaleString('ru-RU')} Stars`, `💰 ${order.total.toLocaleString('ru-RU')} so‘m`,
+      text: [today ? `🛍 Yangi xarid · bugungi ${number}-xarid` : '🛍 Xarid', '', `⭐ ${order.quantity.toLocaleString('ru-RU')} Stars`, `💰 ${order.total.toLocaleString('ru-RU')} so‘m`,
         seconds <= 120 ? `⚡ ${seconds} soniyada yetkazildi` : '✅ Yetkazildi', '', `🆔 ${buyer.slice(0, 2)}***${buyer.slice(-2)}`].join('\n'),
       reply_markup: { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${botName}?start=kanal` }]] },
-    });
+    }).catch(async error => { await releasePost(order.id); throw error; });
   };
   await post().catch(failed('Could not post the sale to the channel'));
+}
+
+/** Shows the sales made before the channel was connected. */
+export async function postMissedSales() {
+  const sales = await getChannelId().then(id => id ? unpostedSales() : []).catch(failed('Could not read the missed sales'));
+  for (const sale of sales ?? []) await postSale(sale);
 }
