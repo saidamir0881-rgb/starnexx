@@ -30,6 +30,9 @@ async function readHash() {
   return hash;
 }
 
+/** Throws when Fragment no longer knows the shop. */
+export const checkLogin = async () => { apiHash = await readHash(); };
+
 type Answer = Record<string, unknown> & { error?: string };
 async function call(method: string, data: Record<string, string>): Promise<Answer> {
   for (let fresh = !apiHash; ; fresh = true) {

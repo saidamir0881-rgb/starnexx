@@ -4,7 +4,8 @@ import { getDb, transaction } from '@/lib/server/db';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const headers = { 'Cache-Control': 'no-store' };
+  // The waiting page (splash/) lives on another address and asks from there.
+  const headers = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' };
   try {
     await transaction(q => q('select 1'));
     return NextResponse.json({ ok: true, storage: (await getDb()).backend }, { headers });

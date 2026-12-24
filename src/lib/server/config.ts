@@ -24,6 +24,8 @@ export function getConfig() {
     botToken: env.TELEGRAM_BOT_TOKEN?.trim() || '',
     webhookSecret: env.TELEGRAM_WEBHOOK_SECRET?.trim() || '',
     appUrl: (env.TELEGRAM_WEB_APP_URL || env.RENDER_EXTERNAL_URL || '').trim(),
+    /** What the bot's button opens: the waiting page in splash/ when it is published, otherwise the shop itself. */
+    openUrl: (env.TELEGRAM_OPEN_URL || env.TELEGRAM_WEB_APP_URL || env.RENDER_EXTERNAL_URL || '').trim(),
     /** Telegram IDs that may open the admin panel. Payment notices are trusted only from these accounts. */
     adminIds: (env.ADMIN_TELEGRAM_IDS || '').split(',').map(id => Number(id.trim())).filter(id => Number.isSafeInteger(id) && id > 0),
     card: cardIsValid(card) ? card : null,

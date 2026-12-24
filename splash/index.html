@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090909">
+<meta name="robots" content="noindex">
+<title>STARNEX</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;overflow:hidden;display:grid;place-items:center;padding:24px;text-align:center;color:#f5f5f7;font:14px Manrope,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 50% 36%,#2d220c,#0b0b0b 62%)}
+main{position:relative;z-index:1;opacity:0;animation:show .4s .35s forwards}
+.star{width:104px;height:104px;margin:0 auto 26px;filter:drop-shadow(0 0 26px #ffb82e88);animation:pulse 2.2s ease-in-out infinite}
+h1{margin:0 0 10px;font-size:30px;letter-spacing:5px;text-indent:5px}
+p{margin:0;min-height:42px;max-width:280px;line-height:1.5;color:#b5b5ba}
+.bar{width:180px;height:4px;margin:24px auto 26px;border-radius:4px;background:#2b2b2d;overflow:hidden}
+.bar i{display:block;width:40%;height:100%;border-radius:4px;background:#ffb82e;animation:slide 1.4s ease-in-out infinite}
+a{display:inline-block;padding:13px 24px;border-radius:16px;background:#ffb82e;color:#211605;font-weight:700;text-decoration:none}a[hidden]{display:none}
+.snow i{position:fixed;top:-24px;color:#eaf6ff;font-style:normal;animation:fall linear infinite}
+@keyframes show{to{opacity:1}}@keyframes pulse{50%{transform:scale(1.08) rotate(6deg)}}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@keyframes fall{to{transform:translateY(calc(100vh + 48px)) rotate(260deg)}}
+@media(prefers-reduced-motion:reduce){.snow{display:none}.star{animation:none}}
+</style>
+</head>
+<body>
+<div class="snow" id="snow" aria-hidden="true"></div>
+<main>
+<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe0a0"/><stop offset=".5" stop-color="#ffb82e"/><stop offset="1" stop-color="#c97f12"/></linearGradient></defs><path fill="url(#g)" stroke="url(#g)" stroke-width="1.6" stroke-linejoin="round" d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>
+<h1>STARNEX</h1>
+<p id="text" role="status">Do‘kon ochilmoqda…</p>
+<div class="bar"><i></i></div>
+<a id="open" hidden>Qayta urinish</a>
+</main>
+<script>
+// Shown while the shop's server wakes up. Telegram's login data is in the hash, so it goes only to this one address.
+const shop = 'https://starnexx-ym2k.onrender.com';
+const target = shop + '/' + location.search + location.hash;
+const started = Date.now(), text = document.getElementById('text'), open = document.getElementById('open');
+open.href = target;
+for (let i = 0; i < 16; i += 1) {
+  const flake = document.createElement('i');
+  flake.textContent = '❄';
+  flake.style.cssText = `left:${Math.random() * 100}%;font-size:${8 + Math.random() * 10}px;opacity:${.2 + Math.random() * .5};animation-duration:${7 + Math.random() * 8}s;animation-delay:${-Math.random() * 15}s`;
+  document.getElementById('snow').append(flake);
+}
+(async () => {
+  for (;;) {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+    // The hosting's own waiting page has no permission to be read from here, so it never counts as ready.
+    const ready = await fetch(shop + '/health', { cache: 'no-store', signal: stop.signal }).then(answer => answer.ok, () => false);
+    clearTimeout(timer);
+    if (ready) return location.replace(target);
+    const waited = Date.now() - started;
+    if (waited > 6000) text.textContent = 'Do‘kon uyg‘onmoqda. Bu bir daqiqagacha vaqt olishi mumkin.';
+    if (waited > 90000) { text.textContent = 'Odatdagidan uzoqroq davom etyapti. Internetni tekshirib, qayta urinib ko‘ring.'; open.hidden = false; }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+})();
+</script>
+</body>
+</html>

@@ -298,6 +298,19 @@ const tests = {
     const order = (await call(ADMIN, '/api/admin')).orders.find(o => o.status === 'paid' && o.delivery === 'failed');
     assert.equal((await admin({ action: 'refund', id: order.id })).status, 200);
   },
+  async 'a lost Fragment login is reported once, and so is its return'() {
+    const count = text => sent.filter(m => m.body.chat_id === ADMIN && m.body.text.includes(text)).length;
+    world.down = true; await new Promise(resolve => setTimeout(resolve, 900));
+    assert.equal(count('Fragment ulanishi uzildi'), 0); // An outage is not a logout.
+    world.down = false; world.loggedIn = false;
+    assert.ok(await heard(ADMIN, 'Fragment ulanishi uzildi', 'chiqib ketilgan'));
+    await new Promise(resolve => setTimeout(resolve, 900));
+    assert.equal(count('Fragment ulanishi uzildi'), 1);
+    world.loggedIn = true;
+    assert.ok(await heard(ADMIN, 'Fragment yana ulandi'));
+    await new Promise(resolve => setTimeout(resolve, 900));
+    assert.equal(count('Fragment yana ulandi'), 1);
+  },
   async 'a server crash in the middle of a payment does not repeat it'() {
     world.network = 'drop';
     const order = await buy(80);

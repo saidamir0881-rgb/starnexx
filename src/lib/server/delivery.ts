@@ -1,7 +1,7 @@
 import { DeliveryError } from './delivery-error';
-import { createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, type Invoice } from './fragment';
-import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markLanded, parkDelivery, recordSending, retryDelivery, type Delivery } from './store';
-import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceLowWallet } from './telegram';
+import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, type Invoice } from './fragment';
+import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markLanded, noteFragmentLogin, parkDelivery, recordSending, retryDelivery, type Delivery } from './store';
+import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet } from './telegram';
 import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletState } from './ton';
 
 /*
@@ -126,4 +126,20 @@ export function runDeliveries() {
   shared.starnexDelivery ??= work()
     .catch(error => console.error('Delivery queue failed:', error instanceof Error ? error.message : error))
     .finally(() => { shared.starnexDelivery = undefined; });
+}
+
+async function checkFragment() {
+  if (shared.starnexDelivery || missingDeliverySettings().length || !(await getShopConfig()).autoDelivery) return;
+  const problem = await checkLogin().then(() => null, error => {
+    if (error instanceof DeliveryError && !error.retry) return error.message;
+    throw error; // Only a bad connection: says nothing about the login.
+  });
+  if (await noteFragmentLogin(problem !== null)) await announceFragmentLogin(problem);
+}
+
+/** Tells the admin about a lost Fragment login before a customer runs into it. */
+export function watchFragment() {
+  const check = () => void checkFragment().catch(error => console.error('Fragment check failed:', error instanceof Error ? error.message : error));
+  check();
+  setInterval(check, Number(process.env.DELIVERY_WATCH_MS) || 6 * 3600_000).unref();
 }

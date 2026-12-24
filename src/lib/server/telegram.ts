@@ -73,6 +73,10 @@ export const announceDeliveryDoubt = (order: Order, reason: string) =>
 export const announceLowWallet = (ton: number, address: string) =>
   notifyAdmins(`🪫 Do‘kon hamyonida ${ton.toFixed(2)} TON qoldi. To‘ldiring:\n${address}`);
 
+export const announceFragmentLogin = (problem: string | null) => notifyAdmins(problem
+  ? `🔌 Fragment ulanishi uzildi\n\nSabab: ${problem}\n\nTuzatilguncha buyurtmalar avtomatik ketmaydi, ularni qo‘lda yuborasiz. Fragment’ga qayta kirib, hamyonni ulang va Render’dagi ikkita cookie qiymatini yangilang.`
+  : '✅ Fragment yana ulandi. Yangi buyurtmalar avtomatik yuboriladi.');
+
 export async function announceConfirmedPayment(order: Order) {
   if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.`);
   await notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${order.quantity} ⭐ tez orada yuboriladi.`);
@@ -182,5 +186,5 @@ export async function handleTelegramUpdate(update: TelegramUpdate) {
   if (!command || message.chat.type !== 'private') return;
   if (command === 'id') return notify(message.chat.id, `Telegram ID: ${message.chat.id}`);
   const name = message.from?.first_name || 'do‘stim';
-  await notify(message.chat.id, `Salom, ${name}! STARNEX’ga xush kelibsiz.\n\nTelegram Stars xarid qilish uchun do‘konni oching.`, [[{ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().appUrl } }]]);
+  await notify(message.chat.id, `Salom, ${name}! STARNEX’ga xush kelibsiz.\n\nTelegram Stars xarid qilish uchun do‘konni oching.`, [[{ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().openUrl } }]]);
 }

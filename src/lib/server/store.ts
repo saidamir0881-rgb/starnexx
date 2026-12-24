@@ -316,6 +316,14 @@ export async function parkDelivery(delivery: Delivery, reason: string): Promise<
   });
 }
 
+/** Remembers whether Fragment is reachable with the shop's login. True when that has just changed. */
+export async function noteFragmentLogin(lost: boolean) {
+  return transaction(async q => (await q(lost
+    ? `insert into starnex.settings(name, value, updated_by) values ('fragmentLost', 1, 0)
+       on conflict (name) do update set value = 1, updated_at = now() where settings.value = 0 returning name`
+    : `update starnex.settings set value = 0, updated_at = now() where name = 'fragmentLost' and value = 1 returning name`)).length > 0);
+}
+
 export async function finishDelivery(delivery: Delivery) {
   return transaction(async q => {
     const order = await lockOrder(q, delivery.orderId);

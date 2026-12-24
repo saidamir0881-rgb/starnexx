@@ -103,5 +103,5 @@ const server = createServer((request, response) => {
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://localhost:${server.address().port}`;
 export const closeWorld = () => { server.close(); server.closeAllConnections(); };
-export const worldEnv = { FRAGMENT_URL: `${base}/fragment`, TONCENTER_URL: `${base}/ton`, TON_RATE_URL: `${base}/rate`, DELIVERY_TICK_MS: '250',
+export const worldEnv = { FRAGMENT_URL: `${base}/fragment`, TONCENTER_URL: `${base}/ton`, TON_RATE_URL: `${base}/rate`, DELIVERY_TICK_MS: '250', DELIVERY_WATCH_MS: '400',
   TON_WALLET_WORDS: words, TON_WALLET_VERSION: 'v5r1', FRAGMENT_STEL_TOKEN: 'test', FRAGMENT_STEL_TON_TOKEN: 'test' };
