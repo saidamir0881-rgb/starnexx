@@ -2,13 +2,15 @@ import { DeliveryError } from './delivery-error';
 import { paymentComment, sameAddress, type Payment } from './ton';
 
 /** Talks to fragment.com the way its own page does (its script, December 2026). There is no official API. */
-const cookieNames = { stel_token: 'FRAGMENT_STEL_TOKEN', stel_ton_token: 'FRAGMENT_STEL_TON_TOKEN', stel_ssid: 'FRAGMENT_STEL_SSID', stel_dt: 'FRAGMENT_STEL_DT' };
+const cookieNames = { stel_token: 'FRAGMENT_STEL_TOKEN', stel_ton_token: 'FRAGMENT_STEL_TON_TOKEN' };
 export const missingFragmentSettings = () => [cookieNames.stel_token, cookieNames.stel_ton_token].filter(name => !process.env[name]?.trim());
 
 const site = () => (process.env.FRAGMENT_URL || 'https://fragment.com').replace(/\/$/, '');
 const agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
-const cookies = () => Object.entries(cookieNames).map(([name, key]) => [name, process.env[key]?.trim().replace(/[;\r\n]/g, '')]).filter(([, value]) => value).map(([name, value]) => `${name}=${value}`).join('; ');
 let apiHash = '';
+/** The page hands out this cookie, and its API hash works only together with it. */
+let session = '';
+const cookies = () => [...Object.entries(cookieNames).map(([name, key]) => `${name}=${process.env[key]?.trim().replace(/[;\r\n]/g, '')}`), session].filter(Boolean).join('; ');
 
 async function request(path: string, init: RequestInit) {
   const response = await fetch(site() + path, { ...init, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20_000), headers: { 'user-agent': agent, cookie: cookies(), ...init.headers } })
@@ -19,7 +21,9 @@ async function request(path: string, init: RequestInit) {
 }
 
 async function readHash() {
-  const page = await (await request('/stars/buy', { headers: { referer: `${site()}/stars` } })).text();
+  const response = await request('/stars/buy', { headers: { referer: `${site()}/stars` } });
+  const page = await response.text();
+  session = response.headers.getSetCookie().map(line => line.split(';')[0]).find(pair => /^stel_ssid=./.test(pair)) ?? session;
   const hash = page.match(/\/api\?hash=([a-f0-9]+)/)?.[1];
   if (!hash) throw new DeliveryError('Fragment sahifasi o‘zgargan, avtomatik yuborib bo‘lmaydi');
   if (!/"logged_in"\s*:\s*true/.test(page)) throw new DeliveryError('Fragment’dan chiqib ketilgan. Qayta kirib, cookie’larni yangilang.');

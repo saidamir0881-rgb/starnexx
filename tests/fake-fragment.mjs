@@ -40,9 +40,17 @@ function withMessages(messages) {
   return map;
 }
 
-function fragment(url, form) {
+// Like the real site: the page hands out a session cookie, and its API hash works only together with that cookie.
+let visits = 0;
+function fragment(url, form, request, response) {
   if (world.down) throw new Error('down');
-  if (url === '/stars/buy') return `ajInit({"apiUrl":"\\/api?hash=abc123"});{"logged_in":${world.loggedIn}}`;
+  const session = request.headers.cookie?.match(/stel_ssid=([^;]+)/)?.[1];
+  if (url === '/stars/buy') {
+    const ssid = session || `a${++visits}`;
+    if (!session) response.setHeader('set-cookie', `stel_ssid=${ssid}; path=/; secure; HttpOnly`);
+    return `ajInit({"apiUrl":"\\/api?hash=${ssid}"});{"logged_in":${world.loggedIn}}`;
+  }
+  if (!session || new URL(request.url, 'http://x').searchParams.get('hash') !== session) return { error: 'Bad request' };
   const recipient = form.get('recipient') || form.get('query'), method = form.get('method');
   if (method === 'searchStarsRecipient') {
     world.searches += 1;
@@ -85,7 +93,7 @@ const server = createServer((request, response) => {
     try {
       const url = new URL(request.url, 'http://x'), [, area, ...rest] = url.pathname.split('/');
       if (area === 'rate') return response.end(JSON.stringify({ rates: { TON: { prices: { UZS: world.rate } } } }));
-      if (area === 'fragment') { const answer = fragment(`/${rest.join('/')}`, new URLSearchParams(raw)); return response.end(typeof answer === 'string' ? answer : JSON.stringify(answer)); }
+      if (area === 'fragment') { const answer = fragment(`/${rest.join('/')}`, new URLSearchParams(raw), request, response); return response.end(typeof answer === 'string' ? answer : JSON.stringify(answer)); }
       const result = ton(rest[0], raw && JSON.parse(raw));
       if (!result) { response.statusCode = 500; return response.end('{"ok":false}'); }
       response.end(JSON.stringify({ ok: true, result }));
