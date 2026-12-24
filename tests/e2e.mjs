@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { closeWorld, world, worldEnv } from './fake-fragment.mjs';
 
 const TOKEN = '1:test', SECRET = 'test-secret', ADMIN = 900, OUTSIDER = 666, PORT = Number(process.env.TEST_PORT || 3111);
 const databaseUrl = process.env.TEST_DATABASE_URL || '';
@@ -26,14 +27,23 @@ const telegram = createServer((request, response) => {
 await new Promise(resolve => telegram.listen(0, resolve));
 
 const dataDir = mkdtempSync(join(tmpdir(), 'starnex-test-'));
-const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', databaseUrl ? 'start' : 'dev', '-p', String(PORT)], {
+const launch = () => spawn(process.execPath, ['node_modules/next/dist/bin/next', databaseUrl ? 'start' : 'dev', '-p', String(PORT)], {
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, DATABASE_URL: databaseUrl, STARNEX_DATA_DIR: dataDir, TELEGRAM_API_URL: `http://localhost:${telegram.address().port}`, TELEGRAM_BOT_TOKEN: TOKEN,
     TELEGRAM_WEBHOOK_SECRET: SECRET, TELEGRAM_WEB_APP_URL: 'https://example.test', ADMIN_TELEGRAM_IDS: String(ADMIN), HUMO_PAYMENT_CARD: '9860 0000 0000 0000',
-    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30' },
+    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', ...worldEnv },
 });
-let log = '';
-app.stdout.on('data', d => { log += d; }); app.stderr.on('data', d => { log += d; });
+let log = '', app;
+function startApp() { app = launch(); app.stdout.on('data', d => { log += d; }); app.stderr.on('data', d => { log += d; }); }
+function stopApp() { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(app.pid), '/t', '/f']); else app.kill('SIGKILL'); }
+async function untilReady() {
+  for (let i = 0; ; i += 1) {
+    if (await fetch(`${base}/health`).then(r => r.ok, () => false)) return;
+    if (i > 60) throw new Error('App did not start');
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+startApp();
 
 function initData(id, token = TOKEN) {
   const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id, first_name: `U${id}`, username: `user${id}` }) });
@@ -59,6 +69,23 @@ const me = async id => call(id, '/api/me');
 const statusOf = async (id, order) => (await me(id)).orders.find(o => o.id === order.id).status;
 const topup = async (id, amount) => (await call(id, '/api/orders', { kind: 'balance', amount })).order;
 const stars = (id, method, quantity = 50) => call(id, '/api/orders', { kind: 'stars', method, recipient: 'receiver', quantity });
+
+const admin = body => call(ADMIN, '/api/admin', body);
+const shop = async values => assert.equal((await admin({ action: 'settings', values })).status, 200);
+const fund = (userId, amount) => admin({ action: 'adjust', userId, amount, note: '', requestId: crypto.randomUUID() });
+const buy = async (quantity = 50, recipient = 'receiver') => { const { order } = await call(20, '/api/orders', { kind: 'stars', method: 'balance', recipient, quantity }); assert.equal(order?.status, 'paid'); return order; };
+const told = (id, ...texts) => sent.some(m => m.body.chat_id === id && texts.every(text => m.body.text.includes(text)));
+// A message leaves just after the state it reports is saved.
+const heard = async (...what) => { for (let i = 0; i < 40 && !told(...what); i += 1) await new Promise(resolve => setTimeout(resolve, 50)); return told(...what); };
+const paidFor = last => world.payments.at(-last).quantity;
+async function settled(order, state) {
+  let found;
+  for (const end = Date.now() + 30_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 150))) {
+    found = (await me(20)).orders.find(o => o.id === order.id);
+    if (found.delivery === state) return;
+  }
+  assert.fail(`delivery is ${found.delivery}, expected ${state}`);
+}
 
 const tests = {
   async 'registers the webhook on a production start only'() {
@@ -183,22 +210,132 @@ const tests = {
     const config = await call(8, '/api/config');
     assert.deepEqual([config.pricePerStar, config.cashbackPercent, config.minStars], [100, 2, 50]);
   },
+  async 'the recipient is checked before an order'() {
+    const look = username => call(11, `/api/recipient?username=${username}`);
+    assert.equal((await call(11, '/api/recipient?username=dilnoza', undefined, '')).status, 401);
+    const response = await fetch(`${base}/api/recipient?username=dilnoza`, { headers: { 'x-telegram-init-data': initData(11) } });
+    assert.deepEqual(await response.json(), { status: 'found', name: 'Dilnoza "D" \'90', photo: 'https://cdn.example/photo.jpg?a=1&b=2' });
+    const searches = world.searches;
+    await look('Dilnoza');
+    assert.equal(world.searches, searches);
+    const state = async username => (await fetch(`${base}/api/recipient?username=${username}`, { headers: { 'x-telegram-init-data': initData(11) } })).json();
+    for (const username of ['nobody', 'somechannel', 'ab', '7abcd', 'x%26method%3DlogOut']) assert.equal((await state(username)).status, 'missing');
+    const order = recipient => call(11, '/api/orders', { kind: 'stars', method: 'card', recipient, quantity: 50 });
+    const refused = await order('nobody');
+    assert.equal(refused.status, 400); assert.match(refused.error, /To‘g‘ri username/);
+    world.down = true;
+    assert.equal((await state('offline_user')).status, 'unknown');
+    assert.equal((await order('offline_user')).status, 201);
+    world.down = false;
+    assert.equal((await state('offline_user')).status, 'found');
+    for (let i = 0; i < 25; i += 1) await look(`many${i}`);
+    assert.equal((await look('onemore')).status, 429);
+  },
+  async 'automatic delivery stays off until the admin switches it on'() {
+    await shop({ pricePerStar: 205, cashbackPercent: 1 });
+    await me(20); await fund(20, 5_000_000);
+    const order = await buy();
+    assert.equal(order.delivery, null);
+    assert.ok(await heard(ADMIN, 'Yetkazish kerak', order.id));
+    assert.equal((await admin({ action: 'deliver', id: order.id })).status, 409);
+    const { test } = await admin({ action: 'test_delivery' });
+    assert.deepEqual([test.quantity, test.ton, test.balance], [50, 1, 100]);
+    assert.equal(world.sends, 0);
+    assert.equal((await call(20, '/api/admin', { action: 'test_delivery' })).status, 403);
+    await shop({ autoDelivery: 1, dailyStars: 5000 });
+  },
+  async 'automatic delivery pays once and finishes the order'() {
+    const before = (await me(20)).balance, order = await buy(100);
+    await settled(order, 'done');
+    assert.equal(paidFor(1), 100);
+    assert.equal((await me(20)).balance, before - 20500 + 205);
+    assert.ok(await heard(20, 'yuborildi'));
+    assert.ok(!told(ADMIN, 'Yetkazish kerak', order.id));
+  },
+  async 'several orders are paid one after another, each once'() {
+    const orders = await Promise.all([50, 51, 52].map(quantity => buy(quantity)));
+    await Promise.all(orders.map(order => settled(order, 'done')));
+    assert.deepEqual(world.payments.slice(-3).map(p => p.quantity).sort(), [50, 51, 52]);
+    assert.equal(world.payments.length, 4);
+  },
+  async 'a lost answer or a dropped message never pays twice'() {
+    world.network = 'lose-reply';
+    await settled(await buy(60), 'done');
+    assert.equal(paidFor(1), 60);
+    world.network = 'accept'; world.drops = 3;
+    await settled(await buy(61), 'done');
+    assert.equal(paidFor(1), 61);
+    assert.equal(world.payments.length, 6);
+  },
+  async 'an order returns to the admin only when no money left'() {
+    world.network = 'drop'; world.lifetime = 3;
+    const order = await buy(70);
+    await settled(order, 'sending');
+    assert.equal((await admin({ action: 'refund', id: order.id })).status, 409);
+    assert.equal((await admin({ action: 'complete', id: order.id })).status, 409);
+    assert.equal((await admin({ action: 'deliver', id: order.id })).status, 409);
+    await settled(order, 'failed');
+    assert.equal(world.payments.length, 6);
+    assert.ok(await heard(ADMIN, 'qo‘lda yuboring', order.id));
+    world.network = 'accept'; world.lifetime = 300;
+    assert.equal((await admin({ action: 'deliver', id: order.id })).status, 200);
+    await settled(order, 'done');
+    assert.equal(world.payments.length, 7);
+  },
+  async 'problems are reported before any payment'() {
+    const cases = [['kycuser', /KYC/], ['mismatch', /miqdoriga mos emas/]];
+    const fails = async (order, reason) => {
+      await settled(order, 'failed');
+      assert.match((await call(ADMIN, '/api/admin')).problems.find(p => p.id === order.id).error, reason);
+    };
+    for (const [recipient, reason] of cases) await fails(await buy(50, recipient), reason);
+    const balance = world.balance; world.balance = 1_000_000n;
+    await fails(await buy(), /yetmaydi/); world.balance = balance;
+    await shop({ tonRate: 11000 }); await fails(await buy(), /Zarar/); await shop({ tonRate: 0 });
+    await shop({ dailyStars: 400 }); await fails(await buy(), /limit/); await shop({ dailyStars: 5000 });
+    assert.equal(world.payments.length, 7);
+    // Closing by hand still works, and pays the customer back once.
+    const order = (await call(ADMIN, '/api/admin')).orders.find(o => o.status === 'paid' && o.delivery === 'failed');
+    assert.equal((await admin({ action: 'refund', id: order.id })).status, 200);
+  },
+  async 'a server crash in the middle of a payment does not repeat it'() {
+    world.network = 'drop';
+    const order = await buy(80);
+    await settled(order, 'sending');
+    stopApp();
+    world.network = 'accept';
+    startApp(); await untilReady();
+    await settled(order, 'done');
+    assert.equal(paidFor(1), 80);
+    assert.equal(world.payments.length, 8);
+  },
+  async 'a doubtful payment stops everything and is never repeated'() {
+    for (const trouble of [{ network: 'swallow', lifetime: 3 }, { confirms: false }]) {
+      Object.assign(world, trouble);
+      const count = world.payments.length, order = await buy(90);
+      await settled(order, 'review');
+      Object.assign(world, { network: 'accept', lifetime: 300, confirms: true });
+      assert.ok(await heard(ADMIN, 'QAYTA YUBORMANG', order.id));
+      assert.equal((await call(ADMIN, '/api/admin')).settings.autoDelivery, 0);
+      await shop({ autoDelivery: 1 });
+      assert.equal((await admin({ action: 'deliver', id: order.id })).status, 409);
+      assert.ok(world.payments.length - count <= 1);
+      assert.equal((await admin({ action: 'complete', id: order.id })).status, 200);
+    }
+    await shop({ autoDelivery: 0 });
+  },
 };
 
 let failed = 0;
 try {
-  for (let i = 0; ; i += 1) {
-    if (await fetch(`${base}/health`).then(r => r.ok, () => false)) break;
-    if (i > 60) throw new Error('App did not start');
-    await new Promise(resolve => setTimeout(resolve, 1000));
-  }
+  await untilReady();
   for (const [name, test] of Object.entries(tests)) {
     try { await test(); console.log(`ok   ${name}`); } catch (error) { failed += 1; console.log(`FAIL ${name}\n${error.stack}`); }
   }
   if (process.env.KEEP_OPEN) { console.log(`Open at ${base}\ncustomer: ${initData(1)}\nadmin: ${initData(ADMIN)}`); await new Promise(() => {}); }
 } catch (error) { failed += 1; console.log(error); } finally {
   if (failed) console.log(log.slice(-6000));
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(app.pid), '/t', '/f']); else app.kill();
+  stopApp(); closeWorld();
   telegram.close(); telegram.closeAllConnections();
   await new Promise(resolve => setTimeout(resolve, 500));
   try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* still locked on Windows */ }

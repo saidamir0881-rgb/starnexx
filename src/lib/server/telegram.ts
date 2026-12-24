@@ -57,9 +57,21 @@ const notifyAdmins = (text: string, buttons?: unknown[][]) => Promise.all(getCon
 
 /** New Stars order with the money already in: someone has to deliver it. */
 export async function announcePaidOrder(order: Order) {
+  // The queue delivers it and speaks up only when it cannot.
+  if (order.delivery === 'queued') return void import('./delivery').then(({ runDeliveries }) => runDeliveries());
   await notifyAdmins(`⭐ Yetkazish kerak\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\nStars yuborilgandan keyingina “Yetkazildi”ni bosing.`,
     [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/stars/buy' }], [{ text: '✅ Yetkazildi', callback_data: `done:${order.id}` }]]);
 }
+
+const delivered = (order: Order) => [{ text: '✅ Yetkazildi', callback_data: `done:${order.id}` }];
+export const announceDeliveryProblem = (order: Order, reason: string) =>
+  notifyAdmins(`⚠️ Avtomatik yuborilmadi, qo‘lda yuboring\n\nSabab: ${reason}\nPul hamyondan yechilmagan.\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}`,
+    [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/stars/buy' }], delivered(order)]);
+export const announceDeliveryDoubt = (order: Order, reason: string) =>
+  notifyAdmins(`🛑 Avtomatik yuborish to‘xtatildi\n\n${reason}.\nQAYTA YUBORMANG: pul yechilgan bo‘lishi mumkin. Avval Fragment tarixidan tekshiring.\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}\n\nStars borgan bo‘lsa “Yetkazildi”ni bosing. Keyin admin panelda avtomatik yuborishni qayta yoqing.`,
+    [[{ text: 'Fragment tarixi', url: 'https://fragment.com/stars/history' }], delivered(order)]);
+export const announceLowWallet = (ton: number, address: string) =>
+  notifyAdmins(`🪫 Do‘kon hamyonida ${ton.toFixed(2)} TON qoldi. To‘ldiring:\n${address}`);
 
 export async function announceConfirmedPayment(order: Order) {
   if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.`);

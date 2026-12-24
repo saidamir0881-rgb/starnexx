@@ -10,6 +10,9 @@
     "test": "node tests/e2e.mjs"
   },
   "dependencies": {
+    "@ton/core": "0.63.1",
+    "@ton/crypto": "4.0.2",
+    "@ton/ton": "16.3.0",
     "lucide-react": "^0.468.0",
     "next": "^15.1.3",
     "pg": "^8.23.1",
@@ -26,7 +29,10 @@
     "typescript": "^5.7.2"
   },
   "overrides": {
-    "postcss": "^8.5.23"
+    "postcss": "^8.5.23",
+    "@ton/ton": {
+      "zod": "$zod"
+    }
   },
   "engines": {
     "node": ">=20"

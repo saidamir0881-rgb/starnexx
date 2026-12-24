@@ -3,5 +3,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     const { registerWebhookOnStart } = await import('./lib/server/startup');
     await registerWebhookOnStart();
+    // Picks up deliveries that a restart interrupted.
+    (await import('./lib/server/delivery')).runDeliveries();
   }
 }

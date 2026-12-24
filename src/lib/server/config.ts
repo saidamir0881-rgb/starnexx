@@ -11,6 +11,8 @@ const cardIsValid = (card: string) => /^[\d\s-]{16,23}$/.test(card) && /^\d{16,1
 /** Shop settings an admin may change in the panel; the env value is only the starting one. */
 export const settingLimits = {
   pricePerStar: [1, 1_000_000], minStars: [1, 1_000_000], maxStars: [1, 1_000_000], cashbackPercent: [0, 50], weeklyBonus: [0, 10_000_000],
+  /** Automatic Stars delivery: on or off, Stars per day, so'm per TON (0: market rate), TON left in the wallet that triggers a warning. */
+  autoDelivery: [0, 1], dailyStars: [0, 1_000_000], tonRate: [0, 10_000_000], lowTon: [0, 10_000],
 } as const satisfies Record<string, readonly [number, number]>;
 export type SettingName = keyof typeof settingLimits;
 
@@ -31,6 +33,10 @@ export function getConfig() {
     maxStars: int('MAX_STARS', 10_000, ...settingLimits.maxStars),
     cashbackPercent: int('CASHBACK_PERCENT', 1, ...settingLimits.cashbackPercent),
     weeklyBonus: int('WEEKLY_BONUS', 10_000, ...settingLimits.weeklyBonus),
+    autoDelivery: 0,
+    dailyStars: 1000,
+    tonRate: 0,
+    lowTon: 5,
     paymentMinutes: int('PAYMENT_WINDOW_MINUTES', 30, 5, 1440),
   };
 }

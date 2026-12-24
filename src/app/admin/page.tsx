@@ -1,16 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, ChevronRight, CircleDollarSign, Clock3, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
-import { api, formatDate, money, statusLabel, type Order } from '../client';
+import { ArrowLeft, Bot, ChevronRight, CircleDollarSign, Clock3, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
+import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 
-type AdminOrder = Order & { buyerUsername: string | null; buyerName: string | null };
-type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number };
+type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
+type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number };
+type DeliveryTest = { address: string; balance: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
   orders: AdminOrder[];
   settings: Settings;
   missing: string[];
+  missingDelivery: string[];
+  starsToday: number;
+  problems: { id: string; error: string }[];
   notice: { receivedAt: string; result: 'matched' | 'no_order' | 'unreadable' } | null;
   webhook: { registered: boolean; pending: number; lastError: string | null } | null;
 };
@@ -19,7 +23,8 @@ type Entry = { id: number; type: string; amount: number; note: string | null; cr
 type Tab = 'orders' | 'customers' | 'settings';
 type Say = (text: string, bad?: boolean) => void;
 
-const labels = { confirm: 'Pul tushgan', complete: 'Yetkazildi', refund: 'Balansga qaytarish' };
+const labels = { confirm: 'Pul tushgan', complete: 'Yetkazildi', refund: 'Balansga qaytarish', deliver: 'Avtomatik yuborish' };
+const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbatda', preparing: 'Yuborilyapti…', sending: 'Yuborilyapti…', landed: 'Pul o‘tdi, Stars kutilmoqda…' };
 const noticeLabels = { matched: 'buyurtma tasdiqlandi', no_order: 'mos buyurtma yo‘q', unreadable: 'kirim xabari emas yoki o‘qilmadi' };
 const filters = [['all', 'Barchasi'], ['paid', 'Yetkazish kerak'], ['claimed', 'Mijoz to‘ladim degan'], ['awaiting_payment', 'To‘lov kutilmoqda'], ['completed', 'Bajarilgan'], ['expired', 'Muddati tugagan'], ['cancelled', 'Bekor qilingan'], ['refunded', 'Qaytarilgan']];
 const sorts = [['recent', 'Oxirgi kirgan'], ['balance', 'Balansi ko‘p'], ['stars', 'Ko‘p Stars olgan']];
@@ -28,6 +33,9 @@ const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar',
 const settingFields = [
   ['pricePerStar', '1 Star narxi', 'so‘m, yangi buyurtmalar uchun'], ['minStars', 'Eng kam miqdor', 'Stars'], ['maxStars', 'Eng ko‘p miqdor', 'Stars'],
   ['cashbackPercent', 'Keshbek', 'foiz, 0 — o‘chirilgan'], ['weeklyBonus', 'Haftalik top-3 bonusi', 'so‘m, har biriga'],
+] as const;
+const deliveryFields = [
+  ['dailyStars', 'Kunlik limit', 'Stars, bir kunda ko‘pi bilan'], ['tonRate', '1 TON narxi', 'so‘m, siz olgan narx. 0 — bozor kursi'], ['lowTon', 'Ogohlantirish', 'TON, shundan kam qolsa xabar keladi'],
 ] as const;
 const problem = (error: unknown) => error instanceof Error ? error.message : 'Xatolik';
 const who = (person: { username: string | null; name: string | null }) => person.name || (person.username ? `@${person.username}` : 'Ismsiz');
@@ -106,7 +114,7 @@ function Customers({ say, onChanged }: { say: Say; onChanged: () => void }) {
   </section>;
 }
 
-function SettingsForm({ settings, say, onChanged }: { settings: Settings; say: Say; onChanged: () => void }) {
+function SettingsForm({ title, hint, fields, settings, say, onChanged, children }: { title: string; hint: string; fields: readonly (readonly [keyof Settings, string, string])[]; settings: Settings; say: Say; onChanged: () => void; children?: React.ReactNode }) {
   const [draft, setDraft] = useState<Partial<Record<keyof Settings, string>>>({});
   const changes = Object.fromEntries(Object.entries(draft).filter(([name, text]) => text !== '' && Number(text) !== settings[name as keyof Settings]).map(([name, text]) => [name, Number(text)]));
   const count = Object.keys(changes).length;
@@ -114,10 +122,29 @@ function SettingsForm({ settings, say, onChanged }: { settings: Settings; say: S
     try { await api('/api/admin', { action: 'settings', values: changes }); say('Sozlamalar saqlandi va darhol ishga tushdi.'); setDraft({}); onChanged(); }
     catch (error) { say(problem(error), true); }
   };
-  return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Do‘kon sozlamalari</h2><p>Saqlangach darhol ishlaydi, serverni yangilash shart emas</p></div></div>
-    {settingFields.map(([name, label, unit]) => <label className="config-row" key={name}><div><strong>{label}</strong><span>{unit}</span></div><input className={name in changes ? 'changed' : ''} type="number" inputMode="numeric" step="1" value={draft[name] ?? settings[name]} onChange={event => setDraft({ ...draft, [name]: event.target.value })}/></label>)}
+  return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>{title}</h2><p>{hint}</p></div></div>{children}
+    {fields.map(([name, label, unit]) => <label className="config-row" key={name}><div><strong>{label}</strong><span>{unit}</span></div><input className={name in changes ? 'changed' : ''} type="number" inputMode="numeric" step="1" value={draft[name] ?? settings[name]} onChange={event => setDraft({ ...draft, [name]: event.target.value })}/></label>)}
     {count > 0 && <div className="settings-save"><Confirm key={JSON.stringify(changes)} className="primary-button" label="O‘zgarishlarni saqlash" onConfirm={save}/></div>}
   </section>;
+}
+
+function AutoDelivery({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
+  const [test, setTest] = useState<DeliveryTest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const on = data.settings.autoDelivery === 1;
+  const run = async (work: () => Promise<void>) => { setBusy(true); try { await work(); } catch (error) { say(problem(error), true); } setBusy(false); };
+  const toggle = () => run(async () => {
+    await api('/api/admin', { action: 'settings', values: { autoDelivery: on ? 0 : 1 } });
+    say(on ? 'Avtomatik yuborish o‘chirildi. Buyurtmalarni qo‘lda yuborasiz.' : 'Avtomatik yuborish yoqildi. Yangi buyurtmalar o‘zi yuboriladi.'); onChanged();
+  });
+  const check = () => run(async () => { setTest(null); setTest((await api<{ test: DeliveryTest }>('/api/admin', { action: 'test_delivery' })).test); });
+  return <SettingsForm title="Avtomatik yuborish" hint="Stars’ni o‘z hamyoningizdan Fragment orqali yuboradi" fields={deliveryFields} settings={data.settings} say={say} onChanged={onChanged}>
+    <div className="config-row"><div><strong className={on ? 'auto-on' : ''}><Bot size={16}/> {on ? 'Yoqilgan' : 'O‘chirilgan'}</strong><span>{data.missingDelivery.length ? `Render’ga kiriting: ${data.missingDelivery.join(', ')}` : `Bugun ${data.starsToday.toLocaleString('ru-RU')} ⭐ yuborildi`}</span></div>
+      <Confirm key={String(on)} className={`admin-action${on ? '' : ' complete'}`} disabled={busy || (!on && data.missingDelivery.length > 0)} label={on ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>
+    <div className="config-row"><div><strong>Ulanishni tekshirish</strong><span>Pul sarflanmaydi</span></div><button className="admin-action" disabled={busy || data.missingDelivery.length > 0} onClick={check}>{busy ? 'Kuting…' : 'Tekshirish'}</button></div>
+    {test && <div className="delivery-test"><p>✅ Fragment va hamyon ishlayapti</p><p>Hamyonda <b>{test.balance.toFixed(2)} TON</b></p><code>{test.address}</code>
+      <p>{test.quantity} ⭐ tannarxi {test.ton.toFixed(3)} TON ≈ {money(test.cost)}, sotuv narxi {money(test.price)}. Keshbekkacha foyda: <b className={test.price > test.cost ? 'in' : 'out'}>{money(test.price - test.cost)}</b></p></div>}
+  </SettingsForm>;
 }
 
 export default function AdminPage() {
@@ -153,6 +180,13 @@ export default function AdminPage() {
   const button = (order: AdminOrder, action: keyof typeof labels) =>
     <Confirm key={action} className={`admin-action ${action}`} disabled={busy} label={labels[action]} onConfirm={() => act({ action, id: order.id })}/>;
 
+  const problems = new Map(data?.problems.map(({ id, error }) => [id, error]));
+  const paidActions = (order: AdminOrder) => {
+    if (order.delivery === 'sending' || order.delivery === 'landed') return null;
+    const canSend = data?.settings.autoDelivery === 1 && (order.delivery === null || order.delivery === 'failed');
+    return <>{button(order, 'refund')}{canSend && button(order, 'deliver')}{button(order, 'complete')}</>;
+  };
+
   const stats = data ? [
     { label: 'Yetkazish kerak', value: String(data.stats.waiting), icon: Clock3, note: 'To‘langan buyurtmalar', hot: data.stats.waiting > 0 },
     { label: 'Bugungi tushum', value: money(data.stats.todayRevenue), icon: CircleDollarSign, note: `Jami: ${money(data.stats.revenue)}` },
@@ -174,10 +208,13 @@ export default function AdminPage() {
         {data.orders.length === 0 ? <div className="admin-empty"><Clock3 size={26}/><strong>Buyurtma topilmadi</strong></div> : <div className="admin-cards order-grid">{data.orders.map(order => <article className={`admin-order ${order.status}`} key={order.id}>
           <div className="admin-order-top"><strong>{order.kind === 'balance' ? 'Balans to‘ldirish' : `${order.quantity.toLocaleString('ru-RU')} ⭐ → @${order.recipient}`}</strong><span className="status-pill">{statusLabel(order)}</span></div>
           <div className="admin-order-meta"><span>{order.buyerUsername ? `@${order.buyerUsername}` : order.buyerName || order.userId}</span><span>{formatDate(order.createdAt)}</span><code>{order.id.slice(0, 8)}</code></div>
-          <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? <>{button(order, 'refund')}{button(order, 'complete')}</> : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? button(order, 'confirm') : null}</div></div></article>)}</div>}
+          {order.status === 'paid' && order.delivery && deliveryLabels[order.delivery] && <p className="delivery-note"><Bot size={15}/> {deliveryLabels[order.delivery]}</p>}
+          {problems.has(order.id) && <p className={`delivery-note ${order.delivery === 'review' ? 'danger' : 'bad'}`}><ShieldAlert size={15}/> {order.delivery === 'review' && 'QAYTA YUBORMANG, avval Fragment tarixini tekshiring. '}{problems.get(order.id)}</p>}
+          <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? paidActions(order) : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? button(order, 'confirm') : null}</div></div></article>)}</div>}
       </section>}
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}
-      {tab === 'settings' && <><SettingsForm settings={data.settings} say={say} onChanged={load}/>
+      {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>
+        <AutoDelivery data={data} say={say} onChanged={load}/>
         <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>To‘lov va bonus</h2></div></div>
           <div className="config-row"><div><strong>Avtomatik tasdiqlash</strong><span>{data.notice ? `Oxirgi HUMO xabari: ${formatDate(data.notice.receivedAt)}` : 'Telegram Business orqali HUMO xabari hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div>
           {data.settings.weeklyBonus > 0 && <div className="config-row"><div><strong>O‘tgan hafta top-3 bonusi</strong><span>Har biriga {money(data.settings.weeklyBonus)}</span></div><Confirm disabled={busy} label="Bonusni berish" onConfirm={() => act({ action: 'weekly_bonus' })}/></div>}

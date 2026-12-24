@@ -1,0 +1,88 @@
+import { DeliveryError } from './delivery-error';
+import { paymentComment, sameAddress, type Payment } from './ton';
+
+/** Talks to fragment.com the way its own page does (its script, December 2026). There is no official API. */
+const cookieNames = { stel_token: 'FRAGMENT_STEL_TOKEN', stel_ton_token: 'FRAGMENT_STEL_TON_TOKEN', stel_ssid: 'FRAGMENT_STEL_SSID', stel_dt: 'FRAGMENT_STEL_DT' };
+export const missingFragmentSettings = () => [cookieNames.stel_token, cookieNames.stel_ton_token].filter(name => !process.env[name]?.trim());
+
+const site = () => (process.env.FRAGMENT_URL || 'https://fragment.com').replace(/\/$/, '');
+const agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+const cookies = () => Object.entries(cookieNames).map(([name, key]) => [name, process.env[key]?.trim().replace(/[;\r\n]/g, '')]).filter(([, value]) => value).map(([name, value]) => `${name}=${value}`).join('; ');
+let apiHash = '';
+
+async function request(path: string, init: RequestInit) {
+  const response = await fetch(site() + path, { ...init, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20_000), headers: { 'user-agent': agent, cookie: cookies(), ...init.headers } })
+    .catch(() => { throw new DeliveryError('Fragment’ga ulanib bo‘lmadi', true); });
+  if (response.status === 401 || response.status === 403) throw new DeliveryError('Fragment kirishni rad etdi. Cookie’larni yangilang.');
+  if (response.status !== 200) throw new DeliveryError(`Fragment javob bermadi (${response.status})`, true);
+  return response;
+}
+
+async function readHash() {
+  const page = await (await request('/stars/buy', { headers: { referer: `${site()}/stars` } })).text();
+  const hash = page.match(/\/api\?hash=([a-f0-9]+)/)?.[1];
+  if (!hash) throw new DeliveryError('Fragment sahifasi o‘zgargan, avtomatik yuborib bo‘lmaydi');
+  if (!/"logged_in"\s*:\s*true/.test(page)) throw new DeliveryError('Fragment’dan chiqib ketilgan. Qayta kirib, cookie’larni yangilang.');
+  return hash;
+}
+
+type Answer = Record<string, unknown> & { error?: string };
+async function call(method: string, data: Record<string, string>): Promise<Answer> {
+  for (let fresh = !apiHash; ; fresh = true) {
+    if (fresh) apiHash = await readHash();
+    const response = await request(`/api?hash=${apiHash}`, {
+      method: 'POST', body: new URLSearchParams({ method, ...data }),
+      headers: { accept: 'application/json, text/javascript, */*; q=0.01', origin: site(), referer: `${site()}/stars/buy`, 'x-requested-with': 'XMLHttpRequest' },
+    });
+    const answer = await response.json().catch(() => null) as Answer | null;
+    if (!answer || typeof answer !== 'object') throw new DeliveryError('Fragment javobi tushunarsiz', true);
+    if (answer.error && /bad request/i.test(answer.error) && !fresh) continue; // The page hash went stale.
+    if (answer.error && /access denied/i.test(answer.error)) throw new DeliveryError('Fragment’dan chiqib ketilgan. Qayta kirib, cookie’larni yangilang.');
+    return answer;
+  }
+}
+
+function check(answer: Answer) {
+  if (!answer.error) return;
+  const text = String(answer.error).replace(/<[^>]+>/g, ' ').replace(/&#0?39;/g, '’').slice(0, 200);
+  throw new DeliveryError(`Fragment: ${text}`, /server error|session expired|too many/i.test(text));
+}
+
+export type Invoice = Payment & { validUntil: number; confirm: { method: string; params: Record<string, string> } | null };
+
+/** Asks Fragment for a payment and checks every part of it. No money moves here. */
+export async function createInvoice(username: string, quantity: number, walletAddress: string): Promise<Invoice> {
+  const search = await call('searchStarsRecipient', { query: username, quantity: '' });
+  const recipient = (search.found as { recipient?: string } | undefined)?.recipient;
+  if (!recipient) { check(search); throw new DeliveryError(`@${username} Fragment’da topilmadi`); }
+
+  const started = await call('initBuyStarsRequest', { recipient, quantity: String(quantity), payment_method: 'ton' });
+  if (started.need_ton) throw new DeliveryError('Fragment’ga TON hamyon ulanmagan');
+  check(started);
+  if (!started.req_id) throw new DeliveryError('Fragment buyurtma ochmadi', true);
+
+  const link = await call('getBuyStarsLink', { id: String(started.req_id), show_sender: '0', transaction: '1' });
+  if (link.need_verify) throw new DeliveryError('Fragment shaxsni tasdiqlashni (KYC) so‘rayapti. Fragment saytida tasdiqlang.');
+  check(link);
+  const transaction = link.transaction as { from?: string; validUntil?: number | string; messages?: { address?: string; amount?: string; payload?: string }[] } | undefined;
+  const [message, ...others] = transaction?.messages ?? [];
+  if (!message?.address || !/^\d+$/.test(String(message.amount)) || !message.payload || others.length) throw new DeliveryError('Fragment to‘lovi kutilgan ko‘rinishda emas');
+  if (transaction?.from && !sameAddress(transaction.from, walletAddress)) throw new DeliveryError('Fragment’ga boshqa hamyon ulangan. Do‘kon hamyonini ulang.');
+  const stars = paymentComment(message.payload).match(/^\s*([\d\s,.]+)\s*Telegram Stars/i)?.[1].replace(/\D/g, '');
+  if (Number(stars) !== quantity) throw new DeliveryError('Fragment to‘lovi buyurtma miqdoriga mos emas');
+  return {
+    to: message.address, amount: BigInt(message.amount!), payload: message.payload,
+    validUntil: Number(transaction?.validUntil) || Math.floor(Date.now() / 1000) + 300,
+    confirm: link.confirm_method ? { method: String(link.confirm_method), params: Object.fromEntries(Object.entries((link.confirm_params ?? {}) as object).map(([key, value]) => [key, String(value)])) } : null,
+  };
+}
+
+/** Tells Fragment about the payment, as its page does. Fragment also sees it on the chain by itself. */
+export const reportPayment = (confirm: NonNullable<Invoice['confirm']>, boc: string) => call(confirm.method, { ...confirm.params, boc });
+
+/** True once Fragment has finished processing the last payment. */
+export async function purchaseFinished(mode: string) {
+  const state = await call('updateStarsBuyState', { mode, lv: 'false', dh: String(Math.floor(Math.random() * 2e9)) });
+  check(state);
+  return { done: state.need_update !== undefined && !state.need_update, mode: typeof state.mode === 'string' ? state.mode : mode };
+}

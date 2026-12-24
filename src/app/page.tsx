@@ -8,6 +8,21 @@ import { NewYearGreeting, Snow, useFestive } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
 const supportUrl = 'https://t.me/starnex_uz';
+type Recipient = { username: string; status: 'found' | 'missing' | 'unknown'; name?: string; photo?: string | null };
+
+/** Shows whose account the Stars will go to, before any money is paid. */
+function RecipientCheck({ username, complete, wrong, checked }: { username: string; complete: boolean; wrong: boolean; checked: Recipient | null }) {
+  const [broken, setBroken] = useState('');
+  if (!username) return null;
+  if (wrong) return <div className="recipient-check wrong" role="alert"><X size={18}/><div><strong>To‘g‘ri username kiriting</strong><small>Telegram’da bunday foydalanuvchi yo‘q</small></div></div>;
+  if (!complete) return <div className="recipient-check hint"><Info size={18}/><small>Username kamida 4 ta belgidan iborat</small></div>;
+  if (!checked) return <div className="recipient-check" role="status"><span className="recipient-photo loading"/><div><strong>Tekshirilmoqda…</strong><small>@{username}</small></div></div>;
+  if (checked.status !== 'found') return <div className="recipient-check hint" role="status"><Info size={18}/><small>Hozir tekshirib bo‘lmadi. Username to‘g‘riligiga ishonch hosil qiling.</small></div>;
+  const photo = checked.photo && broken !== checked.photo ? checked.photo : null;
+  return <div className="recipient-check right" role="status" key={checked.username}>{photo ? <img className="recipient-photo" src={photo} alt="" referrerPolicy="no-referrer" onError={() => setBroken(photo)}/> : <span className="recipient-photo">{(checked.name || username).slice(0, 1).toUpperCase()}</span>}
+    <div><strong>{checked.name}</strong><small>@{checked.username}</small></div><span className="recipient-ok"><Check size={15}/></span></div>;
+}
+
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
@@ -37,6 +52,7 @@ export default function Home() {
   const { year, snow, toggleSnow } = useFestive();
   const [quantity, setQuantity] = useState(50);
   const [username, setUsername] = useState('');
+  const [recipient, setRecipient] = useState<Recipient | null>(null);
   const [method, setMethod] = useState<'card' | 'balance'>('card');
   const [topup, setTopup] = useState('10000');
   const [payOrderId, setPayOrderId] = useState<string | null>(null);
@@ -123,6 +139,18 @@ export default function Home() {
   const ready = Boolean(account && config?.paymentsReady);
   const profileName = identity?.username ? `@${identity.username}` : identity?.firstName || authError || 'Profil yuklanmoqda';
   const usernameOk = /^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(username);
+  useEffect(() => {
+    if (!usernameOk) return;
+    let current = true;
+    // Waits for a pause in typing, so that half a username is not looked up.
+    const timer = window.setTimeout(() => {
+      api<Omit<Recipient, 'username'>>(`/api/recipient?username=${username}`).catch(() => ({ status: 'unknown' as const }))
+        .then(result => { if (current) setRecipient({ ...result, username }); });
+    }, 450);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [username, usernameOk]);
+  const checked = usernameOk && recipient?.username === username ? recipient : null;
+  const usernameWrong = checked?.status === 'missing' || /^[^A-Za-z]/.test(username);
   const topupAmount = Number(topup);
   const quantityOk = (n: number) => Number.isInteger(n) && n >= minStars && n <= maxStars;
   const customAmount = Number(custom);
@@ -198,10 +226,11 @@ export default function Home() {
       {modal === 'buy' && <><div className="buy-hero"><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
           ? <><label className="quantity-input"><input id="quantity" aria-label="Stars miqdori" autoFocus type="number" inputMode="numeric" min={minStars} max={maxStars} step="1" value={quantity || ''} onChange={event => setQuantity(Number(event.target.value))}/><span>Stars</span></label><div className="form-hint">{minStars.toLocaleString('ru-RU')} dan {maxStars.toLocaleString('ru-RU')} gacha butun son kiriting</div></>
           : <><h2>{quantity.toLocaleString('ru-RU')} Stars</h2><span>Telegram Stars</span></>}</div>
-        <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className="username-input"><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>
+        <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className={`username-input${usernameWrong ? ' wrong' : checked?.status === 'found' ? ' right' : ''}`}><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>
+        <RecipientCheck username={username} complete={usernameOk} wrong={usernameWrong} checked={checked}/>
         <span className="field-label">To‘lov usuli</span><div className="preset-grid pay-methods"><button className={payMethod === 'balance' ? 'selected' : ''} disabled={balance < total} onClick={() => setMethod('balance')}><Wallet size={16}/> Balans<small>{money(balance)}</small></button><button className={payMethod === 'card' ? 'selected' : ''} onClick={() => setMethod('card')}><CreditCard size={16}/> HUMO karta<small>O‘tkazma orqali</small></button></div>
         <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
-        <button className="primary-button shine" disabled={busy || !quantityOk(quantity) || !usernameOk} onClick={() => submit({ kind: 'stars', method: payMethod, recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : payMethod === 'balance' ? 'Balansdan to‘lash' : 'Buyurtma berish'} <ArrowRight size={18}/></button>
+        <button className="primary-button shine" disabled={busy || !quantityOk(quantity) || !checked || checked.status === 'missing'} onClick={() => submit({ kind: 'stars', method: payMethod, recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : payMethod === 'balance' ? 'Balansdan to‘lash' : 'Buyurtma berish'} <ArrowRight size={18}/></button>
         {!editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so'm)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so'm</span></div><div className="form-hint">10 000 dan 10 000 000 so'mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
       {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="payment-card-number"><span>HUMO karta{account?.cardName ? ` · ${account.cardName}` : ''}</span><strong>{account?.card}</strong><button className="copy-button" aria-label="Karta raqamini nusxalash" onClick={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}><Copy size={16}/></button></div>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>To‘lovingiz tekshirilmoqda. Natija bot orqali keladi.</span></div>}</div>{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘lov qildim <Check size={18}/></button></div>}</>

@@ -8,6 +8,7 @@ type TelegramWebApp = {
 };
 declare global { interface Window { Telegram?: { WebApp?: TelegramWebApp } } }
 
+export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
   id: string; userId: number; kind: 'stars' | 'balance'; method: 'card' | 'balance'; recipient: string; quantity: number;

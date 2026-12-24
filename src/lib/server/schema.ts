@@ -71,6 +71,27 @@ create table if not exists starnex.settings (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists starnex.deliveries (
+  order_id uuid primary key references starnex.orders(id),
+  state text not null check (state in ('queued','preparing','sending','landed','done','failed','review','cancelled')),
+  attempts integer not null default 0,
+  next_at timestamptz not null default now(),
+  boc text,
+  body_hash text,
+  seqno bigint,
+  valid_until bigint,
+  pay_to text,
+  pay_nano bigint,
+  cost bigint,
+  confirm jsonb,
+  sent_at timestamptz,
+  landed_at timestamptz,
+  error text,
+  updated_at timestamptz not null default now()
+);
+-- One wallet, one payment at a time, even while two servers overlap during a deploy.
+create unique index if not exists deliveries_active on starnex.deliveries((true)) where state in ('preparing','sending','landed');
+
 create table if not exists starnex.last_notice (
   id boolean primary key default true check (id),
   received_at timestamptz not null,

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { getConfig, missingSettings } from '@/lib/server/config';
 import { requireUser, respond } from '@/lib/server/http';
+import { findRecipient } from '@/lib/server/recipient';
 import { createOrder, UserError } from '@/lib/server/store';
 import { announcePaidOrder, ensureTelegramWebhook } from '@/lib/server/telegram';
 
@@ -14,6 +15,7 @@ export function POST(request: Request) {
       z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }),
     ]).safeParse(await request.json().catch(() => null));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
+    if (input.data.kind === 'stars' && (await findRecipient(input.data.recipient, user.id)).status === 'missing') throw new UserError('Bunday username topilmadi. To‘g‘ri username kiriting.', 400);
     await ensureTelegramWebhook(config);
     const order = await createOrder(user, input.data);
     if (order.status === 'paid') await announcePaidOrder(order);

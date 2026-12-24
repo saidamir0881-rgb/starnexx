@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { missingSettings, settingLimits } from '@/lib/server/config';
+import { DeliveryError } from '@/lib/server/delivery-error';
+import { missingDeliverySettings, runDeliveries, testDelivery } from '@/lib/server/delivery';
 import { requireAdmin, respond } from '@/lib/server/http';
-import { adjustBalance, completeOrder, confirmManually, getAdminOverview, getShopConfig, payWeeklyBonus, refundOrder, saveSettings, UserError } from '@/lib/server/store';
+import { adjustBalance, completeOrder, confirmManually, getAdminOverview, getShopConfig, payWeeklyBonus, refundOrder, requestDelivery, saveSettings, UserError } from '@/lib/server/store';
 import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, telegramCall } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
@@ -21,7 +23,8 @@ export function GET(request: Request) {
     ]);
     return {
       ...overview,
-      settings: { pricePerStar: config.pricePerStar, minStars: config.minStars, maxStars: config.maxStars, cashbackPercent: config.cashbackPercent, weeklyBonus: config.weeklyBonus },
+      settings: Object.fromEntries(Object.keys(settingLimits).map(name => [name, config[name as keyof typeof settingLimits]])),
+      missingDelivery: missingDeliverySettings(),
       missing: missingSettings(config),
       webhook: webhook && { registered: Boolean(webhook.url), pending: webhook.pending_update_count ?? 0, lastError: webhook.last_error_message ?? null },
     };
@@ -32,8 +35,9 @@ export function POST(request: Request) {
   return respond(async () => {
     const admin = requireAdmin(request);
     const input = z.discriminatedUnion('action', [
-      z.object({ action: z.enum(['confirm', 'complete', 'refund']), id: z.string().uuid() }),
+      z.object({ action: z.enum(['confirm', 'complete', 'refund', 'deliver']), id: z.string().uuid() }),
       z.object({ action: z.literal('weekly_bonus') }),
+      z.object({ action: z.literal('test_delivery') }),
       z.object({ action: z.literal('adjust'), userId: z.number().int().positive(), amount: z.number().int().min(-10_000_000).max(10_000_000).refine(n => n !== 0), note: z.string().trim().max(200), requestId: z.string().uuid() }),
       z.object({ action: z.literal('settings'), values: settingsInput }),
     ]).safeParse(await request.json().catch(() => null));
@@ -42,11 +46,19 @@ export function POST(request: Request) {
     if (command.action === 'weekly_bonus') {
       const { amount, winners } = await payWeeklyBonus();
       await Promise.all(winners.map(winner => announceBonus(winner.userId, amount)));
+    } else if (command.action === 'test_delivery') {
+      if (!admin.username) throw new UserError('Tekshirish uchun Telegram username’ingiz bo‘lishi kerak', 400);
+      return { ok: true, test: await testDelivery(admin.username).catch(error => { throw error instanceof DeliveryError ? new UserError(error.message) : error; }) };
+    } else if (command.action === 'deliver') {
+      await requestDelivery(command.id);
+      runDeliveries();
     } else if (command.action === 'adjust') {
       const { changed, balance } = await adjustBalance(command, admin.id);
       if (changed) await announceAdjustment(command.userId, command.amount, command.note);
       return { ok: true, balance };
     } else if (command.action === 'settings') {
+      const missing = command.values.autoDelivery ? missingDeliverySettings() : [];
+      if (missing.length) throw new UserError(`Avval Render’ga kiriting: ${missing.join(', ')}`, 400);
       await saveSettings(command.values, admin.id);
     } else if (command.action === 'confirm') {
       await announceConfirmedPayment(await confirmManually(command.id, admin.id));

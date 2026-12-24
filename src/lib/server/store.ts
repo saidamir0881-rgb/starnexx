@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { DeliveryError } from './delivery-error';
 import { getConfig, settingLimits, type AppConfig, type SettingName } from './config';
 import { transaction, type Query } from './db';
 import type { TelegramWebAppUser } from './telegram-auth';
@@ -8,7 +9,10 @@ export type Order = {
   id: string; userId: number; kind: 'stars' | 'balance'; method: 'card' | 'balance'; recipient: string; quantity: number;
   unitPrice: number; total: number; paymentAmount: number; status: OrderStatus; cashbackPercent: number;
   createdAt: Date; expiresAt: Date; claimedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
+  /** Where the automatic delivery stands; null when the order is delivered by hand. */
+  delivery: DeliveryState | null;
 };
+export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type AdminOrder = Order & { buyerUsername: string | null; buyerName: string | null };
 
 /** A message that is safe to show to the person who made the request. */
@@ -18,7 +22,8 @@ export class UserError extends Error {
 
 const columns = `o.id, o.user_id as "userId", o.kind, o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
   o.payment_amount as "paymentAmount", o.status, o.cashback_percent as "cashbackPercent", o.created_at as "createdAt",
-  o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.paid_at as "paidAt", o.completed_at as "completedAt"`;
+  o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
+  (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery`;
 const weekStart = `(date_trunc('week', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
 const MAX_OPEN_ORDERS = 3;
 
@@ -56,6 +61,20 @@ export async function saveSettings(changes: Partial<Record<SettingName, number>>
     const shop = await readShop(q);
     if (shop.minStars > shop.maxStars) throw new UserError('Eng kam miqdor eng ko‘pidan katta bo‘lmasligi kerak', 400);
   });
+}
+
+/** Hands a paid order to the automatic delivery when it is switched on. */
+async function queueDelivery(q: Query, order: Order): Promise<Order> {
+  if (order.kind !== 'stars' || order.status !== 'paid' || !(await readShop(q)).autoDelivery) return order;
+  await q(`insert into starnex.deliveries(order_id, state) values ($1, 'queued') on conflict (order_id) do nothing`, [order.id]);
+  return { ...order, delivery: 'queued' };
+}
+
+/** Takes an order out of the queue before it is closed by hand. Impossible once its payment may be on the way. */
+async function releaseDelivery(q: Query, id: string) {
+  const [delivery] = await q<{ state: DeliveryState }>('select state from starnex.deliveries where order_id = $1 for update', [id]);
+  if (delivery?.state === 'sending' || delivery?.state === 'landed') throw new UserError('Stars hozir avtomatik yuborilyapti. Bir necha daqiqa kuting.');
+  await q(`update starnex.deliveries set state = 'cancelled', updated_at = now() where order_id = $1 and state in ('queued','preparing')`, [id]);
 }
 
 const expireOrders = (q: Query) => q(`update starnex.orders set status = 'expired' where id in (
@@ -113,7 +132,7 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Pr
     [id, user.id, input.kind, method, isStars ? input.recipient : '', isStars ? input.quantity : 0, isStars ? config.pricePerStar : 1, total, paymentAmount,
       isStars ? config.cashbackPercent : 0, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes]);
     if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
-    return order;
+    return queueDelivery(q, order);
   });
 }
 
@@ -156,7 +175,7 @@ async function markPaid(q: Query, order: Order, adminId: number | null): Promise
   const [updated] = await q<Order>(`update starnex.orders o set status = $2, paid_at = now(), completed_at = case when $2 = 'completed' then now() end, closed_by = $3
     where o.id = $1 returning ${columns}`, [order.id, status, adminId]);
   if (order.kind === 'balance') await changeBalance(q, { key: `topup:${order.id}`, userId: order.userId, orderId: order.id, type: 'topup', amount: order.total });
-  return updated;
+  return queueDelivery(q, updated);
 }
 
 /** Matches a bank notice to the order that was open when the money arrived. */
@@ -191,14 +210,19 @@ export async function confirmManually(id: string, adminId: number) {
   });
 }
 
+async function finishOrder(q: Query, order: Order, adminId: number | null) {
+  const [updated] = await q<Order>(`update starnex.orders o set status = 'completed', completed_at = now(), closed_by = $2 where o.id = $1 returning ${columns}`, [order.id, adminId]);
+  const cashback = Math.floor(order.total * order.cashbackPercent / 100);
+  await changeBalance(q, { key: `cashback:${order.id}`, userId: order.userId, orderId: order.id, type: 'cashback', amount: cashback });
+  return { order: updated, cashback };
+}
+
 export async function completeOrder(id: string, adminId: number): Promise<{ order: Order; cashback: number }> {
   return transaction(async q => {
     const order = await lockOrder(q, id);
     if (order.kind !== 'stars' || order.status !== 'paid') throw new UserError('Bu buyurtma yetkazishni kutayotgani yo‘q');
-    const [updated] = await q<Order>(`update starnex.orders o set status = 'completed', completed_at = now(), closed_by = $2 where o.id = $1 returning ${columns}`, [id, adminId]);
-    const cashback = Math.floor(order.total * order.cashbackPercent / 100);
-    await changeBalance(q, { key: `cashback:${id}`, userId: order.userId, orderId: id, type: 'cashback', amount: cashback });
-    return { order: updated, cashback };
+    await releaseDelivery(q, id);
+    return finishOrder(q, order, adminId);
   });
 }
 
@@ -206,9 +230,109 @@ export async function refundOrder(id: string, adminId: number) {
   return transaction(async q => {
     const order = await lockOrder(q, id);
     if (order.kind !== 'stars' || order.status !== 'paid') throw new UserError('Faqat to‘langan va hali yetkazilmagan buyurtmani qaytarish mumkin');
+    await releaseDelivery(q, id);
     const [updated] = await q<Order>(`update starnex.orders o set status = 'refunded', closed_by = $2 where o.id = $1 returning ${columns}`, [id, adminId]);
     await changeBalance(q, { key: `refund:${id}`, userId: order.userId, orderId: id, type: 'refund', amount: order.total });
     return updated;
+  });
+}
+
+export type Delivery = {
+  orderId: string; state: DeliveryState; attempts: number; recipient: string; quantity: number;
+  /** What the shop keeps from the order after cashback. */
+  income: number;
+  boc: string; bodyHash: string; seqno: number; validUntil: number; payTo: string; payNano: number; confirm: unknown; landedAt: number;
+};
+const deliveryColumns = `d.order_id as "orderId", d.state, d.attempts, o.recipient, o.quantity,
+  (o.payment_amount - o.total * o.cashback_percent / 100)::bigint as income, d.boc, d.body_hash as "bodyHash", d.seqno, d.valid_until as "validUntil",
+  d.pay_to as "payTo", d.pay_nano as "payNano", d.confirm, extract(epoch from d.landed_at)::bigint as "landedAt"`;
+const deliveryJoin = 'starnex.deliveries d join starnex.orders o on o.id = d.order_id';
+
+/** A payment that was sent and whose outcome is not known yet. */
+export async function getActiveDelivery(): Promise<Delivery | null> {
+  return transaction(async q => (await q<Delivery>(`select ${deliveryColumns} from ${deliveryJoin} where d.state in ('sending','landed')`))[0] ?? null);
+}
+
+/** Takes the next order from the queue, or hands it back to the admin when automatic delivery is off. */
+export async function claimDelivery(ready: boolean): Promise<Delivery | { off: Order } | 'later' | null> {
+  return transaction(async q => {
+    await q('select pg_advisory_xact_lock(746105)');
+    // A server that stopped while preparing had not paid yet: its later save is refused because the attempt number changes.
+    await q(`update starnex.deliveries set state = 'queued' where state = 'preparing' and updated_at < now() - interval '3 minutes'`);
+    if ((await q(`select 1 from starnex.deliveries where state in ('preparing','sending','landed')`)).length) return 'later';
+    const [next] = await q<{ id: string }>(`select order_id as id from starnex.deliveries where state = 'queued' and next_at <= now() order by next_at limit 1 for update`);
+    if (!next) return (await q(`select 1 from starnex.deliveries where state = 'queued' limit 1`)).length ? 'later' : null;
+    if (!ready || !(await readShop(q)).autoDelivery) {
+      await q(`update starnex.deliveries set state = 'failed', error = 'off', updated_at = now() where order_id = $1`, [next.id]);
+      const [order] = await q<Order>(`select ${columns} from starnex.orders o where o.id = $1`, [next.id]);
+      return { off: order };
+    }
+    await q(`update starnex.deliveries set state = 'preparing', attempts = attempts + 1, updated_at = now() where order_id = $1`, [next.id]);
+    return (await q<Delivery>(`select ${deliveryColumns} from ${deliveryJoin} where d.order_id = $1`, [next.id]))[0];
+  });
+}
+
+/** Saves the signed payment. Only after this returns true may it be sent. */
+export async function recordSending(delivery: Delivery, payment: { boc: string; bodyHash: string; seqno: number; validUntil: number; payTo: string; payNano: number; cost: number; confirm: unknown }) {
+  return transaction(async q => {
+    const order = await lockOrder(q, delivery.orderId);
+    if (order.status !== 'paid') return false;
+    const shop = await readShop(q);
+    if (!shop.autoDelivery) throw new DeliveryError('Avtomatik yuborish o‘chirilgan');
+    const today = await starsSentToday(q);
+    if (today + order.quantity > shop.dailyStars) throw new DeliveryError(`Kunlik limit tugadi: bugun ${today} ⭐ yuborildi, limit ${shop.dailyStars} ⭐`);
+    const saved = await q(`update starnex.deliveries set state = 'sending', boc = $3, body_hash = $4, seqno = $5, valid_until = $6, pay_to = $7, pay_nano = $8, cost = $9,
+      confirm = $10::jsonb, sent_at = now(), error = null, updated_at = now() where order_id = $1 and state = 'preparing' and attempts = $2 returning 1`,
+    [delivery.orderId, delivery.attempts, payment.boc, payment.bodyHash, payment.seqno, payment.validUntil, payment.payTo, payment.payNano, payment.cost, JSON.stringify(payment.confirm)]);
+    return saved.length > 0;
+  });
+}
+
+const starsSentToday = async (q: Query) => (await q<{ stars: number }>(`select coalesce(sum(o.quantity), 0)::int as stars from ${deliveryJoin}
+  where d.state in ('sending','landed','done','review') and d.sent_at >= (date_trunc('day', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`))[0].stars;
+
+/** Moves a delivery on, unless somebody else already did. */
+const move = (q: Query, delivery: Delivery, state: DeliveryState, extra = '', params: unknown[] = []) =>
+  q(`update starnex.deliveries set state = $4, updated_at = now() ${extra} where order_id = $1 and state = $2 and attempts = $3 returning 1`, [delivery.orderId, delivery.state, delivery.attempts, state, ...params]);
+
+export const markLanded = (delivery: Delivery) => transaction(async q => (await move(q, delivery, 'landed', ', landed_at = now()')).length > 0);
+export const retryDelivery = (delivery: Delivery, seconds: number) => transaction(async q => { await move(q, delivery, 'queued', ', next_at = now() + make_interval(secs => $5)', [seconds]); });
+
+/** No money left the wallet: the order goes back to manual delivery. Returns it when this call made the change. */
+export async function failDelivery(delivery: Delivery, reason: string): Promise<Order | null> {
+  return transaction(async q => {
+    const order = await lockOrder(q, delivery.orderId);
+    return (await move(q, delivery, 'failed', ', error = $5', [reason])).length ? order : null;
+  });
+}
+
+/** The money may be gone: somebody has to look, and nothing more is sent until the admin switches it on again. */
+export async function parkDelivery(delivery: Delivery, reason: string): Promise<Order | null> {
+  return transaction(async q => {
+    const order = await lockOrder(q, delivery.orderId);
+    if (!(await move(q, delivery, 'review', ', error = $5', [reason])).length) return null;
+    await q(`insert into starnex.settings(name, value, updated_by) values ('autoDelivery', 0, 0) on conflict (name) do update set value = 0, updated_by = 0, updated_at = now()`);
+    return order;
+  });
+}
+
+export async function finishDelivery(delivery: Delivery) {
+  return transaction(async q => {
+    const order = await lockOrder(q, delivery.orderId);
+    if (!(await move(q, delivery, 'done')).length || order.status !== 'paid') return null;
+    return finishOrder(q, order, null);
+  });
+}
+
+/** The admin sends an order through the queue: one that was never queued, or whose payment certainly did not leave. */
+export async function requestDelivery(id: string) {
+  return transaction(async q => {
+    const order = await lockOrder(q, id);
+    if (order.kind !== 'stars' || order.status !== 'paid') throw new UserError('Bu buyurtma yetkazishni kutayotgani yo‘q');
+    if (!(await readShop(q)).autoDelivery) throw new UserError('Avval avtomatik yuborishni yoqing');
+    const queued = await q(`insert into starnex.deliveries as d (order_id, state) values ($1, 'queued')
+      on conflict (order_id) do update set state = 'queued', attempts = d.attempts + 1, next_at = now(), error = null, updated_at = now() where d.state = 'failed' returning 1`, [id]);
+    if (!queued.length) throw new UserError('Bu buyurtma allaqachon yuborilyapti yoki tekshirishni kutyapti');
   });
 }
 
@@ -294,7 +418,9 @@ export async function getAdminOverview(search: string, status: string) {
       where ($1 = '' or strpos(lower(concat_ws(' ', o.id, o.recipient, u.username, u.id, o.payment_amount)), lower($1)) > 0)
         and ($2 = 'all' or o.status = $2 or ($2 = 'claimed' and o.claimed_at is not null and o.status in ('awaiting_payment','expired')))
       order by o.created_at desc limit 100`, [search, status]);
+    const starsToday = await starsSentToday(q);
+    const problems = await q<{ id: string; error: string }>(`select d.order_id as id, d.error from ${deliveryJoin} where o.status = 'paid' and d.state in ('failed','review') and d.error <> 'off'`);
     const [notice] = await q<{ receivedAt: Date; result: NoticeResult }>('select received_at as "receivedAt", result from starnex.last_notice');
-    return { stats, orders, notice: notice ?? null };
+    return { stats, orders, notice: notice ?? null, starsToday, problems };
   });
 }
