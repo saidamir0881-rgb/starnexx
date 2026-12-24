@@ -17,8 +17,9 @@ const telegram = createServer((request, response) => {
   let raw = '';
   request.on('data', chunk => { raw += chunk; });
   request.on('end', () => {
-    const method = request.url.split('/').pop(), body = JSON.parse(raw || '{}');
+    const method = request.url.split('/').pop(), body = request.headers['content-type']?.startsWith('multipart/') ? { form: raw } : JSON.parse(raw || '{}');
     sent.push({ method, body });
+    if (method === 'sendPhoto' && body.chat_id === 31) return response.end('{"ok":false,"description":"no picture"}');
     const result = method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({ ok: true, result }));
@@ -90,6 +91,25 @@ async function settled(order, state) {
 const tests = {
   async 'registers the webhook on a production start only'() {
     assert.equal(sent.some(m => m.method === 'setWebhook'), Boolean(databaseUrl));
+  },
+  async 'the bot greets, shows balance and orders, and publishes its profile'() {
+    const write = (id, text) => hook({ message: { message_id: 1, date: now(), chat: { id, type: 'private' }, from: { id, first_name: 'Ali' }, text } });
+    const last = id => sent.filter(m => m.body.chat_id === id).at(-1);
+    await write(30, '/start');
+    assert.equal(last(30).method, 'sendPhoto');
+    assert.match(last(30).body.photo, /\/bot\/welcome\.jpg$/);
+    assert.match(last(30).body.caption, /Salom, Ali![^]*200 so‘m/);
+    assert.ok(last(30).body.reply_markup.inline_keyboard[0][0].web_app.url);
+    await write(31, 'salom');
+    assert.equal(last(31).method, 'sendMessage'); // The picture failed, the greeting did not.
+    await press(30, 'show:balance'); assert.match(last(30).body.text, /Balansingiz: 0 so‘m/);
+    await write(30, '/orders'); assert.match(last(30).body.text, /hali buyurtma yo‘q/);
+    const order = await topup(30, 10000);
+    await press(30, 'show:orders'); assert.match(last(30).body.text, /Balans to‘ldirish[^]*To‘lov kutilmoqda/);
+    await call(30, `/api/orders/${order.id}`, { action: 'cancel' });
+    await press(30, 'show:help'); assert.match(last(30).body.text, /To‘lov qildim/);
+    for (const file of ['avatar', 'welcome']) assert.equal((await fetch(`${base}/bot/${file}.jpg`)).headers.get('content-type'), 'image/jpeg');
+    if (databaseUrl) for (const method of ['setChatMenuButton', 'setMyCommands', 'setMyDescription', 'setMyShortDescription', 'setMyProfilePhoto']) assert.ok(sent.some(m => m.method === method), method);
   },
   async 'rejects forged and missing logins'() {
     assert.equal((await call(1, '/api/me', undefined, initData(1, '1:other'))).status, 401);

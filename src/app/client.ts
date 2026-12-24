@@ -16,7 +16,7 @@ export type Order = {
 };
 export const money = (n: number) => `${n.toLocaleString('ru-RU')} so'm`;
 export const formatDate = (value: string) => new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-export function statusLabel(order: Order) {
+export function statusLabel(order: Pick<Order, 'status' | 'kind'> & { claimedAt: unknown }) {
   if (order.status === 'awaiting_payment') return order.claimedAt ? 'To‘lov tekshirilmoqda' : 'To‘lov kutilmoqda';
   if (order.status === 'completed') return order.kind === 'balance' ? 'Balansga tushdi' : 'Yetkazildi';
   return { paid: 'Yetkazilmoqda', expired: 'Muddati tugadi', cancelled: 'Bekor qilindi', refunded: 'Balansga qaytarildi' }[order.status];

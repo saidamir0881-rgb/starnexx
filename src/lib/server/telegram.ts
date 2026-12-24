@@ -24,10 +24,13 @@ export type TelegramUpdate = {
 const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
 const isHumoBot = (user?: TelegramUser) => Boolean(user?.is_bot && user.username?.toLowerCase() === 'humocardbot');
 
-export async function telegramCall<T = unknown>(method: string, body: unknown): Promise<T> {
+export const telegramCall = <T = unknown>(method: string, body: unknown) => send<T>(method, { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+export const telegramUpload = (method: string, form: FormData) => send(method, { body: form });
+
+async function send<T = unknown>(method: string, init: RequestInit): Promise<T> {
   const base = process.env.TELEGRAM_API_URL?.trim() || 'https://api.telegram.org';
   const response = await fetch(`${base}/bot${getConfig().botToken}/${method}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(10_000),
+    ...init, method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(10_000),
   });
   const result = await response.json() as { ok: boolean; result: T; description?: string };
   if (!response.ok || !result.ok) throw new Error(result.description || `Telegram ${method} failed`);
@@ -156,8 +159,19 @@ async function handleForward(message: TelegramMessage) {
   await notify(from.id, `✅ ${som(amount)} to‘lov tasdiqlandi.`);
 }
 
+/** A customer may have blocked the bot, which must not make Telegram send the update again. */
+async function reply(screen: 'start' | 'balance' | 'orders' | 'help', chatId: number, user: TelegramUser) {
+  const { show } = await import('./bot');
+  await show(screen, chatId, user).catch(error => console.error('Bot reply failed:', error instanceof Error ? error.message : error));
+}
+
 async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>) {
   const answer = (text: string) => telegramCall('answerCallbackQuery', { callback_query_id: query.id, text }).catch(() => {});
+  const screen = query.data?.match(/^show:(start|balance|orders|help)$/)?.[1] as 'start' | undefined;
+  if (screen) {
+    await telegramCall('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
+    return reply(screen, query.from.id, query.from);
+  }
   const [, action, id] = query.data?.match(/^(paid|done):([0-9a-f-]{36})$/) || [];
   if (!action || !getConfig().adminIds.includes(query.from.id)) return answer('Ruxsat yo‘q');
   try {
@@ -182,9 +196,8 @@ export async function handleTelegramUpdate(update: TelegramUpdate) {
   const message = update.message;
   if (!message) return;
   if (message.forward_origin) return handleForward(message);
-  const command = message.text?.trim().match(/^\/(start|help|buy|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
-  if (!command || message.chat.type !== 'private') return;
+  if (message.chat.type !== 'private' || !message.from || !message.text) return;
+  const command = message.text.trim().match(/^\/(start|help|buy|balance|orders|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
   if (command === 'id') return notify(message.chat.id, `Telegram ID: ${message.chat.id}`);
-  const name = message.from?.first_name || 'do‘stim';
-  await notify(message.chat.id, `Salom, ${name}! STARNEX’ga xush kelibsiz.\n\nTelegram Stars xarid qilish uchun do‘konni oching.`, [[{ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().openUrl } }]]);
+  await reply(command === 'balance' || command === 'orders' || command === 'help' ? command : 'start', message.chat.id, message.from);
 }

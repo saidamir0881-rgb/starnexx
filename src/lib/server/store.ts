@@ -316,6 +316,11 @@ export async function parkDelivery(delivery: Delivery, reason: string): Promise<
   });
 }
 
+/** Which version of the bot's own profile Telegram has already been given. */
+export const getBotProfile = () => transaction(async q => (await q<{ value: number }>("select value from starnex.settings where name = 'botProfile'"))[0]?.value ?? 0);
+export const saveBotProfile = (version: number) => transaction(async q => { await q(`insert into starnex.settings(name, value, updated_by) values ('botProfile', $1, 0)
+  on conflict (name) do update set value = excluded.value, updated_at = now()`, [version]); });
+
 /** Remembers whether Fragment is reachable with the shop's login. True when that has just changed. */
 export async function noteFragmentLogin(lost: boolean) {
   return transaction(async q => (await q(lost
