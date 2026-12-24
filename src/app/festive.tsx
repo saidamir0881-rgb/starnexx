@@ -30,7 +30,7 @@ export function useFestive() {
   return { year, snow, toggleSnow };
 }
 
-const flakes = Array.from({ length: 32 }, (_, i) => ({
+const flakes = Array.from({ length: 22 }, (_, i) => ({
   left: `${(i * 37) % 100}%`,
   fontSize: 7 + ((i * 5) % 11),
   opacity: 0.25 + ((i * 7) % 6) / 10,

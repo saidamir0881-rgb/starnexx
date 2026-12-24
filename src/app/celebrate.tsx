@@ -1,0 +1,97 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Wallet } from 'lucide-react';
+import type { Order, OrderStatus } from './client';
+
+const PARTY_MS = 5200;
+const COUNT_MS = 1100;
+export type Party = { id: string; kind: 'topup' | 'paid' | 'stars'; amount: number; recipient: string };
+
+function partyFor(order: Order, before: OrderStatus | undefined): Party | null {
+  // An order seen for the first time is not news: it was just created, or belongs to another device.
+  if (!before || before === order.status) return null;
+  const base = { id: `${order.id}:${order.status}`, recipient: order.recipient };
+  if (order.kind === 'balance') return order.status === 'completed' ? { ...base, kind: 'topup', amount: order.total } : null;
+  if (order.status === 'completed') return { ...base, kind: 'stars', amount: order.quantity };
+  return order.status === 'paid' ? { ...base, kind: 'paid', amount: order.quantity } : null;
+}
+
+/** Notices what changed since the last look, also when the app was closed while the buyer paid in the bank app. */
+export function useParties(orders: Order[] | undefined, userId: number | undefined) {
+  const [parties, setParties] = useState<Party[]>([]);
+  const seen = useRef<Record<string, OrderStatus> | null>(null);
+  const shown = useRef(new Set<string>());
+  useEffect(() => {
+    if (!orders || !userId) return;
+    const key = `starnex-seen-${userId}`;
+    if (!seen.current) { try { seen.current = JSON.parse(localStorage.getItem(key) || '{}'); } catch { /* storage may be blocked */ } }
+    const before = seen.current ?? {};
+    const news = orders.flatMap(order => partyFor(order, before[order.id]) ?? []).filter(news => !shown.current.has(news.id)).reverse();
+    news.forEach(item => shown.current.add(item.id));
+    seen.current = Object.fromEntries(orders.map(order => [order.id, order.status]));
+    try { localStorage.setItem(key, JSON.stringify(seen.current)); } catch { /* storage may be blocked */ }
+    if (news.length) setParties(current => [...current, ...news]);
+  }, [orders, userId]);
+  const next = useCallback(() => setParties(current => current.slice(1)), []);
+  return { party: parties[0] ?? null, next };
+}
+
+/** Counts towards the value; while `hold` is set it keeps showing the old one. */
+export function CountUp({ value, hold = false }: { value: number; hold?: boolean }) {
+  const [shown, setShown] = useState(0);
+  const current = useRef(0);
+  useEffect(() => {
+    if (hold || current.current === value) return;
+    const from = current.current, startedAt = performance.now();
+    const show = (n: number) => { current.current = n; setShown(n); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { show(value); return; }
+    let frame = 0;
+    const tick = (now: number) => {
+      const progress = Math.min(1, Math.max(0, (now - startedAt) / COUNT_MS));
+      show(Math.round(from + (value - from) * (1 - (1 - progress) ** 3)));
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    // Frames stop while the app is in the background, and the amount must still end up right.
+    const settle = window.setTimeout(() => { cancelAnimationFrame(frame); show(value); }, COUNT_MS + 200);
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(settle); };
+  }, [value, hold]);
+  return <>{shown.toLocaleString('ru-RU')}</>;
+}
+
+const pieces = Array.from({ length: 14 }, (_, i) => ({
+  '--x': `${Math.round(Math.cos((i / 14) * Math.PI * 2) * (105 + (i % 3) * 28))}px`,
+  '--y': `${Math.round(Math.sin((i / 14) * Math.PI * 2) * (105 + (i % 3) * 28))}px`,
+  animationDelay: `${0.18 + (i % 4) * 0.05}s`,
+}) as React.CSSProperties);
+
+export function Celebration({ party, star, onClose }: { party: Party; star: React.ReactNode; onClose: () => void }) {
+  useEffect(() => {
+    window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+    const timer = window.setTimeout(onClose, PARTY_MS);
+    return () => window.clearTimeout(timer);
+  }, [onClose]);
+  const [title, text] = {
+    topup: [<>+<CountUp value={party.amount}/> so‘m</>, 'Balansingizga tushdi'],
+    paid: ['To‘lov qabul qilindi', `${party.amount.toLocaleString('ru-RU')} Stars tez orada yuboriladi`],
+    stars: [<>+<CountUp value={party.amount}/> Stars</>, `@${party.recipient} ga yetkazildi`],
+  }[party.kind];
+  return <div className={`party ${party.kind}`} role="status" onClick={onClose}>
+    <div className="party-badge"><span className="party-ring"/>{pieces.map((style, i) => <i key={i} style={style}/>)}
+      <span className="party-icon">{party.kind === 'topup' ? <Wallet size={46}/> : party.kind === 'paid' ? <Check size={54} strokeWidth={3}/> : star}</span></div>
+    <strong>{title}</strong><p>{text}</p>
+    <button className="primary-button">Ajoyib!</button>
+  </div>;
+}
+
+export function PayTimer({ order }: { order: Order }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
+  const end = Date.parse(order.expiresAt), left = Math.max(0, end - now);
+  const seconds = Math.floor(left / 1000);
+  return <div className={`pay-timer${left < 300_000 ? ' late' : ''}`}>
+    <div><span className="pulse"/>To‘lovingizni kutyapmiz<b>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</b></div>
+    <span className="pay-bar"><i style={{ transform: `scaleX(${Math.min(1, left / (end - Date.parse(order.createdAt)))})` }}/></span>
+  </div>;
+}

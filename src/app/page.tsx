@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, CircleHelp, Clock3, Copy, CreditCard, Gift, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Snowflake, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type Order } from './client';
+import { Celebration, CountUp, PayTimer, useParties } from './celebrate';
 import { NewYearGreeting, Snow, useFestive } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
@@ -46,6 +47,22 @@ export default function Home() {
   const [board, setBoard] = useState<Leaderboard | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [authError, setAuthError] = useState('');
+
+  const { party, next } = useParties(account?.orders, identity?.telegramId);
+  const [greet, setGreet] = useState(true);
+  const [gain, setGain] = useState(0);
+  // Money news matters more than the greeting, so it does not wait for it.
+  useEffect(() => { if (party) setGreet(false); }, [party]);
+  const closeParty = useCallback(() => {
+    next();
+    setModal(current => current === 'pay' ? null : current);
+    if (party?.kind === 'topup') { setTab('Do\'kon'); setGain(party.amount); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  }, [party, next]);
+  useEffect(() => {
+    if (!gain) return;
+    const timer = window.setTimeout(() => setGain(0), 2600);
+    return () => window.clearTimeout(timer);
+  }, [gain]);
 
   const flash = useCallback((text: string) => setNotice(text), []);
   useEffect(() => {
@@ -134,16 +151,18 @@ export default function Home() {
     : modal === 'topup' ? 'Balansni to‘ldirish' : modal === 'pay' ? (payOrder ? statusLabel(payOrder) : 'Buyurtma') : modal === 'profile' ? 'Profil' : 'Yordam markazi';
 
   return <main className="app-shell">
-    {snow && <Snow paused={modal !== null}/>}
-    {year && <NewYearGreeting year={year} name={identity?.firstName ?? null}/>}
+    {snow && <Snow paused={modal !== null || party !== null}/>}
+    {party && <Celebration key={party.id} party={party} star={<Stars size={64}/>} onClose={closeParty}/>}
+    {year && greet && <NewYearGreeting year={year} name={identity?.firstName ?? null}/>}
     <header className="home-header"><button className="home-user" onClick={() => setModal('profile')} aria-label="Profil"><UserAvatar identity={identity}/><span className="welcome-copy"><span>{year ? '🎄 Yangi yilingiz bilan' : 'Xush kelibsiz'}</span><strong>{identity?.firstName || profileName}</strong></span></button><div className="top-actions">{account?.isAdmin && <a className="icon-button admin-shortcut" href="/admin" aria-label="Admin panel"><Menu size={18}/></a>}<button className={`icon-button snow-toggle${snow ? ' on' : ''}`} onClick={toggleSnow} aria-label="Qor rejimi" aria-pressed={snow}><Snowflake size={19}/></button><button className="icon-button" onClick={() => setModal('help')} aria-label="Yordam"><Headphones size={19}/></button></div></header>
 
     {tab === 'Do\'kon' && <>
       {config && !config.paymentsReady && <div className="service-note warning"><Info size={17}/><span>Do‘kon hozircha buyurtma qabul qilmayapti.</span></div>}
-      <section className="balance-card"><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span>{Boolean(config?.cashbackPercent) && <button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek {config?.cashbackPercent}% <ChevronRight size={15}/></button>}</div><div className="balance-bottom"><div className="balance-amount">{balance.toLocaleString('ru-RU')} <small>so'm</small></div><button className="primary-button" onClick={() => start('topup')}><Plus size={20}/> To‘ldirish</button></div></section>
+      <section className={`balance-card${gain ? ' gained' : ''}`}><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span>{Boolean(config?.cashbackPercent) && <button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek {config?.cashbackPercent}% <ChevronRight size={15}/></button>}</div><div className="balance-bottom"><div className="balance-amount"><CountUp value={balance} hold={party !== null}/> <small>so'm</small>{gain > 0 && <span className="gain">+{money(gain)}</span>}</div><button className="primary-button" onClick={() => start('topup')}><Plus size={20}/> To‘ldirish</button></div></section>
       {Boolean(config?.weeklyBonus) && <button className="weekly-card" onClick={() => setTab('Reyting')}><span className="weekly-icon">🏆</span><div><strong>Haftalik top-3 ga {money(config!.weeklyBonus)}</strong><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Xarid qiling — reytingga kiring'}</span></div><ChevronRight className="weekly-arrow"/></button>}
       <section className="section-heading"><div><h1>Telegram Stars</h1>{config && <span>1 Star = {money(price)}</span>}</div><button className="text-link" onClick={() => setModal('help')}>Stars nima uchun kerak? <CircleHelp size={16}/></button></section>
-      {config && <div className="product-list">{presets.filter(quantityOk).map((n, i) => <button className="product-row" key={n} style={{ animationDelay: `${i * 45}ms` }} onClick={() => start('buy', n)}><div className={`stars-art count-${starCount(n)}`}>{Array.from({ length: starCount(n) }, (_, star) => <Stars key={star} size={starCount(n) === 4 ? 26 : 32}/>)}</div><div className="product-info"><strong>{n.toLocaleString('ru-RU')}</strong><span>Stars{n === 250 && <em className="popular-tag">Ommabop</em>}</span></div><span className="price-chip">{money(n * price)}</span></button>)}</div>}
+      {!config && <div className="product-list" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="product-row skeleton" key={n}><i/><b/><em/></div>)}</div>}
+      {config && <div className="product-list">{presets.filter(quantityOk).map((n, i) => <button className={`product-row${n === 250 ? ' popular' : ''}`} key={n} style={{ animationDelay: `${i * 45}ms` }} onClick={() => start('buy', n)}><div className={`stars-art count-${starCount(n)}`}>{Array.from({ length: starCount(n) }, (_, star) => <Stars key={star} size={starCount(n) === 4 ? 26 : 32}/>)}</div><div className="product-info"><strong>{n.toLocaleString('ru-RU')}</strong><span>Stars{n === 250 && <em className="popular-tag">Ommabop</em>}</span></div><span className="price-chip">{money(n * price)}</span></button>)}</div>}
       {config && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
     </>}
@@ -177,7 +196,7 @@ export default function Home() {
         <button className="primary-button shine" disabled={busy || !quantityOk(quantity) || !usernameOk} onClick={() => submit({ kind: 'stars', method: payMethod, recipient: username, quantity })}>{busy ? 'Kuting…' : payMethod === 'balance' ? 'Balansdan to‘lash' : 'Buyurtma berish'} <ArrowRight size={18}/></button>
         {!editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so'm)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so'm</span></div><div className="form-hint">10 000 dan 10 000 000 so'mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
-      {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="payment-card-number"><span>HUMO karta{account?.cardName ? ` · ${account.cardName}` : ''}</span><strong>{account?.card}</strong><button className="copy-button" aria-label="Karta raqamini nusxalash" onClick={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}><Copy size={16}/></button></div>{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>To‘lovingiz tekshirilmoqda. Natija bot orqali keladi.</span></div>}</div>{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘lov qildim <Check size={18}/></button></div>}</>
+      {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="payment-card-number"><span>HUMO karta{account?.cardName ? ` · ${account.cardName}` : ''}</span><strong>{account?.card}</strong><button className="copy-button" aria-label="Karta raqamini nusxalash" onClick={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}><Copy size={16}/></button></div>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>To‘lovingiz tekshirilmoqda. Natija bot orqali keladi.</span></div>}</div>{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘lov qildim <Check size={18}/></button></div>}</>
         : <><div className="review-list"><div><span>Buyurtma</span><strong>{payOrder.kind === 'balance' ? 'Balans to‘ldirish' : `${payOrder.quantity} ⭐ → @${payOrder.recipient}`}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>
           {payOrder.status === 'paid' && <div className="service-note success-pop"><Check size={18}/><span>To‘lov qabul qilindi. Stars yuborilgach bot xabar beradi.</span></div>}
           {payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>{payOrder.kind === 'balance' ? `Balansingizga ${money(payOrder.total)} qo‘shildi.` : 'Stars yetkazildi.'}</span></div>}

@@ -3,7 +3,7 @@ type TelegramWebApp = {
   initDataUnsafe?: { user?: { id: number; username?: string; first_name?: string; photo_url?: string } };
   ready?: () => void; expand?: () => void;
   openTelegramLink?: (url: string) => void;
-  HapticFeedback?: { selectionChanged?: () => void };
+  HapticFeedback?: { selectionChanged?: () => void; notificationOccurred?: (type: 'success') => void };
   BackButton?: { show?: () => void; hide?: () => void; onClick?: (fn: () => void) => void; offClick?: (fn: () => void) => void };
 };
 declare global { interface Window { Telegram?: { WebApp?: TelegramWebApp } } }
