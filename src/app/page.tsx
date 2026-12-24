@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, CircleHelp, Clock3, Copy, CreditCard, Gift, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Snowflake, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type Order } from './client';
+import { supportName, supportUrl } from './support';
 import { Celebration, CountUp, PayTimer, useParties, type Credit } from './celebrate';
 import { NewYearGreeting, Snow, useFestive } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
-const supportUrl = 'https://t.me/starnex_uz';
 type Recipient = { username: string; status: 'found' | 'missing' | 'unknown'; name?: string; photo?: string | null };
 
 /** Shows whose account the Stars will go to, before any money is paid. */
@@ -181,7 +181,7 @@ export default function Home() {
     flash(action === 'cancel' ? 'Buyurtma bekor qilindi.' : 'Xabar yuborildi. To‘lov tekshirilmoqda.');
   });
   const copy = (text: string, message: string) => { navigator.clipboard.writeText(text).then(() => flash(message)).catch(() => flash('Nusxalab bo‘lmadi.')); };
-  const openSupport = () => { const open = window.Telegram?.WebApp?.openTelegramLink; if (open && window.Telegram?.WebApp?.initData) open(supportUrl); else window.open(supportUrl, '_blank', 'noopener'); };
+  const openSupport = (orderId?: string) => { const open = window.Telegram?.WebApp?.openTelegramLink; if (open && window.Telegram?.WebApp?.initData) open(supportUrl(orderId)); else window.open(supportUrl(orderId), '_blank', 'noopener'); };
 
   const modalTitle = modal === 'buy' ? 'Stars xarid qilish'
     : modal === 'topup' ? 'Balansni to‘ldirish' : modal === 'pay' ? (payOrder ? statusLabel(payOrder) : 'Buyurtma') : modal === 'profile' ? 'Profil' : 'Yordam markazi';
@@ -218,7 +218,7 @@ export default function Home() {
         : <div className="order-list">{orders.map(order => <article className="order-card" key={order.id} role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => { setPayOrderId(order.id); setModal('pay'); }} onKeyDown={event => { if (event.key === 'Enter') { setPayOrderId(order.id); setModal('pay'); } }}><div className="order-card-top"><div className="order-stars"><Stars size={23}/><strong>{order.kind === 'balance' ? 'Balansni to‘ldirish' : `${order.quantity} Stars`}</strong></div><span className="status-pill">{statusLabel(order)}</span></div><div className="order-meta"><span>{order.kind === 'balance' ? 'Balans hisobiga' : `@${order.recipient}`}</span><span>{formatDate(order.createdAt)}</span></div><div className="order-bottom"><code>{order.id.slice(0, 8)}</code><strong>{money(order.paymentAmount)}</strong></div></article>)}</div>}</section>}
 
     <nav className="bottom-nav">{([{ name: 'Do\'kon' as Tab, icon: ShoppingBag }, { name: 'Reyting' as Tab, icon: Trophy }, { name: 'Bonuslar' as Tab, icon: Gift }, { name: 'Tarix' as Tab, icon: Clock3 }]).map(({ name, icon: Icon }) => <button key={name} className={tab === name ? 'active' : ''} onClick={() => { window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.(); setTab(name); }}><Icon size={21}/><span>{name}</span></button>)}</nav>
-    <footer className="footer">@starnex_uz <span>· TELEGRAM STARS</span></footer>
+    <footer className="footer">@{supportName} <span>· TELEGRAM STARS</span></footer>
 
     {notice && <div className="toast" role="status"><Info size={17}/>{notice}<button onClick={() => setNotice('')} aria-label="Yopish"><X size={15}/></button></div>}
 
@@ -239,8 +239,9 @@ export default function Home() {
           {payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>{payOrder.kind === 'balance' ? `Balansingizga ${money(payOrder.total)} qo‘shildi.` : 'Stars yetkazildi.'}</span></div>}
           {payOrder.status === 'expired' && <div className="service-note warning"><Info size={17}/><span>To‘lov vaqti tugadi, endi pul o‘tkazmang. {payOrder.claimedAt ? 'Yuborgan to‘lovingiz tekshirilmoqda.' : 'Agar pul o‘tkazgan bo‘lsangiz, xabar bering.'}</span></div>}
           {payOrder.status === 'expired' && !payOrder.claimedAt ? <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Pul o‘tkazganman</button> : <button className="primary-button" onClick={() => setModal(null)}>Yopish</button>}</>)}
-      {modal === 'profile' && <><div className="profile-panel"><UserAvatar identity={identity} large/><div><span>Telegram akkaunt</span><strong>{profileName}</strong><small>{account ? 'Telegram orqali tasdiqlandi' : authError || 'Telegram tasdiqlanmoqda…'}</small></div></div><div className="profile-menu"><button onClick={() => { setModal(null); setTab('Tarix'); }}><History/>Buyurtmalar tarixi<ChevronRight/></button><button onClick={openSupport}><Headphones/>Yordam xizmati<ChevronRight/></button></div></>}
-      {modal === 'help' && <><div className="help-box"><span className="help-star">⭐</span><div><strong>Telegram Stars nima?</strong><p>Stars — Telegram ichidagi raqamli mahsulotlar, bot va mini applarda ishlatiladigan virtual valyuta.</p></div></div><div className="help-box"><Zap/><div><strong>Qanday buyurtma beraman?</strong><p>Miqdor va username’ni kiriting, ko‘rsatilgan summani aynan o‘tkazing va “To‘lov qildim”ni bosing. Natija bot orqali keladi.</p></div></div><button className="primary-button" onClick={openSupport}>Yordam xizmatiga yozish <Headphones size={18}/></button></>}
+      {modal === 'pay' && payOrder && <button className="support-link" onClick={() => openSupport(payOrder.id)}><Headphones size={15}/> Muammo bormi? Yordamga yozing</button>}
+      {modal === 'profile' && <><div className="profile-panel"><UserAvatar identity={identity} large/><div><span>Telegram akkaunt</span><strong>{profileName}</strong><small>{account ? 'Telegram orqali tasdiqlandi' : authError || 'Telegram tasdiqlanmoqda…'}</small></div></div><div className="profile-menu"><button onClick={() => { setModal(null); setTab('Tarix'); }}><History/>Buyurtmalar tarixi<ChevronRight/></button><button onClick={() => openSupport()}><Headphones/>Yordam xizmati<ChevronRight/></button></div></>}
+      {modal === 'help' && <><div className="help-box"><span className="help-star">⭐</span><div><strong>Telegram Stars nima?</strong><p>Stars — Telegram ichidagi raqamli mahsulotlar, bot va mini applarda ishlatiladigan virtual valyuta.</p></div></div><div className="help-box"><Zap/><div><strong>Qanday buyurtma beraman?</strong><p>Miqdor va username’ni kiriting, ko‘rsatilgan summani aynan o‘tkazing va “To‘lov qildim”ni bosing. Natija bot orqali keladi.</p></div></div><div className="help-box"><Headphones/><div><strong>Muammo bo‘ldimi?</strong><p>Qanday savol bo‘lsa ham @{supportName} ga yozing. To‘lov chekini ham yuborsangiz, tezroq hal bo‘ladi.</p></div></div><button className="primary-button" onClick={() => openSupport()}>Yordam xizmatiga yozish <Headphones size={18}/></button></>}
     </section></div>}
   </main>;
 }

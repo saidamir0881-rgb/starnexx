@@ -1,23 +1,24 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { statusLabel } from '@/app/client';
+import { supportName, supportUrl } from '@/app/support';
 import { getConfig } from './config';
 import { getAccount, getBotProfile, getShopConfig, saveBotProfile } from './store';
 import { telegramCall, telegramUpload } from './telegram';
 
 /** What the bot itself shows: its profile, the welcome picture and the few things that need no shop window. */
 type User = { id: number; username?: string; first_name?: string };
-type Screen = 'start' | 'balance' | 'orders' | 'help';
+export type Screen = 'start' | 'balance' | 'orders' | 'help' | 'support';
 
 const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
-const support = 'https://t.me/starnex_uz';
+const writeButton = () => ({ text: '✍️ Yordamga yozish', url: supportUrl() });
 const shopButton = () => ({ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().openUrl } });
 const menu = () => ({ inline_keyboard: [
   [shopButton()],
   [{ text: '💰 Balansim', callback_data: 'show:balance' }, { text: '📦 Buyurtmalarim', callback_data: 'show:orders' }],
-  [{ text: '❓ Qanday olinadi', callback_data: 'show:help' }, { text: '💬 Yordam', url: support }],
+  [{ text: '❓ Qanday olinadi', callback_data: 'show:help' }, { text: '💬 Yordam', callback_data: 'show:support' }],
 ] });
-const back = () => ({ inline_keyboard: [[shopButton()], [{ text: '◀️ Bosh menyu', callback_data: 'show:start' }]] });
+const back = (screen: Screen) => ({ inline_keyboard: [[screen === 'support' ? writeButton() : shopButton()], [...(screen === 'orders' || screen === 'help' ? [{ text: '💬 Yordam', callback_data: 'show:support' }] : []), { text: '◀️ Bosh menyu', callback_data: 'show:start' }]] });
 
 async function welcome(user: User) {
   const { pricePerStar, minStars, cashbackPercent, weeklyBonus } = await getShopConfig();
@@ -39,7 +40,13 @@ async function text(screen: Exclude<Screen, 'start'>, user: User) {
     '1️⃣ “Do‘konni ochish” tugmasini bosing', '2️⃣ Miqdorni tanlab, kimga yuborilishini yozing',
     '3️⃣ Ko‘rsatilgan summani tiyinigacha aynan o‘tkazing', '4️⃣ “To‘lov qildim” tugmasini bosing', '',
     'Stars yuborilgach, shu yerga xabar keladi.', '',
-    '🔒 Parol, SMS kod yoki karta kodini hech qachon so‘ramaymiz.', 'Savol bo‘lsa: @starnex_uz',
+    '🔒 Parol, SMS kod yoki karta kodini hech qachon so‘ramaymiz.', `Savol bo‘lsa: @${supportName}`,
+  ].join('\n');
+  if (screen === 'support') return [
+    '💬 Yordam xizmati', '',
+    `Qanday muammo bo‘lsa ham yozing: @${supportName}`, '',
+    'Tezroq hal bo‘lishi uchun yuboring:', '• nima bo‘lganini', '• buyurtma qaysi username uchun va qancha summaga ekanini', '• to‘lov chekining rasmini', '',
+    '🔒 Parol, SMS kod yoki kartaning to‘liq raqamini hech kimga yubormang, bizga ham.',
   ].join('\n');
   const { balance, orders } = await getAccount(user);
   if (screen === 'balance') return `💰 Balansingiz: ${som(balance)}\n\nBalansni do‘kon ichida to‘ldirib, Stars’ni undan bir bosishda olasiz.`;
@@ -50,7 +57,7 @@ async function text(screen: Exclude<Screen, 'start'>, user: User) {
 }
 
 export async function show(screen: Screen, chatId: number, user: User) {
-  if (screen !== 'start') return telegramCall('sendMessage', { chat_id: chatId, text: await text(screen, user), reply_markup: back() });
+  if (screen !== 'start') return telegramCall('sendMessage', { chat_id: chatId, text: await text(screen, user), reply_markup: back(screen) });
   const caption = await welcome(user);
   // Without the picture the welcome still has to arrive.
   await telegramCall('sendPhoto', { chat_id: chatId, photo: new URL('/bot/welcome.jpg', getConfig().appUrl).toString(), caption, reply_markup: menu() })
@@ -58,7 +65,7 @@ export async function show(screen: Screen, chatId: number, user: User) {
 }
 
 /** Raise this to publish a changed profile. Between versions the owner's own edits in BotFather are left alone. */
-const PROFILE = 1;
+const PROFILE = 2;
 export async function setUpBot() {
   // The address may change with a setting, so the button is set on every start.
   await telegramCall('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Do‘kon', web_app: { url: getConfig().openUrl } } });
@@ -66,9 +73,10 @@ export async function setUpBot() {
   await telegramCall('setMyCommands', { commands: [
     { command: 'start', description: '⭐ Bosh menyu va do‘kon' }, { command: 'balance', description: '💰 Balansim' },
     { command: 'orders', description: '📦 Buyurtmalarim' }, { command: 'help', description: '❓ Qanday olinadi' },
+    { command: 'support', description: '💬 Yordam xizmati' },
   ] });
   await telegramCall('setMyDescription', { description: '⭐ STARNEX — Telegram Stars do‘koni\n\n💳 To‘lov so‘mda, HUMO orqali\n👥 O‘zingizga yoki do‘stingizga: faqat username kerak\n🎁 Xaridlardan keshbek va haftalik bonuslar\n🔒 Parol va SMS kod so‘ralmaydi\n\nBoshlash uchun pastdagi tugmani bosing 👇' });
-  await telegramCall('setMyShortDescription', { short_description: '⭐ Telegram Stars so‘mda, HUMO orqali. Keshbek va haftalik bonuslar. Yordam: @starnex_uz' });
+  await telegramCall('setMyShortDescription', { short_description: `⭐ Telegram Stars so‘mda, HUMO orqali. Keshbek va haftalik bonuslar. Yordam: @${supportName}` });
   const form = new FormData();
   form.set('photo', JSON.stringify({ type: 'static', photo: 'attach://avatar' }));
   form.set('avatar', new Blob([new Uint8Array(await readFile(join(process.cwd(), 'public/bot/avatar.jpg')))], { type: 'image/jpeg' }), 'avatar.jpg');

@@ -112,6 +112,7 @@ const tests = {
     await press(30, 'show:orders'); assert.match(last(30).body.text, /Balans to‘ldirish[^]*To‘lov kutilmoqda/);
     await call(30, `/api/orders/${order.id}`, { action: 'cancel' });
     await press(30, 'show:help'); assert.match(last(30).body.text, /To‘lov qildim/);
+    await press(30, 'show:support'); assert.match(last(30).body.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/\w+$/);
     for (const file of ['avatar', 'welcome']) assert.equal((await fetch(`${base}/bot/${file}.jpg`)).headers.get('content-type'), 'image/jpeg');
     if (databaseUrl) for (const method of ['setChatMenuButton', 'setMyCommands', 'setMyDescription', 'setMyShortDescription', 'setMyProfilePhoto']) assert.ok(sent.some(m => m.method === method), method);
   },

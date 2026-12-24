@@ -238,3 +238,4 @@ body{background:radial-gradient(ellipse 620px 380px at 50% -90px,#3b2a0c,transpa
 @keyframes recipient-in{from{transform:translateY(-6px)}}
 @keyframes recipient-wait{to{opacity:.4}}
 @media(prefers-reduced-motion:reduce){.recipient-check,.recipient-photo.loading{animation:none}}
+.support-link{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:14px;padding:10px;border:0;background:none;color:var(--muted);font-size:13px}.support-link:hover{color:var(--text)}

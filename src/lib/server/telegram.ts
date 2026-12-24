@@ -1,3 +1,4 @@
+import type { Screen } from './bot';
 import { getConfig, type AppConfig } from './config';
 import { completeOrder, confirmByReceipt, confirmManually, recordNotice, UserError, type Order } from './store';
 
@@ -166,14 +167,14 @@ async function handleForward(message: TelegramMessage) {
 }
 
 /** A customer may have blocked the bot, which must not make Telegram send the update again. */
-async function reply(screen: 'start' | 'balance' | 'orders' | 'help', chatId: number, user: TelegramUser) {
+async function reply(screen: Screen, chatId: number, user: TelegramUser) {
   const { show } = await import('./bot');
   await show(screen, chatId, user).catch(error => console.error('Bot reply failed:', error instanceof Error ? error.message : error));
 }
 
 async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>) {
   const answer = (text: string) => telegramCall('answerCallbackQuery', { callback_query_id: query.id, text }).catch(() => {});
-  const screen = query.data?.match(/^show:(start|balance|orders|help)$/)?.[1] as 'start' | undefined;
+  const screen = query.data?.match(/^show:(start|balance|orders|help|support)$/)?.[1] as Screen | undefined;
   if (screen) {
     await telegramCall('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
     return reply(screen, query.from.id, query.from);
@@ -203,7 +204,7 @@ export async function handleTelegramUpdate(update: TelegramUpdate) {
   if (!message) return;
   if (message.forward_origin) return handleForward(message);
   if (message.chat.type !== 'private' || !message.from || !message.text) return;
-  const command = message.text.trim().match(/^\/(start|help|buy|balance|orders|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
+  const command = message.text.trim().match(/^\/(start|help|support|buy|balance|orders|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
   if (command === 'id') return notify(message.chat.id, `Telegram ID: ${message.chat.id}`);
-  await reply(command === 'balance' || command === 'orders' || command === 'help' ? command : 'start', message.chat.id, message.from);
+  await reply(command === 'balance' || command === 'orders' || command === 'help' || command === 'support' ? command : 'start', message.chat.id, message.from);
 }

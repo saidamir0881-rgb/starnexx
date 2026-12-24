@@ -1,0 +1,4 @@
+/** The Telegram account that answers customers. Changing it here changes it in the shop and in the bot. */
+export const supportName = 'Saidagzamov_7';
+/** With an order, the message field already holds its number. */
+export const supportUrl = (orderId?: string) => `https://t.me/${supportName}${orderId ? `?text=${encodeURIComponent(`Salom! Buyurtma ${orderId.slice(0, 8)} bo‘yicha yordam kerak.`)}` : ''}`;
