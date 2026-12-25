@@ -1,3 +1,4 @@
+import { itemLabel, orderLabel } from '@/app/gifts';
 import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
@@ -71,6 +72,8 @@ const notifyAdmins = (text: string, buttons?: unknown[][]) => Promise.all(getCon
 export async function announcePaidOrder(order: Order) {
   // The queue delivers it and speaks up only when it cannot.
   if (order.delivery === 'queued') return void import('./delivery').then(({ runDeliveries }) => runDeliveries());
+  if (order.kind === 'gift') return void await notifyAdmins(`🎁 Sovg‘a yuborish kerak\n\nKimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\n1. Profilni oching va “Sovg‘a yuborish”ni (Send a Gift) bosing.\n2. ${itemLabel(order)}ni tanlab, “Ismimni yashirish”ni (Hide My Name) yoqing.\n3. Yuborgandan keyingina “Yetkazildi”ni bosing.`,
+    [[{ text: `@${order.recipient} profilini ochish`, url: `https://t.me/${order.recipient}` }], delivered(order)]);
   await notifyAdmins(`⭐ Yetkazish kerak\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\nStars yuborilgandan keyingina “Yetkazildi”ni bosing.`,
     [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/stars/buy' }], [{ text: '✅ Yetkazildi', callback_data: `done:${order.id}` }]]);
 }
@@ -91,18 +94,18 @@ export const announceFragmentLogin = (problem: string | null) => notifyAdmins(pr
 
 export async function announceConfirmedPayment(order: Order) {
   if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.`);
-  await notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${order.quantity} ⭐ tez orada yuboriladi.`);
+  await notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${itemLabel(order)} tez orada yuboriladi.`);
   await announcePaidOrder(order);
 }
 
 export async function announceClaim(order: Order) {
-  await notifyAdmins(`💳 Mijoz to‘ladim deyapti\n\nSumma: ${som(order.paymentAmount)}\n${order.kind === 'balance' ? 'Balans to‘ldirish' : `${order.quantity} Stars → @${order.recipient}`}\nMijoz ID: ${order.userId}\n\nHUMO kirimlaringizda aynan shu summa borligini tekshiring.`,
+  await notifyAdmins(`💳 Mijoz to‘ladim deyapti\n\nSumma: ${som(order.paymentAmount)}\n${orderLabel(order)}\nMijoz ID: ${order.userId}\n\nHUMO kirimlaringizda aynan shu summa borligini tekshiring.`,
     [[{ text: '✅ Pul tushgan', callback_data: `paid:${order.id}` }]]);
 }
 
-export const announceDelivery = (order: Order, cashback: number) => Promise.all([postSale(order), notify(order.userId, `🎉 ${order.quantity} ⭐ @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`)]);
+export const announceDelivery = (order: Order, cashback: number) => Promise.all([order.kind === 'stars' && postSale(order), notify(order.userId, `🎉 ${itemLabel(order)} @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`)]);
 export const announceRefund = (order: Order) =>
-  notify(order.userId, `↩️ ${order.quantity} ⭐ buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
+  notify(order.userId, `↩️ ${itemLabel(order)} buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
 export const announceBonus = (userId: number, place: number, amount: number) =>
   notify(userId, `${['🥇', '🥈', '🥉'][place - 1]} O‘tgan hafta reytingida ${place}-o‘rinni oldingiz! Balansingizga ${som(amount)} bonus qo‘shildi.`);
 

@@ -9,7 +9,8 @@ export function GET() {
     const config = await getShopConfig();
     return {
       pricePerStar: config.pricePerStar, minStars: config.minStars, maxStars: config.maxStars,
-      cashbackPercent: config.cashbackPercent, weeklyPrizes: weeklyPrizes(config), paymentsReady: missingSettings(config).length === 0,
+      cashbackPercent: config.cashbackPercent, weeklyPrizes: weeklyPrizes(config), gifts: config.giftsOn ? { 15: config.gift15, 25: config.gift25, 50: config.gift50, 100: config.gift100 } : null,
+      paymentsReady: missingSettings(config).length === 0,
     };
   });
 }

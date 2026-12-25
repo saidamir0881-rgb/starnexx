@@ -23,12 +23,12 @@ async function report() {
     try {
       const channel = (await getShopConfig()).channelReport ? await getChannel() : null;
       if (!channel) break;
-      const { stars, buyers } = await salesOfDay(closedAt(number - 1), closedAt(number));
-      if (!stars) continue;
+      const { stars, gifts, buyers } = await salesOfDay(closedAt(number - 1), closedAt(number));
+      if (!stars && !gifts) continue;
       const date = new Date(number * day);
       await telegramCall('sendMessage', {
         chat_id: channel.id,
-        text: [`📊 Kun yakuni · ${date.getUTCDate()}-${months[date.getUTCMonth()]}`, '', `⭐ Sotildi: ${stars.toLocaleString('ru-RU')} Stars`, `👥 Xaridorlar: ${buyers.toLocaleString('ru-RU')} kishi`].join('\n'),
+        text: [`📊 Kun yakuni · ${date.getUTCDate()}-${months[date.getUTCMonth()]}`, '', ...(stars ? [`⭐ Sotildi: ${stars.toLocaleString('ru-RU')} Stars`] : []), ...(gifts ? [`🎁 Sovg‘alar: ${gifts.toLocaleString('ru-RU')} ta`] : []), `👥 Xaridorlar: ${buyers.toLocaleString('ru-RU')} kishi`].join('\n'),
         reply_markup: await buyButton(),
       });
     } catch (error) { await returnReports(number - 1); throw error; }

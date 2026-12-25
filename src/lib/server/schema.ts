@@ -49,6 +49,14 @@ create table if not exists starnex.ledger (
 -- When the sale was posted to the Telegram channel.
 alter table starnex.orders add column if not exists posted_at timestamptz;
 alter table starnex.ledger add column if not exists note text;
+-- Which gift was ordered (src/app/gifts.ts); its quantity is what it costs in Stars.
+alter table starnex.orders add column if not exists gift text;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'orders_kind_v2') then
+    alter table starnex.orders drop constraint if exists orders_kind_check;
+    alter table starnex.orders add constraint orders_kind_v2 check (kind in ('stars','gift','balance'));
+  end if;
+end $$;
 alter table starnex.ledger add column if not exists admin_id bigint;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'ledger_type_v2') then

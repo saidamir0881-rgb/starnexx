@@ -1,3 +1,4 @@
+import { orderLabel } from '@/app/gifts';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { statusLabel } from '@/app/client';
@@ -56,7 +57,7 @@ async function text(screen: Exclude<Screen, 'start'>, user: User) {
   if (!orders.length) return '📦 Sizda hali buyurtma yo‘q.\n\nBirinchi Stars’ingizni do‘kondan oling.';
   const icons = { awaiting_payment: '⏳', paid: '🚀', completed: '✅', expired: '⌛', cancelled: '✖️', refunded: '↩️' };
   return ['📦 Oxirgi buyurtmalaringiz', '', ...orders.slice(0, 5).map(order =>
-    `${icons[order.status]} ${order.kind === 'balance' ? 'Balans to‘ldirish' : `${order.quantity} ⭐ → @${order.recipient}`} · ${som(order.total)}\n     ${statusLabel(order)}`)].join('\n');
+    `${icons[order.status]} ${orderLabel(order)} · ${som(order.total)}\n     ${statusLabel(order)}`)].join('\n');
 }
 
 export const showJoin = (chatId: number, channel: { title: string; url: string }) => telegramCall('sendMessage', {

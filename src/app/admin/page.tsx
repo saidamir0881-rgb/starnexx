@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Bot, ChevronRight, CircleDollarSign, Clock3, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
+import { giftSizes, gifts, orderLabel } from '../gifts';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
-type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number };
+type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; giftsOn: number; gift15: number; gift25: number; gift50: number; gift100: number };
 type DeliveryTest = { address: string; balance: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
@@ -149,6 +150,19 @@ function AutoDelivery({ data, say, onChanged }: { data: Overview; say: Say; onCh
   </SettingsForm>;
 }
 
+const giftFields = giftSizes.map(size => [`gift${size}`, gifts.filter(gift => gift.stars === size).map(gift => gift.emoji).join(' '), `${size} ⭐ turadi, narxi so‘mda`] as const);
+function GiftSettings({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
+  const on = data.settings.giftsOn === 1;
+  const toggle = async () => {
+    try { await api('/api/admin', { action: 'settings', values: { giftsOn: on ? 0 : 1 } }); say(on ? 'Sovg‘alar do‘kondan olindi.' : 'Sovg‘alar sotuvga chiqdi.'); onChanged(); }
+    catch (error) { say(problem(error), true); }
+  };
+  return <SettingsForm title="Sovg‘alar" hint="To‘lovdan keyin bot sizga yozadi, sovg‘ani o‘zingiz yuborasiz" fields={giftFields} settings={data.settings} say={say} onChanged={onChanged}>
+    <div className="config-row"><div><strong className={on ? 'auto-on' : ''}>{on ? 'Sotuvda' : 'Sotuvda emas'}</strong><span>Yoqishdan oldin Telegram’ingizda Stars borligini tekshiring</span></div>
+      <Confirm key={String(on)} className={`admin-action${on ? '' : ' complete'}`} label={on ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>
+  </SettingsForm>;
+}
+
 type ChannelSetting = 'channelPosts' | 'channelReport' | 'channelRequired';
 function ChannelSettings({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
   const toggle = async (name: ChannelSetting) => {
@@ -200,7 +214,7 @@ export default function AdminPage() {
   const problems = new Map(data?.problems.map(({ id, error }) => [id, error]));
   const paidActions = (order: AdminOrder) => {
     if (order.delivery === 'sending' || order.delivery === 'landed') return null;
-    const canSend = data?.settings.autoDelivery === 1 && (order.delivery === null || order.delivery === 'failed');
+    const canSend = order.kind === 'stars' && data?.settings.autoDelivery === 1 && (order.delivery === null || order.delivery === 'failed');
     return <>{button(order, 'refund')}{canSend && button(order, 'deliver')}{button(order, 'complete')}</>;
   };
 
@@ -223,7 +237,7 @@ export default function AdminPage() {
       {tab === 'orders' && <section className="admin-section"><div className="admin-section-heading"><div><h2>Buyurtmalar</h2><p>Oxirgi 100 tasi</p></div><span className="count-pill">{data.orders.length}</span></div>
         <div className="admin-filters"><SearchBox value={query} placeholder="ID, username yoki summa" onChange={setQuery}/><select aria-label="Holati" value={status} onChange={event => setStatus(event.target.value)}>{filters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
         {data.orders.length === 0 ? <div className="admin-empty"><Clock3 size={26}/><strong>Buyurtma topilmadi</strong></div> : <div className="admin-cards order-grid">{data.orders.map(order => <article className={`admin-order ${order.status}`} key={order.id}>
-          <div className="admin-order-top"><strong>{order.kind === 'balance' ? 'Balans to‘ldirish' : `${order.quantity.toLocaleString('ru-RU')} ⭐ → @${order.recipient}`}</strong><span className="status-pill">{statusLabel(order)}</span></div>
+          <div className="admin-order-top"><strong>{orderLabel(order)}</strong><span className="status-pill">{statusLabel(order)}</span></div>
           <div className="admin-order-meta"><span>{order.buyerUsername ? `@${order.buyerUsername}` : order.buyerName || order.userId}</span><span>{formatDate(order.createdAt)}</span><code>{order.id.slice(0, 8)}</code></div>
           {order.status === 'paid' && order.delivery && deliveryLabels[order.delivery] && <p className="delivery-note"><Bot size={15}/> {deliveryLabels[order.delivery]}</p>}
           {problems.has(order.id) && <p className={`delivery-note ${order.delivery === 'review' ? 'danger' : 'bad'}`}><ShieldAlert size={15}/> {order.delivery === 'review' && 'QAYTA YUBORMANG, avval Fragment tarixini tekshiring. '}{problems.get(order.id)}</p>}
@@ -232,6 +246,7 @@ export default function AdminPage() {
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}
       {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>
         <AutoDelivery data={data} say={say} onChanged={load}/>
+        <GiftSettings data={data} say={say} onChanged={load}/>
         <ChannelSettings data={data} say={say} onChanged={load}/>
         <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>To‘lov va bonus</h2></div></div>
           <div className="config-row"><div><strong>Avtomatik tasdiqlash</strong><span>{data.notice ? `Oxirgi HUMO xabari: ${formatDate(data.notice.receivedAt)}` : 'Telegram Business orqali HUMO xabari hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div>

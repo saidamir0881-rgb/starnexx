@@ -3,19 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Wallet } from 'lucide-react';
 import type { Order, OrderStatus } from './client';
+import { itemLabel } from './gifts';
 
 const PARTY_MS = 5200;
 const COUNT_MS = 1100;
 /** Money that came without an order: from the admin, or a weekly bonus. */
 export type Credit = { id: number; amount: number };
-export type Party = { id: string; kind: 'topup' | 'paid' | 'stars'; amount: number; recipient: string };
+export type Party = { id: string; kind: 'topup' | 'paid' | 'stars' | 'gift'; amount: number; recipient: string; label?: string };
 
 function partyFor(order: Order, before: OrderStatus | undefined): Party | null {
   // An order seen for the first time is not news: it was just created, or belongs to another device.
   if (!before || before === order.status) return null;
-  const base = { id: `${order.id}:${order.status}`, recipient: order.recipient };
+  const base = { id: `${order.id}:${order.status}`, recipient: order.recipient, label: order.kind === 'gift' ? itemLabel(order) : undefined };
   if (order.kind === 'balance') return order.status === 'completed' ? { ...base, kind: 'topup', amount: order.total } : null;
-  if (order.status === 'completed') return { ...base, kind: 'stars', amount: order.quantity };
+  if (order.status === 'completed') return { ...base, kind: order.kind === 'gift' ? 'gift' : 'stars', amount: order.quantity };
   return order.status === 'paid' ? { ...base, kind: 'paid', amount: order.quantity } : null;
 }
 
@@ -85,12 +86,13 @@ export function Celebration({ party, star, onClose }: { party: Party; star: Reac
   }, [onClose]);
   const [title, text] = {
     topup: [<>+<CountUp value={party.amount}/> so‘m</>, 'Balansingizga tushdi'],
-    paid: ['To‘lov qabul qilindi', `${party.amount.toLocaleString('ru-RU')} Stars tez orada yuboriladi`],
+    paid: ['To‘lov qabul qilindi', `${party.label ?? `${party.amount.toLocaleString('ru-RU')} Stars`} tez orada yuboriladi`],
+    gift: [party.label, `@${party.recipient} ga yetkazildi`],
     stars: [<>+<CountUp value={party.amount}/> Stars</>, `@${party.recipient} ga yetkazildi`],
   }[party.kind];
   return <div className={`party ${party.kind}`} role="status" onClick={onClose}>
     <div className="party-badge"><span className="party-ring"/>{pieces.map((style, i) => <i key={i} style={style}/>)}
-      <span className="party-icon">{party.kind === 'topup' ? <Wallet size={46}/> : party.kind === 'paid' ? <Check size={54} strokeWidth={3}/> : star}</span></div>
+      <span className="party-icon">{party.kind === 'topup' ? <Wallet size={46}/> : party.kind === 'paid' ? <Check size={54} strokeWidth={3}/> : party.kind === 'gift' ? <span className="party-gift">{party.label?.split(' ')[0]}</span> : star}</span></div>
     <strong>{title}</strong><p>{text}</p>
     <button className="primary-button">Ajoyib!</button>
   </div>;

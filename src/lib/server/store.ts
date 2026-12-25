@@ -1,3 +1,4 @@
+import { findGift } from '@/app/gifts';
 import { randomInt, randomUUID } from 'node:crypto';
 import { DeliveryError } from './delivery-error';
 import { getConfig, weeklyPrizes, settingLimits, type AppConfig, type SettingName } from './config';
@@ -6,7 +7,7 @@ import type { TelegramWebAppUser } from './telegram-auth';
 
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
-  id: string; userId: number; kind: 'stars' | 'balance'; method: 'card' | 'balance'; recipient: string; quantity: number;
+  id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   unitPrice: number; total: number; paymentAmount: number; status: OrderStatus; cashbackPercent: number;
   createdAt: Date; expiresAt: Date; claimedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
   /** Where the automatic delivery stands; null when the order is delivered by hand. */
@@ -20,7 +21,7 @@ export class UserError extends Error {
   constructor(message: string, readonly status = 409) { super(message); }
 }
 
-const columns = `o.id, o.user_id as "userId", o.kind, o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
+const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
   o.payment_amount as "paymentAmount", o.status, o.cashback_percent as "cashbackPercent", o.created_at as "createdAt",
   o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
   (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery`;
@@ -101,23 +102,29 @@ async function reserveAmount(q: Query, total: number) {
   throw new UserError('Hozir bu summa uchun buyurtmalar juda ko‘p. Boshqa summa tanlang yoki birozdan keyin urinib ko‘ring.', 503);
 }
 
-type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number } | { kind: 'balance'; amount: number };
+type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number }
+  | { kind: 'gift'; gift: string; method: 'card' | 'balance'; recipient: string; unitPrice?: number } | { kind: 'balance'; amount: number };
 
 export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Promise<Order> {
   return transaction(async q => {
     const config = await readShop(q);
+    const gift = input.kind === 'gift' ? findGift(input.gift) : undefined;
+    if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
+    const unitPrice = gift ? config[`gift${gift.stars}`] : config.pricePerStar;
     if (input.kind === 'stars') {
       if (input.quantity < config.minStars || input.quantity > config.maxStars) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
+    }
+    if (input.kind !== 'balance') {
       // The buyer must pay the price they saw, not one that changed a moment ago.
-      if (input.unitPrice !== undefined && input.unitPrice !== config.pricePerStar) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
+      if (input.unitPrice !== undefined && input.unitPrice !== unitPrice) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
     }
     await upsertUser(q, user);
     const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1 for update', [user.id]);
     await expireOrders(q);
     const id = randomUUID();
-    const isStars = input.kind === 'stars';
-    const total = isStars ? input.quantity * config.pricePerStar : input.amount;
-    const method = isStars ? input.method : 'card';
+    const quantity = input.kind === 'stars' ? input.quantity : gift?.stars ?? 0;
+    const total = input.kind === 'balance' ? input.amount : gift ? unitPrice : quantity * unitPrice;
+    const method = input.kind === 'balance' ? 'card' : input.method;
     let paymentAmount = total;
     if (method === 'balance') {
       if (account.balance < total) throw new UserError('Balansingizda mablag‘ yetarli emas');
@@ -127,10 +134,10 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Pr
       paymentAmount = await reserveAmount(q, total);
     }
     const [order] = await q<Order>(`insert into starnex.orders as o
-      (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12)) returning ${columns}`,
-    [id, user.id, input.kind, method, isStars ? input.recipient : '', isStars ? input.quantity : 0, isStars ? config.pricePerStar : 1, total, paymentAmount,
-      isStars ? config.cashbackPercent : 0, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes]);
+      (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13) returning ${columns}`,
+    [id, user.id, input.kind, method, input.kind === 'balance' ? '' : input.recipient, quantity, input.kind === 'balance' ? 1 : unitPrice, total, paymentAmount,
+      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, gift?.id ?? null]);
     if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
     return queueDelivery(q, order);
   });
@@ -220,7 +227,7 @@ async function finishOrder(q: Query, order: Order, adminId: number | null) {
 export async function completeOrder(id: string, adminId: number): Promise<{ order: Order; cashback: number }> {
   return transaction(async q => {
     const order = await lockOrder(q, id);
-    if (order.kind !== 'stars' || order.status !== 'paid') throw new UserError('Bu buyurtma yetkazishni kutayotgani yo‘q');
+    if (order.kind === 'balance' || order.status !== 'paid') throw new UserError('Bu buyurtma yetkazishni kutayotgani yo‘q');
     await releaseDelivery(q, id);
     return finishOrder(q, order, adminId);
   });
@@ -229,7 +236,7 @@ export async function completeOrder(id: string, adminId: number): Promise<{ orde
 export async function refundOrder(id: string, adminId: number) {
   return transaction(async q => {
     const order = await lockOrder(q, id);
-    if (order.kind !== 'stars' || order.status !== 'paid') throw new UserError('Faqat to‘langan va hali yetkazilmagan buyurtmani qaytarish mumkin');
+    if (order.kind === 'balance' || order.status !== 'paid') throw new UserError('Faqat to‘langan va hali yetkazilmagan buyurtmani qaytarish mumkin');
     await releaseDelivery(q, id);
     const [updated] = await q<Order>(`update starnex.orders o set status = 'refunded', closed_by = $2 where o.id = $1 returning ${columns}`, [id, adminId]);
     await changeBalance(q, { key: `refund:${id}`, userId: order.userId, orderId: id, type: 'refund', amount: order.total });
@@ -352,8 +359,8 @@ export const takeReports = (day: number) => transaction(async q => {
 });
 /** A report could not be posted: this is the last day that was. */
 export const returnReports = (day: number) => transaction(async q => { await q("update starnex.settings set value = $1, updated_at = now() where name = 'reportedDay'", [day]); });
-export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; buyers: number }>(`select coalesce(sum(quantity), 0)::int as stars, count(distinct user_id)::int as buyers
-  from starnex.orders where kind = 'stars' and status = 'completed' and completed_at >= $1 and completed_at < $2`, [from.toISOString(), to.toISOString()]))[0]);
+export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; gifts: number; buyers: number }>(`select coalesce(sum(quantity) filter (where kind = 'stars'), 0)::int as stars, count(*) filter (where kind = 'gift')::int as gifts, count(distinct user_id)::int as buyers
+  from starnex.orders where kind <> 'balance' and status = 'completed' and completed_at >= $1 and completed_at < $2`, [from.toISOString(), to.toISOString()]))[0]);
 
 /** Remembers whether Fragment is reachable with the shop's login. True when that has just changed. */
 export async function noteFragmentLogin(lost: boolean) {
@@ -458,8 +465,8 @@ export async function getAdminOverview(search: string, status: string) {
       (select coalesce(sum(quantity), 0) from starnex.orders where kind = 'stars' and status in ('paid','completed') and paid_at >= ${today})::int as "todayStars",
       (select count(*) from starnex.users)::int as users,
       (select coalesce(sum(balance), 0) from starnex.users)::bigint as balances,
-      (select count(*) from starnex.orders where kind = 'stars' and status = 'paid')::int as waiting,
-      (select count(*) from starnex.orders where kind = 'stars' and status = 'completed')::int as completed,
+      (select count(*) from starnex.orders where kind <> 'balance' and status = 'paid')::int as waiting,
+      (select count(*) from starnex.orders where kind <> 'balance' and status = 'completed')::int as completed,
       (select coalesce(sum(payment_amount), 0) from starnex.orders where method = 'card' and paid_at is not null)::bigint as revenue`);
     const orders = await q<AdminOrder>(`select ${columns}, u.username as "buyerUsername", u.first_name as "buyerName"
       from starnex.orders o join starnex.users u on u.id = o.user_id

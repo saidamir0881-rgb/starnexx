@@ -17,6 +17,8 @@ export const settingLimits = {
   autoDelivery: [0, 1], dailyStars: [0, 1_000_000], tonRate: [0, 10_000_000], lowTon: [0, 10_000],
   /** Telegram channel: post every sale, post the day's total at 23:59, ask customers to join before they buy. */
   channelPosts: [0, 1], channelReport: [0, 1], channelRequired: [0, 1],
+  /** Gifts: on sale or not, and the price in so'm of a gift that costs 15, 25, 50 or 100 Stars. */
+  giftsOn: [0, 1], gift15: [1, 10_000_000], gift25: [1, 10_000_000], gift50: [1, 10_000_000], gift100: [1, 10_000_000],
 } as const satisfies Record<string, readonly [number, number]>;
 export type SettingName = keyof typeof settingLimits;
 
@@ -48,6 +50,11 @@ export function getConfig() {
     channelPosts: 1,
     channelReport: 1,
     channelRequired: 1,
+    giftsOn: 0,
+    gift15: 3_000,
+    gift25: 5_000,
+    gift50: 10_000,
+    gift100: 20_000,
     paymentMinutes: int('PAYMENT_WINDOW_MINUTES', 30, 5, 1440),
   };
 }

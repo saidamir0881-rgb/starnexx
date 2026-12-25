@@ -247,3 +247,7 @@ body{background:radial-gradient(ellipse 620px 380px at 50% -90px,#3b2a0c,transpa
 /* Laptops and tablets: use the width instead of a phone-sized column. */
 @media(min-width:900px){.app-shell{width:min(100%,1120px)}.product-list{display:grid;grid-template-columns:1fr 1fr;gap:12px;overflow:visible;border:0;border-radius:0;background:none}.product-row,.product-row:last-child{border:1px solid #29292b;border-radius:24px;background:#161618;padding:14px 20px}.order-list{grid-template-columns:1fr 1fr}.balance-card{padding:26px 30px 28px}.toast{bottom:125px}}
 @media(min-width:900px) and (hover:hover){.product-row:hover{border-color:#ffb82e70;background:#1b1a17}}
+/* Gifts. */
+.gift-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.gift-card{display:grid;justify-items:center;gap:8px;min-width:0;padding:16px 6px 12px;border:1px solid #29292b;border-radius:22px;background:#161618;transition:transform .15s,border-color .2s}.gift-card:active{transform:scale(.96)}.gift-card strong{font-size:13px}.gift-card .price-chip{padding:8px 10px;font-size:12px;white-space:nowrap}.gift-emoji{font-size:44px;line-height:1.1}.gift-emoji.large{font-size:84px}.party-gift{font-size:56px}.product-list~.section-heading{margin-top:28px}
+@media(min-width:900px){.gift-grid{grid-template-columns:repeat(6,1fr)}}
+#gifts{scroll-margin-top:calc(16px + var(--top))}.weekly-card+.weekly-card{margin-top:-12px}

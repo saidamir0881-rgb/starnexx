@@ -391,6 +391,34 @@ const tests = {
     assert.deepEqual(after.map((balance, i) => balance - before[i]), [10000, 5000, 3000, 0]);
     assert.ok(await heard(72, '2-o‘rin'));
   },
+  async 'gifts are sold at the admin price and delivered by hand'() {
+    const order = (gift, unitPrice, method = 'balance') => call(12390, '/api/orders', { kind: 'gift', gift, method, recipient: 'receiver', unitPrice });
+    await me(12390); await fund(12390, 10000);
+    const prices = async () => (await fetch(`${base}/api/config`)).json().then(config => config.gifts);
+    assert.equal(await prices(), null);
+    assert.equal((await order('bear', 3000)).status, 409); // Not on sale until the admin switches it on.
+    await shop({ giftsOn: 1, gift15: 3500, autoDelivery: 1 });
+    assert.deepEqual(await prices(), { 15: 3500, 25: 5000, 50: 10000, 100: 20000 });
+    assert.equal((await order('bear', 3000)).status, 409);
+    assert.equal((await order('dragon', 3500)).status, 409);
+    assert.equal((await order('cup', 20000)).status, 409); // More than the balance.
+    const paid = world.payments.length, stars = (await call(12390, '/api/leaderboard')).leaders;
+    const { order: bear } = await order('bear', 3500);
+    assert.equal(bear.status, 'paid'); assert.equal(bear.total, 3500);
+    assert.ok(told(ADMIN, 'Sovg‘a yuborish kerak', '@receiver', '🧸 Ayiqcha (15 ⭐)', bear.id));
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    assert.equal(world.payments.length, paid); // Never bought on Fragment.
+    assert.equal((await admin({ action: 'deliver', id: bear.id })).status, 409);
+    assert.equal((await admin({ action: 'complete', id: bear.id })).status, 200);
+    assert.ok(told(12390, '🧸 Ayiqcha @receiver hisobiga yuborildi', 'Keshbek'));
+    assert.equal((await me(12390)).balance, 6535);
+    assert.deepEqual((await call(12390, '/api/leaderboard')).leaders, stars);
+    const { order: rose } = await order('rose', 5000);
+    assert.equal((await admin({ action: 'refund', id: rose.id })).status, 200);
+    assert.equal((await me(12390)).balance, 6535);
+    assert.equal((await order('heart', 3500, 'card')).order.status, 'awaiting_payment');
+    await shop({ giftsOn: 0, autoDelivery: 0 });
+  },
   async 'sales are posted to the channel, which customers have to join'() {
     const posts = () => sent.filter(m => m.method === 'sendMessage' && m.body.chat_id === channel.id);
     const sell = async id => { const { order } = await stars(id, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); };
@@ -447,10 +475,10 @@ const tests = {
     await new Promise(resolve => setTimeout(resolve, 1500));
     assert.equal(reports().length, 0); // Nothing was sold yesterday.
     stopApp(); await new Promise(resolve => setTimeout(resolve, 1000));
-    await sql("update starnex.orders set completed_at = completed_at - interval '1 day' where user_id in (12381, 12382)");
+    await sql("update starnex.orders set completed_at = completed_at - interval '1 day' where user_id in (12381, 12382, 12390)");
     await total();
     for (let i = 0; i < 60 && !reports().length; i += 1) await new Promise(resolve => setTimeout(resolve, 100));
-    assert.match(reports()[0].body.text, /Sotildi: 150 Stars\n👥 Xaridorlar: 2 kishi$/);
+    assert.match(reports()[0].body.text, /Sotildi: 150 Stars\n🎁 Sovg‘alar: 1 ta\n👥 Xaridorlar: 3 kishi$/);
     await new Promise(resolve => setTimeout(resolve, 21_000)); // Its next look at the clock.
     assert.equal(reports().length, 1);
     await setChannel(OUTSIDER, 'left');
