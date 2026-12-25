@@ -6,7 +6,7 @@ import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
 import { supportName, supportUrl } from './support';
-import { Celebration, CountUp, PayTimer, useParties, type Credit } from './celebrate';
+import { Celebration, CountUp, DeliveryTrack, PayTimer, useParties, type Credit } from './celebrate';
 import { Forest, Garland, NewYearCountdown, NewYearGreeting, Snow, useFestive } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
@@ -72,7 +72,9 @@ export default function Home() {
   useEffect(() => { if (party) setGreet(0); }, [party]);
   const closeParty = useCallback(() => {
     next();
-    setModal(current => current === 'pay' ? null : current);
+    // After paying the buyer watches the order on its way; once it is there, the window has done its work.
+    if (party?.orderId && (party.kind === 'paid' || party.kind === 'late')) { setPayOrderId(party.orderId); setModal('pay'); }
+    else setModal(current => current === 'pay' ? null : current);
     if (party?.kind === 'topup') { setTab('Do\'kon'); setGain(party.amount); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   }, [party, next]);
   useEffect(() => {
@@ -118,7 +120,7 @@ export default function Home() {
   // While something is in progress, keep its state fresh.
   const hasOpenOrders = Boolean(account?.orders.some(order => order.status === 'awaiting_payment' || order.status === 'paid'));
   // Automatic delivery takes seconds; an old paid order waits for the admin instead.
-  const isArriving = Boolean(account?.orders.some(order => order.status === 'paid' && order.kind !== 'gift' && Date.now() - Date.parse(order.createdAt) < 45 * 60_000));
+  const isArriving = Boolean(account?.orders.some(order => order.status === 'paid' && Date.now() - Date.parse(order.createdAt) < 45 * 60_000));
   useEffect(() => {
     if (!hasOpenOrders) return;
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, isArriving ? 2000 : 5000);
@@ -263,9 +265,8 @@ export default function Home() {
         {!gift && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so'm)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so'm</span></div><div className="form-hint">10 000 dan 10 000 000 so'mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
       {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="payment-card-number"><span>HUMO karta{account?.cardName ? ` · ${account.cardName}` : ''}</span><strong>{account?.card}</strong><button className="copy-button" aria-label="Karta raqamini nusxalash" onClick={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}><Copy size={16}/></button></div>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>To‘lovingiz tekshirilmoqda. Natija bot orqali keladi.</span></div>}</div>{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘lov qildim <Check size={18}/></button></div>}</>
-        : <><div className="review-list"><div><span>Buyurtma</span><strong>{orderLabel(payOrder)}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>
-          {payOrder.status === 'paid' && <div className="service-note success-pop"><Check size={18}/><span>To‘lov qabul qilindi. {payOrder.kind === 'gift' ? 'Sovg‘a' : 'Stars'} yuborilgach bot xabar beradi.</span></div>}
-          {payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>{payOrder.kind === 'balance' ? `Balansingizga ${money(payOrder.total)} qo‘shildi.` : payOrder.kind === 'gift' ? 'Sovg‘a yetkazildi.' : 'Stars yetkazildi.'}</span></div>}
+        : <>{payOrder.kind !== 'balance' && (payOrder.status === 'paid' || payOrder.status === 'completed') && <DeliveryTrack order={payOrder} star={<Stars size={30}/>}/>}<div className="review-list"><div><span>Buyurtma</span><strong>{orderLabel(payOrder)}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>
+          {payOrder.kind === 'balance' && payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>Balansingizga {money(payOrder.total)} qo‘shildi.</span></div>}
           {payOrder.status === 'expired' && <div className="service-note warning"><Info size={17}/><span>To‘lov vaqti tugadi, endi pul o‘tkazmang. {payOrder.claimedAt ? 'Yuborgan to‘lovingiz tekshirilmoqda.' : 'Agar pul o‘tkazgan bo‘lsangiz, xabar bering.'}</span></div>}
           {payOrder.status === 'expired' && !payOrder.claimedAt ? <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Pul o‘tkazganman</button> : <button className="primary-button" onClick={() => setModal(null)}>Yopish</button>}</>)}
       {modal === 'pay' && payOrder && <button className="support-link" onClick={() => openSupport(payOrder.id)}><Headphones size={15}/> Muammo bormi? Yordamga yozing</button>}

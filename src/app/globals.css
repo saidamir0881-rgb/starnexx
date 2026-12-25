@@ -334,3 +334,39 @@ option{color:#fff;background:#3c3b8f}
 .tier{transform-origin:60px 130px;animation:tier .6s cubic-bezier(.2,1.4,.4,1) backwards}@keyframes tier{from{transform:scale(0);opacity:0}}
 .top-star{transform-box:fill-box;transform-origin:center;filter:drop-shadow(0 0 8px #ffd257);animation:star-pop .6s .55s cubic-bezier(.2,1.5,.4,1) backwards}
 @media(max-width:360px){.countdown{padding-left:12px;font-size:12px}.countdown-time>span{min-width:32px}}
+
+/* An order on its way (indigo), waiting for the admin (yellow), delivered (green) */
+.track{--tone:#bfe3ff;display:grid;justify-items:center;margin-bottom:16px;padding:20px 18px 18px;border:1px solid color-mix(in srgb,var(--tone) 45%,transparent);border-radius:24px;background:radial-gradient(ellipse at 50% 0,color-mix(in srgb,var(--tone) 26%,transparent),#ffffff12 75%);text-align:center;animation:payment-pop .5s cubic-bezier(.2,.8,.2,1)}
+.track.late{--tone:#ffd257}.track.done{--tone:#4fe3ae}
+.track-road{display:flex;align-items:center;gap:8px;width:min(100%,320px);margin-bottom:16px}
+.track-end{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:50%;background:#ffffff1f;color:#fff}
+.track-end.to{box-shadow:0 0 0 2px var(--tone);color:var(--tone)}
+.track.going .to,.track.late .to{animation:track-wait 1.8s ease-out infinite}
+@keyframes track-wait{from{box-shadow:0 0 0 2px var(--tone),0 0 0 2px color-mix(in srgb,var(--tone) 60%,transparent)}to{box-shadow:0 0 0 2px var(--tone),0 0 0 15px transparent}}
+.track.done .to{background:var(--tone);color:#14423a;animation:star-pop .5s .25s cubic-bezier(.2,1.5,.4,1) backwards}
+.track-line{position:relative;flex:1;height:46px}
+.track-line i{position:absolute;left:0;right:0;top:22px;height:3px;border-radius:3px;overflow:hidden;-webkit-mask:repeating-linear-gradient(90deg,#000 0 7px,transparent 7px 13px);mask:repeating-linear-gradient(90deg,#000 0 7px,transparent 7px 13px);background:#ffffff40}
+.track-line i::after{content:"";position:absolute;inset:0;background:var(--tone)}
+.track.going .track-line i::after{background:linear-gradient(90deg,transparent,var(--tone),transparent);animation:track-flow 1.7s linear infinite}
+@keyframes track-flow{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.track.late .track-line i::after{transform:translateX(-50%)}
+.track-line b{position:absolute;inset:0;display:flex;align-items:center}
+.track-line .star-art,.track-gift{filter:drop-shadow(0 3px 8px #15133f90)}.track-gift{font-size:27px;line-height:1}
+.track.going .track-line b{animation:track-go 1.7s cubic-bezier(.45,.1,.55,.9) infinite}
+.track.going .track-line b>*{animation:track-hop 1.7s ease-in-out infinite}
+@keyframes track-go{from{transform:none}to{transform:translateX(calc(100% - 30px))}}
+@keyframes track-hop{0%{transform:scale(.3);opacity:0}18%{opacity:1}50%{transform:translateY(-13px) rotate(14deg)}84%{opacity:1}100%{transform:scale(.3);opacity:0}}
+.track.late .track-line b{justify-content:center}.track.late .track-line b>*{animation:float 2.6s ease-in-out infinite}
+.track.done .track-line b{display:none}
+.track strong{display:flex;align-items:center;gap:8px;font-size:20px;letter-spacing:-.3px;color:var(--tone)}
+.track p{margin:6px 0 0;color:#e1e3ff;font-size:13.5px;line-height:1.5}
+.tick-draw{width:58%;height:58%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
+.tick-draw path{stroke-dasharray:1;animation:tick-draw .45s .55s ease-out backwards}@keyframes tick-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.party.stars,.party.gift{--tone:#4fe3ae;background:radial-gradient(circle at 50% 38%,#2c9c86f7,#2f4a8cf9 62%)}
+.party.late{background:radial-gradient(circle at 50% 38%,#b98a35f5,#3f3a86f9 60%)}
+.party.stars>strong,.party.gift>strong{font-size:40px}.party.late>strong{font-size:27px;color:#ffe08a}.party.late>p{max-width:310px;line-height:1.5}
+.party.stars .party-badge>i,.party.gift .party-badge>i{background:radial-gradient(circle at 35% 30%,#e4fff5,#4fe3ae 55%,#1f9c78);box-shadow:none}
+.party.late .party-badge>i{display:none}.party.late .party-ring{animation-iteration-count:infinite;animation-duration:1.8s}
+.party-ok{position:absolute;right:-6px;bottom:-2px;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#4fe3ae;color:#14423a;box-shadow:0 0 0 5px #2f7f88;animation:star-pop .5s .3s cubic-bezier(.2,1.5,.4,1) backwards}
+.clock{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+.clock path{transform-origin:12px 12px}.clock-minute{animation:clock 2s linear infinite}.clock-hour{animation:clock 16s linear infinite}@keyframes clock{to{transform:rotate(360deg)}}

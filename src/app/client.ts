@@ -4,7 +4,7 @@ type TelegramWebApp = {
   initDataUnsafe?: { user?: { id: number; username?: string; first_name?: string; photo_url?: string } };
   ready?: () => void; expand?: () => void; close?: () => void;
   openTelegramLink?: (url: string) => void;
-  HapticFeedback?: { selectionChanged?: () => void; notificationOccurred?: (type: 'success') => void };
+  HapticFeedback?: { selectionChanged?: () => void; notificationOccurred?: (type: 'success' | 'warning') => void };
   BackButton?: { show?: () => void; hide?: () => void; onClick?: (fn: () => void) => void; offClick?: (fn: () => void) => void };
 };
 declare global { interface Window { Telegram?: { WebApp?: TelegramWebApp } } }
@@ -14,7 +14,11 @@ export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' 
 export type Order = {
   id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null;
+  paidAt: string | null; delivery: DeliveryState | null; outOfStock: boolean;
 };
+/** A paid order that the shop is not delivering by itself: the admin sends it. */
+export const isByHand = (order: Order) => order.status === 'paid' && !['queued', 'preparing', 'sending', 'landed', 'done'].includes(order.delivery ?? '');
+export const minutesSincePaid = (order: Order) => (Date.now() - Date.parse(order.paidAt ?? order.createdAt)) / 60_000;
 export const money = (n: number) => `${n.toLocaleString('ru-RU')} so'm`;
 export const formatDate = (value: string) => new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 export function statusLabel(order: Pick<Order, 'status' | 'kind'> & { claimedAt: unknown }) {

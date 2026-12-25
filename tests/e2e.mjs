@@ -329,7 +329,10 @@ const tests = {
     };
     for (const [recipient, reason] of cases) await fails(await buy(50, recipient), reason);
     const balance = world.balance; world.balance = 1_000_000n;
-    await fails(await buy(), /yetmaydi/); world.balance = balance;
+    const poor = await buy(); await fails(poor, /yetmaydi/); world.balance = balance;
+    // The buyer is told that the shop is out of Stars, and only then.
+    assert.deepEqual((({ delivery, outOfStock }) => [delivery, outOfStock])((await me(20)).orders.find(o => o.id === poor.id)), ['failed', true]);
+    assert.ok((await me(20)).orders.some(o => !o.outOfStock)); assert.ok(await heard(ADMIN, '10 daqiqa', poor.id));
     await shop({ tonRate: 11000 }); await fails(await buy(), /Zarar/); await shop({ tonRate: 0 });
     await shop({ dailyStars: 400 }); await fails(await buy(), /limit/); await shop({ dailyStars: 5000 });
     assert.equal(world.payments.length, 7);

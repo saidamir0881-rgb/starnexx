@@ -12,6 +12,8 @@ export type Order = {
   createdAt: Date; expiresAt: Date; claimedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
   /** Where the automatic delivery stands; null when the order is delivered by hand. */
   delivery: DeliveryState | null;
+  /** The shop's wallet was too empty to deliver it automatically. */
+  outOfStock: boolean;
 };
 export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type AdminOrder = Order & { buyerUsername: string | null; buyerName: string | null };
@@ -24,7 +26,8 @@ export class UserError extends Error {
 const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.gift_label as "giftLabel", o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
   o.payment_amount as "paymentAmount", o.status, o.cashback_percent as "cashbackPercent", o.created_at as "createdAt",
   o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
-  (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery`;
+  (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery,
+  exists(select 1 from starnex.deliveries d where d.order_id = o.id and d.state = 'failed' and d.error like 'Hamyonda pul yetmaydi%') as "outOfStock"`;
 const weekStart = `(date_trunc('week', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
 const MAX_OPEN_ORDERS = 3;
 

@@ -1,29 +1,36 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Wallet } from 'lucide-react';
-import type { Order, OrderStatus } from './client';
+import { Check, Clock3, Send, ShoppingBag, UserRound, Wallet } from 'lucide-react';
+import { isByHand, minutesSincePaid, type Order, type OrderStatus } from './client';
 import { itemLabel } from './gifts';
 
 const PARTY_MS = 5200;
 const COUNT_MS = 1100;
 /** Money that came without an order: from the admin, or a weekly bonus. */
 export type Credit = { id: number; amount: number };
-export type Party = { id: string; kind: 'topup' | 'paid' | 'stars' | 'gift'; amount: number; recipient: string; label?: string };
+export type Party = { id: string; kind: 'topup' | 'paid' | 'late' | 'stars' | 'gift'; orderId?: string; outOfStock?: boolean; amount: number; recipient: string; label?: string };
 
-function partyFor(order: Order, before: OrderStatus | undefined): Party | null {
+/** `late`: paid, but the admin has to send it. */
+type Stage = OrderStatus | 'late';
+const stageOf = (order: Order): Stage => isByHand(order) && order.kind !== 'balance' ? 'late' : order.status;
+
+function partyFor(order: Order, before: Stage | undefined): Party | null {
+  const stage = stageOf(order);
   // An order seen for the first time is not news: it was just created, or belongs to another device.
-  if (!before || before === order.status) return null;
-  const base = { id: `${order.id}:${order.status}`, recipient: order.recipient, label: order.kind === 'gift' ? itemLabel(order) : undefined };
+  if (!before || before === stage) return null;
+  const base = { id: `${order.id}:${stage}`, orderId: order.id, outOfStock: order.outOfStock, recipient: order.recipient, label: order.kind === 'gift' ? itemLabel(order) : undefined };
   if (order.kind === 'balance') return order.status === 'completed' ? { ...base, kind: 'topup', amount: order.total } : null;
   if (order.status === 'completed') return { ...base, kind: order.kind === 'gift' ? 'gift' : 'stars', amount: order.quantity };
-  return order.status === 'paid' ? { ...base, kind: 'paid', amount: order.quantity } : null;
+  // An old order still waiting is not news either, and neither is the admin trying the automatic way again.
+  if (stage === 'late') return minutesSincePaid(order) < 10 ? { ...base, kind: 'late', amount: order.quantity } : null;
+  return stage === 'paid' && before !== 'late' ? { ...base, kind: 'paid', amount: order.quantity } : null;
 }
 
 /** Notices what changed since the last look, also when the app was closed while the buyer paid in the bank app. */
 export function useParties(orders: Order[] | undefined, credits: Credit[] | undefined, userId: number | undefined) {
   const [parties, setParties] = useState<Party[]>([]);
-  const seen = useRef<Record<string, OrderStatus> | null>(null);
+  const seen = useRef<Record<string, Stage> | null>(null);
   const shown = useRef(new Set<string>());
   useEffect(() => {
     if (!orders || !userId) return;
@@ -32,7 +39,7 @@ export function useParties(orders: Order[] | undefined, credits: Credit[] | unde
     const before = seen.current ?? {};
     const news = orders.flatMap(order => partyFor(order, before[order.id]) ?? []).filter(news => !shown.current.has(news.id)).reverse();
     news.forEach(item => shown.current.add(item.id));
-    seen.current = Object.fromEntries(orders.map(order => [order.id, order.status]));
+    seen.current = Object.fromEntries(orders.map(order => [order.id, stageOf(order)]));
     try { localStorage.setItem(key, JSON.stringify(seen.current)); } catch { /* storage may be blocked */ }
     if (news.length) setParties(current => [...current, ...news]);
   }, [orders, userId]);
@@ -80,21 +87,44 @@ const pieces = Array.from({ length: 14 }, (_, i) => ({
 
 export function Celebration({ party, star, onClose }: { party: Party; star: React.ReactNode; onClose: () => void }) {
   useEffect(() => {
-    window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+    window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.(party.kind === 'late' ? 'warning' : 'success');
     const timer = window.setTimeout(onClose, PARTY_MS);
     return () => window.clearTimeout(timer);
-  }, [onClose]);
+  }, [onClose, party.kind]);
+  const item = party.label ?? `${party.amount.toLocaleString('ru-RU')} Stars`, arrived = party.kind === 'stars' || party.kind === 'gift';
   const [title, text] = {
     topup: [<>+<CountUp value={party.amount}/> so‘m</>, 'Balansingizga tushdi'],
-    paid: ['To‘lov qabul qilindi', `${party.label ?? `${party.amount.toLocaleString('ru-RU')} Stars`} tez orada yuboriladi`],
-    gift: [party.label, `@${party.recipient} ga yetkazildi`],
-    stars: [<>+<CountUp value={party.amount}/> Stars</>, `@${party.recipient} ga yetkazildi`],
+    paid: ['To‘lov qabul qilindi', `${item} yo‘lga chiqdi`],
+    late: ['10 daqiqa ichida tushadi', `${party.outOfStock ? 'Do‘kon balansida Stars vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} ${item} ni admin o‘zi yuboradi.`],
+    gift: ['Rahmat!', `${item} @${party.recipient} ga yetib bordi`],
+    stars: ['Rahmat!', <><CountUp value={party.amount}/> Stars @{party.recipient} ga yetib bordi</>],
   }[party.kind];
   return <div className={`party ${party.kind}`} role="status" onClick={onClose}>
     <div className="party-badge"><span className="party-ring"/>{pieces.map((style, i) => <i key={i} style={style}/>)}
-      <span className="party-icon">{party.kind === 'topup' ? <Wallet size={46}/> : party.kind === 'paid' ? <Check size={54} strokeWidth={3}/> : party.kind === 'gift' ? <span className="party-gift">{party.label?.split(' ')[0]}</span> : star}</span></div>
+      <span className="party-icon">{party.kind === 'topup' ? <Wallet size={46}/> : party.kind === 'paid' ? <Check size={54} strokeWidth={3}/> : party.kind === 'late' ? <Clock/> : party.kind === 'gift' ? <span className="party-gift">{party.label?.split(' ')[0]}</span> : star}</span>{arrived && <span className="party-ok"><Tick/></span>}</div>
     <strong>{title}</strong><p>{text}</p>
-    <button className="primary-button">Ajoyib!</button>
+    <button className="primary-button">{party.kind === 'late' ? 'Tushunarli' : 'Ajoyib!'}</button>
+  </div>;
+}
+
+/** A tick that draws itself. */
+const Tick = () => <svg className="tick-draw" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.6" pathLength={1}/></svg>;
+const Clock = () => <svg className="clock" viewBox="0 0 24 24" width="58" height="58" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path className="clock-hour" d="M12 12V7.4"/><path className="clock-minute" d="M12 12V5"/></svg>;
+
+/** Where a paid order is: on its way, waiting for the admin, or there. */
+export function DeliveryTrack({ order, star }: { order: Order; star: React.ReactNode }) {
+  const done = order.status === 'completed', late = isByHand(order), overdue = late && minutesSincePaid(order) > 15;
+  const item = order.kind === 'gift' ? itemLabel(order) : `${order.quantity.toLocaleString('ru-RU')} Stars`;
+  const state = done ? 'done' : late ? 'late' : 'going';
+  const [title, text] = done ? ['Rahmat!', `${item} @${order.recipient} ga yetib bordi.`]
+    : overdue ? ['Biroz kechikyapti', 'Buyurtmangiz saqlangan, admin yuboradi. Shoshilinch bo‘lsa, pastdagi yordamga yozing.']
+      : late ? ['10 daqiqa ichida tushadi', `${order.outOfStock ? 'Do‘kon balansida Stars vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} Admin o‘zi yuboradi.`]
+        : [{ sending: 'Yuborilmoqda…', landed: 'Yetib boryapti…' }[order.delivery as string] ?? 'Tayyorlanmoqda…', `${item} @${order.recipient} ga yo‘l oldi. Oynani yopsangiz ham bo‘ladi.`];
+  return <div className={`track ${state}`} role="status" key={state}>
+    <div className="track-road"><span className="track-end"><ShoppingBag size={20}/></span>
+      <span className="track-line"><i/><b>{order.kind === 'gift' ? <span className="track-gift">{item.split(' ')[0]}</span> : star}</b></span>
+      <span className="track-end to">{done ? <Tick/> : late ? <Clock3 size={20}/> : <UserRound size={20}/>}</span></div>
+    <strong>{state === 'going' && <Send size={17}/>}{title}</strong><p>{text}</p>
   </div>;
 }
 
