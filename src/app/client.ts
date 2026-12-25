@@ -12,7 +12,7 @@ declare global { interface Window { Telegram?: { WebApp?: TelegramWebApp } } }
 export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
-  id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
+  id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null;
 };
 export const money = (n: number) => `${n.toLocaleString('ru-RU')} so'm`;

@@ -85,6 +85,7 @@ export const announceDeliveryProblem = (order: Order, reason: string) =>
 export const announceDeliveryDoubt = (order: Order, reason: string) =>
   notifyAdmins(`🛑 Avtomatik yuborish to‘xtatildi\n\n${reason}.\nQAYTA YUBORMANG: pul yechilgan bo‘lishi mumkin. Avval Fragment tarixidan tekshiring.\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}\n\nStars borgan bo‘lsa “Yetkazildi”ni bosing. Keyin admin panelda avtomatik yuborishni qayta yoqing.`,
     [[{ text: 'Fragment tarixi', url: 'https://fragment.com/stars/history' }], delivered(order)]);
+export const announceGifts = (text: string) => notifyAdmins(text);
 export const announceLowWallet = (ton: number, address: string) =>
   notifyAdmins(`🪫 Do‘kon hamyonida ${ton.toFixed(2)} TON qoldi. To‘ldiring:\n${address}`);
 

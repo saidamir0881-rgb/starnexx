@@ -1,4 +1,4 @@
-import { findGift } from '@/app/gifts';
+import { giftName, giftSizes, type GiftSize } from '@/app/gifts';
 import { randomInt, randomUUID } from 'node:crypto';
 import { DeliveryError } from './delivery-error';
 import { getConfig, weeklyPrizes, settingLimits, type AppConfig, type SettingName } from './config';
@@ -7,7 +7,7 @@ import type { TelegramWebAppUser } from './telegram-auth';
 
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
-  id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
+  id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   unitPrice: number; total: number; paymentAmount: number; status: OrderStatus; cashbackPercent: number;
   createdAt: Date; expiresAt: Date; claimedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
   /** Where the automatic delivery stands; null when the order is delivered by hand. */
@@ -21,7 +21,7 @@ export class UserError extends Error {
   constructor(message: string, readonly status = 409) { super(message); }
 }
 
-const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
+const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.gift_label as "giftLabel", o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
   o.payment_amount as "paymentAmount", o.status, o.cashback_percent as "cashbackPercent", o.created_at as "createdAt",
   o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
   (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery`;
@@ -108,8 +108,8 @@ type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; 
 export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Promise<Order> {
   return transaction(async q => {
     const config = await readShop(q);
-    const gift = input.kind === 'gift' ? findGift(input.gift) : undefined;
-    if (input.kind === 'gift' && (!gift || gift.retired || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
+    const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
+    if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
     const unitPrice = gift ? config[`gift${gift.stars}`] : config.pricePerStar;
     if (input.kind === 'stars') {
       if (input.quantity < config.minStars || input.quantity > config.maxStars) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
@@ -134,10 +134,10 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Pr
       paymentAmount = await reserveAmount(q, total);
     }
     const [order] = await q<Order>(`insert into starnex.orders as o
-      (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13) returning ${columns}`,
+      (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13, $14) returning ${columns}`,
     [id, user.id, input.kind, method, input.kind === 'balance' ? '' : input.recipient, quantity, input.kind === 'balance' ? 1 : unitPrice, total, paymentAmount,
-      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, gift?.id ?? null]);
+      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, gift?.id ?? null, gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : null]);
     if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
     return queueDelivery(q, order);
   });
@@ -361,6 +361,23 @@ export const takeReports = (day: number) => transaction(async q => {
 export const returnReports = (day: number) => transaction(async q => { await q("update starnex.settings set value = $1, updated_at = now() where name = 'reportedDay'", [day]); });
 export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; gifts: number; buyers: number }>(`select coalesce(sum(quantity) filter (where kind = 'stars'), 0)::int as stars, count(*) filter (where kind = 'gift')::int as gifts, count(distinct user_id)::int as buyers
   from starnex.orders where kind <> 'balance' and status = 'completed' and completed_at >= $1 and completed_at < $2`, [from.toISOString(), to.toISOString()]))[0]);
+
+export type ListedGift = { id: string; emoji: string; stars: number };
+export const giftsOnSale = () => transaction(q => q<ListedGift>('select id, emoji, stars from starnex.gifts where on_sale'));
+/** Saves what Telegram sells now and tells what changed. The first list ever is no news. */
+export const saveGiftList = (gifts: ListedGift[]) => transaction(async q => {
+  await q('select pg_advisory_xact_lock(746106)');
+  const before = await q<ListedGift & { on: boolean }>('select id, emoji, stars, on_sale as "on" from starnex.gifts');
+  const was = new Map(before.map(gift => [gift.id, gift])), now = new Set(gifts.map(gift => gift.id));
+  const removed = before.filter(gift => gift.on && !now.has(gift.id));
+  for (const { id } of removed) await q('update starnex.gifts set on_sale = false, updated_at = now() where id = $1', [id]);
+  for (const { id, emoji, stars } of gifts) {
+    const old = was.get(id);
+    if (!old?.on || old.stars !== stars || old.emoji !== emoji) await q(`insert into starnex.gifts(id, emoji, stars) values ($1,$2,$3)
+      on conflict (id) do update set emoji = excluded.emoji, stars = excluded.stars, on_sale = true, updated_at = now()`, [id, emoji, stars]);
+  }
+  return { first: !before.length, added: gifts.filter(gift => !was.get(gift.id)?.on), removed };
+});
 
 /** Remembers whether Fragment is reachable with the shop's login. True when that has just changed. */
 export async function noteFragmentLogin(lost: boolean) {

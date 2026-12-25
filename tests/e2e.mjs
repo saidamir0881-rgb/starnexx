@@ -13,6 +13,9 @@ const TOKEN = '1:test', SECRET = 'test-secret', ADMIN = 900, OUTSIDER = 666, POR
 const databaseUrl = process.env.TEST_DATABASE_URL || '';
 const base = `http://localhost:${PORT}`;
 const sent = [];
+const gift = (id, emoji, star_count, more) => ({ id, star_count, sticker: { emoji, file_id: `file${id}` }, ...more });
+const giftIds = { heart: '5170145012310081615', bear: '5170233102089322756', angel: '5868290979907241513', cup: '5168043875654172773', rose: '5168103777563050263' };
+let catalog = [gift(giftIds.angel, '🧸', 50), gift(giftIds.heart, '💝', 15), gift(giftIds.cup, '🏆', 100), gift(giftIds.rose, '🌹', 25), gift('limited', '🐸', 50, { total_count: 1000 }), gift('premium', '👑', 50, { is_premium: true })];
 const channel = { id: -1001234567890, members: new Set(), down: false };
 let dropped = 0;
 const telegram = createServer((request, response) => {
@@ -24,7 +27,8 @@ const telegram = createServer((request, response) => {
     sent.push({ method, body });
     if (method === 'sendPhoto' && body.chat_id === 31) return response.end('{"ok":false,"description":"no picture"}');
     if (method === 'getChatMember' && channel.down) return response.end('{"ok":false,"description":"Internal Server Error"}');
-    const result = method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
+    if (method === 'getAvailableGifts' && !catalog) return response.end('{"ok":false,"description":"down"}');
+    const result = method === 'getAvailableGifts' ? { gifts: catalog } : method === 'getFile' ? { file_path: 'stickers/file_1.webp' } : method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
       : method === 'getChatMember' ? { status: channel.members.has(body.user_id) ? 'member' : 'left' } : method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({ ok: true, result }));
@@ -37,7 +41,7 @@ const launch = () => spawn(process.execPath, ['node_modules/next/dist/bin/next',
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, DATABASE_URL: databaseUrl, STARNEX_DATA_DIR: dataDir, TELEGRAM_API_URL: `http://localhost:${telegram.address().port}`, TELEGRAM_BOT_TOKEN: TOKEN,
     TELEGRAM_WEBHOOK_SECRET: SECRET, TELEGRAM_WEB_APP_URL: 'https://example.test', ADMIN_TELEGRAM_IDS: String(ADMIN), HUMO_PAYMENT_CARD: '9860 0000 0000 0000',
-    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', ...worldEnv },
+    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', GIFT_CHECK_MS: '400', ...worldEnv },
 });
 let log = '', app;
 function startApp() { app = launch(); app.stdout.on('data', d => { log += d; }); app.stderr.on('data', d => { log += d; }); }
@@ -392,13 +396,14 @@ const tests = {
     assert.ok(await heard(72, '2-o‘rin'));
   },
   async 'gifts are sold at the admin price and delivered by hand'() {
-    const order = (gift, unitPrice, method = 'balance') => call(12390, '/api/orders', { kind: 'gift', gift, method, recipient: 'receiver', unitPrice });
+    const order = (gift, unitPrice, method = 'balance') => call(12390, '/api/orders', { kind: 'gift', gift: giftIds[gift] ?? gift, method, recipient: 'receiver', unitPrice });
     await me(12390); await fund(12390, 10000);
     const prices = async () => (await fetch(`${base}/api/config`)).json().then(config => config.gifts);
-    assert.equal(await prices(), null);
+    assert.deepEqual(await prices(), []);
     assert.equal((await order('heart', 3000)).status, 409); // Not on sale until the admin switches it on.
     await shop({ giftsOn: 1, gift15: 3500, autoDelivery: 1 });
-    assert.deepEqual(await prices(), { 15: 3500, 25: 5000, 50: 10000, 100: 20000 });
+    assert.deepEqual((await prices()).map(item => [item.name, item.price]), [['Farishta ayiqcha', 10000], ['Yurakcha', 3500], ['Atirgul', 5000], ['Kubok', 20000]]);
+    for (const id of ['limited', 'premium']) assert.equal((await order(id, 10000)).status, 409);
     assert.equal((await order('heart', 3000)).status, 409);
     assert.equal((await order('bear', 3500)).status, 409); // Telegram no longer sells it.
     assert.equal((await order('dragon', 3500)).status, 409);
@@ -418,6 +423,28 @@ const tests = {
     assert.equal((await admin({ action: 'refund', id: rose.id })).status, 200);
     assert.equal((await me(12390)).balance, 6535);
     assert.equal((await order('heart', 3500, 'card')).order.status, 'awaiting_payment');
+    // Telegram takes the seasonal bear away, brings the ordinary one back and adds a gift nobody has seen before.
+    const listed = async name => { for (let i = 0; i < 60; i += 1) { if ((await prices()).some(item => item.name === name)) return true; await new Promise(resolve => setTimeout(resolve, 100)); } return false; };
+    assert.ok(!told(ADMIN, 'sotuvga chiqdi')); // The first list is no news.
+    const before = catalog;
+    catalog = [gift(giftIds.bear, '🧸', 15), gift('777', '🧸', 50), gift('778', '🐉', 500), ...before.slice(1)];
+    assert.ok(await listed('Ayiqcha'));
+    const now = await prices();
+    assert.deepEqual(now.slice(0, 2).map(item => [item.name, item.price, item.picture]), [['Ayiqcha', 3500, `/api/gifts?id=${giftIds.bear}`], ['Yangi ayiqcha', 10000, '/api/gifts?id=777']]);
+    assert.ok(!now.some(item => item.id === giftIds.angel || item.id === '778'));
+    assert.equal((await order('angel', 10000)).status, 409);
+    assert.ok(told(ADMIN, '🧸 Ayiqcha, 15 ⭐', '🧸 Yangi ayiqcha, 50 ⭐', 'narx yo‘q', 'sotuvdan oldi: 🧸 Farishta ayiqcha'));
+    assert.equal((await fetch(`${base}/api/gifts?id=777`)).status, 200);
+    assert.equal((await fetch(`${base}/api/gifts?id=nothing`)).status, 404);
+    const { order: old } = await order('bear', 3500);
+    assert.equal(old.giftLabel, '🧸 Ayiqcha');
+    await admin({ action: 'refund', id: old.id });
+    catalog = null; // Telegram does not answer: the last list stays.
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.equal((await prices()).length, now.length);
+    catalog = before;
+    assert.ok(await listed('Farishta ayiqcha'));
+    assert.equal(sent.filter(m => m.body.chat_id === ADMIN && /sotuvga chiqdi/.test(m.body.text)).length, 2);
     await shop({ giftsOn: 0, autoDelivery: 0 });
   },
   async 'sales are posted to the channel, which customers have to join'() {

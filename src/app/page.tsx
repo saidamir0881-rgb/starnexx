@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, CircleHelp, Clock3, Copy, CreditCard, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Snowflake, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type Order } from './client';
-import { giftsOnSale, itemLabel, orderLabel, type Gift, type GiftSize } from './gifts';
+import { itemLabel, orderLabel, type Gift } from './gifts';
 import { supportName, supportUrl } from './support';
 import { Celebration, CountUp, PayTimer, useParties, type Credit } from './celebrate';
 import { NewYearGreeting, Snow, useFestive } from './festive';
@@ -29,7 +29,7 @@ type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Record<GiftSize, number> | null; paymentsReady: boolean };
+type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
 
 function Stars({ size = 26 }: { size?: number }) {
@@ -140,8 +140,8 @@ export default function Home() {
   const prizes = config?.weeklyPrizes ?? [], hasPrizes = prizes.some(Boolean);
   const balance = account?.balance ?? 0;
   const orders = account?.orders ?? [];
-  const giftPrice = (item: Gift) => config?.gifts?.[item.stars] ?? 0;
-  const total = gift ? giftPrice(gift) : quantity * price;
+  const gifts = config?.gifts ?? [];
+  const total = gift ? gift.price : quantity * price;
   const payOrder = orders.find(order => order.id === payOrderId) ?? null;
   const ready = Boolean(account && config?.paymentsReady);
   const profileName = identity?.username ? `@${identity.username}` : identity?.firstName || authError || 'Profil yuklanmoqda';
@@ -166,7 +166,7 @@ export default function Home() {
 
   const start = (next: 'buy' | 'topup', amount?: number, item: Gift | null = null) => {
     if (!ready) return flash(authError || (config && !config.paymentsReady ? 'Do‘kon hozircha buyurtma qabul qilmayapti.' : 'Yuklanmoqda, biroz kuting.'));
-    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setUsername(''); setMethod(balance >= (item ? giftPrice(item) : n * price) ? 'balance' : 'card'); setEditing(false); }
+    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setUsername(''); setMethod(balance >= (item ? item.price : n * price) ? 'balance' : 'card'); setEditing(false); }
     else setTopup('10000');
     setModal(next);
   };
@@ -219,13 +219,13 @@ export default function Home() {
       {config && !config.paymentsReady && <div className="service-note warning"><Info size={17}/><span>Do‘kon hozircha buyurtma qabul qilmayapti.</span></div>}
       <section className={`balance-card${gain ? ' gained' : ''}`}><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span>{Boolean(config?.cashbackPercent) && <button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek {config?.cashbackPercent}% <ChevronRight size={15}/></button>}</div><div className="balance-bottom"><div className="balance-amount"><CountUp value={balance} hold={party !== null}/> <small>so'm</small>{gain > 0 && <span className="gain">+{money(gain)}</span>}</div><button className="primary-button" onClick={() => start('topup')}><Plus size={20}/> To‘ldirish</button></div></section>
       {hasPrizes && <button className="weekly-card" onClick={() => setTab('Reyting')}><span className="weekly-icon">🏆</span><div><strong>Haftalik bonus: {money(Math.max(...prizes))} gacha</strong><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Xarid qiling — reytingga kiring'}</span></div><ChevronRight className="weekly-arrow"/></button>}
-      {config?.gifts && <button className="weekly-card" onClick={() => document.getElementById('gifts')?.scrollIntoView({ behavior: 'smooth' })}><img className="weekly-gift" src="/gifts/angel-bear.webp" alt="" width={42} height={42}/><div><strong>Do‘stingizga sovg‘a yuboring</strong><span>Yurakcha, atirgul, ayiqcha: {money(Math.min(...Object.values(config.gifts)))}dan</span></div><ChevronRight className="weekly-arrow"/></button>}
+      {gifts.length > 0 && <button className="weekly-card" onClick={() => document.getElementById('gifts')?.scrollIntoView({ behavior: 'smooth' })}><img className="weekly-gift" src={gifts[0].picture} alt="" width={42} height={42}/><div><strong>Do‘stingizga sovg‘a yuboring</strong><span>{gifts.length} xil sovg‘a, {money(Math.min(...gifts.map(item => item.price)))}dan</span></div><ChevronRight className="weekly-arrow"/></button>}
       <section className="section-heading"><div><h1>Telegram Stars</h1>{config && <span>1 Star = {money(price)}</span>}</div><button className="text-link" onClick={() => setModal('help')}>Stars nima uchun kerak? <CircleHelp size={16}/></button></section>
       {!config && <div className="product-list" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="product-row skeleton" key={n}><i/><b/><em/></div>)}</div>}
       {config && <div className="product-list">{presets.filter(quantityOk).map((n, i) => <button className={`product-row${n === 250 ? ' popular' : ''}`} key={n} style={{ animationDelay: `${i * 45}ms` }} onClick={() => start('buy', n)}><div className={`stars-art count-${starCount(n)}`}>{Array.from({ length: starCount(n) }, (_, star) => <Stars key={star} size={starCount(n) === 4 ? 26 : 32}/>)}</div><div className="product-info"><strong>{n.toLocaleString('ru-RU')}</strong><span>Stars{n === 250 && <em className="popular-tag">Ommabop</em>}</span></div><span className="price-chip">{money(n * price)}</span></button>)}</div>}
       {config && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
-      {config?.gifts && <><section className="section-heading" id="gifts"><div><h1>Sovg‘alar</h1><span>Do‘stingizning Telegram profiliga boradi</span></div></section>
-        <div className="gift-grid">{giftsOnSale.map(item => <button className="gift-card" key={item.id} onClick={() => start('buy', undefined, item)}><img className="gift-art" src={`/gifts/${item.id}.webp`} alt="" width={76} height={76} loading="lazy"/><strong>{item.name}</strong><span className="price-chip">{money(giftPrice(item))}</span></button>)}</div></>}
+      {gifts.length > 0 && <><section className="section-heading" id="gifts"><div><h1>Sovg‘alar</h1><span>Do‘stingizning Telegram profiliga boradi</span></div></section>
+        <div className="gift-grid">{gifts.map(item => <button className="gift-card" key={item.id} onClick={() => start('buy', undefined, item)}><img className="gift-art" src={item.picture} alt="" width={76} height={76} loading="lazy"/><strong>{item.name}</strong><span className="price-chip">{money(item.price)}</span></button>)}</div></>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
     </>}
 
@@ -252,7 +252,7 @@ export default function Home() {
       <button className="primary-button shine" onClick={() => openChannel(account.join!.url)}>Kanalga o‘tish <ArrowRight size={18}/></button><button className="back-button" disabled={busy} onClick={checkJoined}><Check size={16}/> {busy ? 'Tekshirilmoqda…' : 'Obuna bo‘ldim'}</button><button className="support-link" onClick={() => openSupport()}><Headphones size={15}/> Yordamga yozing</button></section></div>}
 
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'buy' ? 'buy-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modalTitle} onClick={event => event.stopPropagation()}><div className="modal-handle"/><div className="modal-header">{modal === 'buy' ? <span/> : <div><span className="eyebrow">STARNEX</span><h2>{modalTitle}</h2></div>}<button className="icon-button" onClick={() => setModal(null)} aria-label="Yopish"><X size={20}/></button></div>
-      {modal === 'buy' && <><div className="buy-hero">{gift ? <><img className="gift-art large" src={`/gifts/${gift.id}.webp`} alt="" width={132} height={132}/><h2>{gift.name}</h2><span>Telegram sovg‘asi</span></> : <><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
+      {modal === 'buy' && <><div className="buy-hero">{gift ? <><img className="gift-art large" src={gift.picture} alt="" width={132} height={132}/><h2>{gift.name}</h2><span>Telegram sovg‘asi</span></> : <><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
           ? <><label className="quantity-input"><input id="quantity" aria-label="Stars miqdori" autoFocus type="number" inputMode="numeric" min={minStars} max={maxStars} step="1" value={quantity || ''} onChange={event => setQuantity(Number(event.target.value))}/><span>Stars</span></label><div className="form-hint">{minStars.toLocaleString('ru-RU')} dan {maxStars.toLocaleString('ru-RU')} gacha butun son kiriting</div></>
           : <><h2>{quantity.toLocaleString('ru-RU')} Stars</h2><span>Telegram Stars</span></>}</>}</div>
         <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className={`username-input${usernameWrong ? ' wrong' : checked?.status === 'found' ? ' right' : ''}`}><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>

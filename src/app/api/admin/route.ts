@@ -3,6 +3,7 @@ import { getChannel } from '@/lib/server/channel';
 import { missingSettings, settingLimits } from '@/lib/server/config';
 import { DeliveryError } from '@/lib/server/delivery-error';
 import { missingDeliverySettings, runDeliveries, testDelivery } from '@/lib/server/delivery';
+import { shopGifts } from '@/lib/server/gift-list';
 import { requireAdmin, respond } from '@/lib/server/http';
 import { adjustBalance, completeOrder, confirmManually, getAdminOverview, getShopConfig, payWeeklyBonus, refundOrder, requestDelivery, saveSettings, UserError } from '@/lib/server/store';
 import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, telegramCall } from '@/lib/server/telegram';
@@ -26,6 +27,7 @@ export function GET(request: Request) {
     return {
       ...overview,
       channel,
+      gifts: await shopGifts(config),
       settings: Object.fromEntries(Object.keys(settingLimits).map(name => [name, config[name as keyof typeof settingLimits]])),
       missingDelivery: missingDeliverySettings(),
       missing: missingSettings(config),

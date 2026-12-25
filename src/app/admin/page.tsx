@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Bot, ChevronRight, CircleDollarSign, Clock3, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
-import { giftSizes, giftsOnSale, orderLabel } from '../gifts';
+import { giftSizes, orderLabel, type Gift } from '../gifts';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
 type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; giftsOn: number; gift15: number; gift25: number; gift50: number; gift100: number };
@@ -13,6 +13,7 @@ type Overview = {
   orders: AdminOrder[];
   settings: Settings;
   channel: { title: string; url: string | null } | null;
+  gifts: Gift[];
   missing: string[];
   missingDelivery: string[];
   starsToday: number;
@@ -150,9 +151,9 @@ function AutoDelivery({ data, say, onChanged }: { data: Overview; say: Say; onCh
   </SettingsForm>;
 }
 
-const giftFields = giftSizes.map(size => [`gift${size}`, giftsOnSale.filter(gift => gift.stars === size).map(gift => gift.emoji).join(' '), `${size} ⭐ turadi, narxi so‘mda`] as const);
 function GiftSettings({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
   const on = data.settings.giftsOn === 1;
+  const giftFields = giftSizes.map(size => [`gift${size}`, data.gifts.filter(gift => gift.stars === size).map(gift => gift.emoji).join(' ') || 'Hozir yo‘q', `${size} ⭐ turadi, narxi so‘mda`] as const);
   const toggle = async () => {
     try { await api('/api/admin', { action: 'settings', values: { giftsOn: on ? 0 : 1 } }); say(on ? 'Sovg‘alar do‘kondan olindi.' : 'Sovg‘alar sotuvga chiqdi.'); onChanged(); }
     catch (error) { say(problem(error), true); }
