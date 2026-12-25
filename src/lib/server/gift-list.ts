@@ -1,4 +1,4 @@
-import { giftName, giftPicture, giftSizes, sortGifts, type Gift, type GiftSize } from '@/app/gifts';
+import { giftLook, giftName, giftSizes, sortGifts, type Gift, type GiftSize } from '@/app/gifts';
 import { failed } from './channel';
 import type { AppConfig } from './config';
 import { getShopConfig, giftsOnSale, saveGiftList } from './store';
@@ -11,12 +11,12 @@ const pause = Number(process.env.GIFT_CHECK_MS) || 10 * 60_000;
 const isSize = (stars: number): stars is GiftSize => (giftSizes as readonly number[]).includes(stars);
 const priceOf = (stars: GiftSize, config: AppConfig) => config[`gift${stars}`];
 
-let pictures = new Map<string, string>();
+let pictures = new Map<string, { still: string; moving: string }>();
 let checkedAt = 0, running: Promise<void> | undefined;
 async function check() {
   const { gifts } = await telegramCall<{ gifts: TelegramGift[] }>('getAvailableGifts', {});
   if (!gifts?.length) throw new Error('Telegram sent no gifts');
-  pictures = new Map(gifts.map(({ id, sticker }) => [id, (sticker.thumbnail ?? sticker).file_id]));
+  pictures = new Map(gifts.map(({ id, sticker }) => [id, { still: (sticker.thumbnail ?? sticker).file_id, moving: sticker.file_id }]));
   // Limited gifts sell out within minutes, and some are only for Premium accounts.
   const ordinary = gifts.filter(gift => !gift.total_count && !gift.is_premium).map(gift => ({ id: gift.id, emoji: gift.sticker.emoji || '🎁', stars: gift.star_count }));
   const { first, added, removed } = await saveGiftList(ordinary);
@@ -45,11 +45,11 @@ export function watchGifts() {
 
 /** What customers can order, with the shop's prices. */
 export async function shopGifts(config: AppConfig): Promise<Gift[]> {
-  return sortGifts((await giftsOnSale()).flatMap(({ id, emoji, stars }) => isSize(stars) ? [{ id, emoji, stars, name: giftName(id, emoji), price: priceOf(stars, config), picture: giftPicture(id) }] : []));
+  return sortGifts((await giftsOnSale()).flatMap(({ id, emoji, stars }) => isSize(stars) ? [{ id, emoji, stars, name: giftName(id, emoji), price: priceOf(stars, config), ...giftLook(id) }] : []));
 }
 
-export async function giftFile(id: string) {
+export async function giftFile(id: string, kind: 'still' | 'moving') {
   await refreshGifts(pause);
-  const file = pictures.get(id);
+  const file = pictures.get(id)?.[kind];
   return file ? (await telegramCall<{ file_path: string }>('getFile', { file_id: file })).file_path : null;
 }
