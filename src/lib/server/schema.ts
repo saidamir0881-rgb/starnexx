@@ -108,6 +108,10 @@ create table if not exists starnex.deliveries (
   error text,
   updated_at timestamptz not null default now()
 );
+-- A gift is given from the shop's Telegram account. 'topup': its Stars are being bought first; 'gift': the gift itself is being paid.
+alter table starnex.deliveries add column if not exists stage text;
+alter table starnex.deliveries add column if not exists bought integer;
+alter table starnex.deliveries add column if not exists form_id text;
 -- One wallet, one payment at a time, even while two servers overlap during a deploy.
 create unique index if not exists deliveries_active on starnex.deliveries((true)) where state in ('preparing','sending','landed');
 

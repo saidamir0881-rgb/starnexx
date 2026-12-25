@@ -8,7 +8,10 @@ const words = `${'abandon '.repeat(11)}about`;
 export const walletAddress = WalletContractV5R1.create({ workchain: 0, publicKey: Buffer.from('7952e94118f34607c75e23258dd9220d66ccac5a3ee074125c25068e8107bfbf', 'hex') }).address.toString({ bounceable: false });
 const FRAGMENT_WALLET = Address.parse('0:852443f8599fe6a5da34fe43049ac4e0beb3071bb2bfb56635ea9421287c283a');
 /** `network`: accept, lose-reply (accepted, but answers an error), drop (never arrives), swallow (used up without a trace). */
-export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, transactions: [], invoices: new Map(), used: new Set() };
+export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, transactions: [], invoices: new Map(), used: new Set(),
+  /** The account that gives gifts. `trouble`: lose-reply (paid, but answers an error), down (never arrives), expired (paid, answer lost, then the form is gone), vanish (lost without a trace). */
+  account: { balance: 0, username: 'giftshop', given: [], forms: new Map(), trouble: null, refuse: null, arrives: true } };
+const giftPrices = { '5170145012310081615': 15, '5168103777563050263': 25, '5868290979907241513': 50, '5168043875654172773': 100 };
 const tonFor = quantity => BigInt(quantity) * 20_000_000n; // 0.02 TON per Star
 
 function accept(boc) {
@@ -23,6 +26,7 @@ function accept(boc) {
   if (world.network === 'swallow') return;
   const invoice = [...world.invoices.values()].at(-1);
   world.payments.push(invoice); world.balance -= invoice.amount;
+  if (invoice.recipient === world.account.username && world.account.arrives) world.account.balance += invoice.quantity;
   const wallet = message.info.dest;
   const out = { info: { type: 'internal', ihrDisabled: true, bounce: false, bounced: false, src: wallet, dest: FRAGMENT_WALLET, value: { coins: invoice.amount }, ihrFee: 0n, forwardFee: 0n, createdLt: 2n, createdAt: 1 }, body: invoice.payload };
   const transaction = {
@@ -74,6 +78,36 @@ function fragment(url, form, request, response) {
   return { ok: true };
 }
 
+const refuse = (code, text) => { throw Object.assign(new Error(text), { refusal: { code, text } }); };
+function telegramAccount(request) {
+  const { account } = world, id = name => String(1000 + [...name].reduce((sum, letter) => sum + letter.charCodeAt(0), 0));
+  if (account.refuse?.startsWith('AUTH')) refuse(401, account.refuse);
+  if (request._ === 'users.getUsers') return [{ firstName: 'STARNEX', username: account.username }];
+  if (request._ === 'contacts.resolveUsername') return { peer: { _: 'peerUser', userId: id(request.username) }, users: [{ id: id(request.username), accessHash: '5' }] };
+  if (request._ === 'payments.getStarsStatus') return { balance: { _: 'starsAmount', amount: String(account.balance), nanos: 0 } };
+  if (request._ === 'payments.getStarsTransactions') return { history: account.given.map((gift, i) => ({ id: `tx${i}`, date: gift.date, stargift: { id: gift.gift }, peer: { _: 'starsTransactionPeer', peer: { _: 'peerUser', userId: gift.to } } })).reverse() };
+  if (request._ === 'payments.getPaymentForm') {
+    if (account.refuse) refuse(400, account.refuse);
+    const formId = String(9_007_199_254_740_993n + BigInt(account.forms.size)); // Larger than a plain number can hold.
+    account.forms.set(formId, { gift: request.invoice.giftId, to: request.invoice.peer.userId, hidden: request.invoice.hideName, paid: false });
+    return { formId, invoice: { currency: 'XTR', prices: [{ amount: String(giftPrices[request.invoice.giftId]) }] } };
+  }
+  if (request._ === 'payments.sendStarsForm') {
+    if (account.trouble === 'down') throw new Error('down');
+    const form = account.forms.get(request.formId), stars = giftPrices[form.gift];
+    if (account.trouble === 'gone') refuse(400, 'FORM_EXPIRED');
+    if (account.trouble === 'vanish') { account.trouble = 'gone'; throw new Error('down'); }
+    if (form.paid) refuse(400, 'FORM_SUBMIT_DUPLICATE');
+    if (account.balance < stars) refuse(400, 'BALANCE_TOO_LOW');
+    account.balance -= stars; form.paid = true;
+    account.given.push({ ...form, stars, date: Math.floor(Date.now() / 1000) });
+    if (account.trouble === 'expired') { account.trouble = 'gone'; throw new Error('down'); }
+    if (account.trouble === 'lose-reply') { account.trouble = null; throw new Error('down'); }
+    return { _: 'payments.paymentResult' };
+  }
+  refuse(400, 'METHOD_INVALID');
+}
+
 function ton(method, body) {
   if (method === 'getAddressInformation') return { balance: String(world.balance), state: 'active', sync_utime: Math.floor(Date.now() / 1000) };
   if (method === 'runGetMethod') return { exit_code: 0, stack: [['num', `0x${world.seqno.toString(16)}`]] };
@@ -94,14 +128,16 @@ const server = createServer((request, response) => {
       const url = new URL(request.url, 'http://x'), [, area, ...rest] = url.pathname.split('/');
       if (area === 'rate') return response.end(JSON.stringify({ rates: { TON: { prices: { UZS: world.rate } } } }));
       if (area === 'fragment') { const answer = fragment(`/${rest.join('/')}`, new URLSearchParams(raw), request, response); return response.end(typeof answer === 'string' ? answer : JSON.stringify(answer)); }
+      if (area === 'account') return response.end(JSON.stringify({ result: telegramAccount(JSON.parse(raw)) }));
       const result = ton(rest[0], raw && JSON.parse(raw));
       if (!result) { response.statusCode = 500; return response.end('{"ok":false}'); }
       response.end(JSON.stringify({ ok: true, result }));
-    } catch (error) { if (!world.down) console.error('fake network:', error); response.statusCode = 500; response.end('{}'); }
+    } catch (error) { if (error.refusal) return response.end(JSON.stringify({ error: error.refusal })); if (!world.down && error.message !== 'down') console.error('fake network:', error); response.statusCode = 500; response.end(); }
   });
 });
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://localhost:${server.address().port}`;
 export const closeWorld = () => { server.close(); server.closeAllConnections(); };
 export const worldEnv = { FRAGMENT_URL: `${base}/fragment`, TONCENTER_URL: `${base}/ton`, TON_RATE_URL: `${base}/rate`, DELIVERY_TICK_MS: '250', DELIVERY_WATCH_MS: '400',
-  TON_WALLET_WORDS: words, TON_WALLET_VERSION: 'v5r1', FRAGMENT_STEL_TOKEN: 'test', FRAGMENT_STEL_TON_TOKEN: 'test' };
+  TON_WALLET_WORDS: words, TON_WALLET_VERSION: 'v5r1', FRAGMENT_STEL_TOKEN: 'test', FRAGMENT_STEL_TON_TOKEN: 'test',
+  GIFT_ACCOUNT_URL: `${base}/account`, GIFT_ACCOUNT: `1:${'a'.repeat(32)}:test` };

@@ -6,7 +6,7 @@ import { api, formatDate, money, statusLabel, type DeliveryState, type Order } f
 import { giftSizes, orderLabel, type Gift } from '../gifts';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
-type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; giftsOn: number; gift15: number; gift25: number; gift50: number; gift100: number };
+type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; autoGift: number; giftsOn: number; gift15: number; gift25: number; gift50: number; gift100: number };
 type DeliveryTest = { address: string; balance: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
@@ -16,6 +16,7 @@ type Overview = {
   gifts: Gift[];
   missing: string[];
   missingDelivery: string[];
+  missingGift: string[];
   starsToday: number;
   problems: { id: string; error: string }[];
   notice: { receivedAt: string; result: 'matched' | 'no_order' | 'unreadable' } | null;
@@ -152,15 +153,30 @@ function AutoDelivery({ data, say, onChanged }: { data: Overview; say: Say; onCh
 }
 
 function GiftSettings({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
-  const on = data.settings.giftsOn === 1;
+  const [account, setAccount] = useState<{ name: string; username: string | null; balance: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const on = data.settings.giftsOn === 1, auto = data.settings.autoGift === 1, ready = data.missingGift.length === 0;
   const giftFields = giftSizes.map(size => [`gift${size}`, data.gifts.filter(gift => gift.stars === size).map(gift => gift.emoji).join(' ') || 'Hozir yo‘q', `${size} ⭐ turadi, narxi so‘mda`] as const);
   const toggle = async () => {
     try { await api('/api/admin', { action: 'settings', values: { giftsOn: on ? 0 : 1 } }); say(on ? 'Sovg‘alar do‘kondan olindi.' : 'Sovg‘alar sotuvga chiqdi.'); onChanged(); }
     catch (error) { say(problem(error), true); }
   };
-  return <SettingsForm title="Sovg‘alar" hint="To‘lovdan keyin bot sizga yozadi, sovg‘ani o‘zingiz yuborasiz" fields={giftFields} settings={data.settings} say={say} onChanged={onChanged}>
-    <div className="config-row"><div><strong className={on ? 'auto-on' : ''}>{on ? 'Sotuvda' : 'Sotuvda emas'}</strong><span>Yoqishdan oldin Telegram’ingizda Stars borligini tekshiring</span></div>
+  const toggleAuto = async () => {
+    try { await api('/api/admin', { action: 'settings', values: { autoGift: auto ? 0 : 1 } }); say(auto ? 'Sovg‘alarni endi qo‘lda yuborasiz.' : 'Yangi sovg‘alar endi o‘zi yuboriladi.'); onChanged(); }
+    catch (error) { say(problem(error), true); }
+  };
+  const check = async () => {
+    setBusy(true); setAccount(null);
+    try { setAccount((await api<{ test: { name: string; username: string | null; balance: number } }>('/api/admin', { action: 'test_gift' })).test); } catch (error) { say(problem(error), true); }
+    setBusy(false);
+  };
+  return <SettingsForm title="Sovg‘alar" hint={auto ? 'To‘lovdan keyin sovg‘a akkauntingizdan o‘zi ketadi' : 'To‘lovdan keyin bot sizga yozadi, sovg‘ani o‘zingiz yuborasiz'} fields={giftFields} settings={data.settings} say={say} onChanged={onChanged}>
+    <div className="config-row"><div><strong className={on ? 'auto-on' : ''}>{on ? 'Sotuvda' : 'Sotuvda emas'}</strong><span>Do‘konda ko‘rinishi</span></div>
       <Confirm key={String(on)} className={`admin-action${on ? '' : ' complete'}`} label={on ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>
+    <div className="config-row"><div><strong className={auto ? 'auto-on' : ''}><Bot size={16}/> Avtomatik yuborish: {auto ? 'yoqilgan' : 'o‘chirilgan'}</strong><span>{ready ? 'Stars akkaunt balansidan yechiladi, yetmasa Fragment’dan olinadi' : `Render’ga kiriting: ${data.missingGift.join(', ')}`}</span></div>
+      <Confirm key={`auto${auto}`} className={`admin-action${auto ? '' : ' complete'}`} disabled={!auto && !ready} label={auto ? 'O‘chirish' : 'Yoqish'} onConfirm={toggleAuto}/></div>
+    <div className="config-row"><div><strong>Sovg‘a akkaunti</strong><span>Tekshirishda Stars sarflanmaydi</span></div><button className="admin-action" disabled={busy || !ready} onClick={check}>{busy ? 'Kuting…' : 'Tekshirish'}</button></div>
+    {account && <div className="delivery-test"><p>✅ {account.name} {account.username ? `(@${account.username})` : ''} ulangan</p><p>Balansida <b>{account.balance.toLocaleString('ru-RU')} ⭐</b></p>{!account.username && <p className="out">Fragment’dan Stars olish uchun akkauntga username qo‘ying</p>}</div>}
   </SettingsForm>;
 }
 
@@ -215,7 +231,7 @@ export default function AdminPage() {
   const problems = new Map(data?.problems.map(({ id, error }) => [id, error]));
   const paidActions = (order: AdminOrder) => {
     if (order.delivery === 'sending' || order.delivery === 'landed') return null;
-    const canSend = order.kind === 'stars' && data?.settings.autoDelivery === 1 && (order.delivery === null || order.delivery === 'failed');
+    const canSend = data?.settings[order.kind === 'gift' ? 'autoGift' : 'autoDelivery'] === 1 && (order.delivery === null || order.delivery === 'failed');
     return <>{button(order, 'refund')}{canSend && button(order, 'deliver')}{button(order, 'complete')}</>;
   };
 
@@ -241,7 +257,7 @@ export default function AdminPage() {
           <div className="admin-order-top"><strong>{orderLabel(order)}</strong><span className="status-pill">{statusLabel(order)}</span></div>
           <div className="admin-order-meta"><span>{order.buyerUsername ? `@${order.buyerUsername}` : order.buyerName || order.userId}</span><span>{formatDate(order.createdAt)}</span><code>{order.id.slice(0, 8)}</code></div>
           {order.status === 'paid' && order.delivery && deliveryLabels[order.delivery] && <p className="delivery-note"><Bot size={15}/> {deliveryLabels[order.delivery]}</p>}
-          {problems.has(order.id) && <p className={`delivery-note ${order.delivery === 'review' ? 'danger' : 'bad'}`}><ShieldAlert size={15}/> {order.delivery === 'review' && 'QAYTA YUBORMANG, avval Fragment tarixini tekshiring. '}{problems.get(order.id)}</p>}
+          {problems.has(order.id) && <p className={`delivery-note ${order.delivery === 'review' ? 'danger' : 'bad'}`}><ShieldAlert size={15}/> {order.delivery === 'review' && 'QAYTA YUBORMANG, avval tarixni tekshiring. '}{problems.get(order.id)}</p>}
           <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? paidActions(order) : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? button(order, 'confirm') : null}</div></div></article>)}</div>}
       </section>}
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}

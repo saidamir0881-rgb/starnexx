@@ -1,11 +1,12 @@
 import { DeliveryError } from './delivery-error';
 import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, type Invoice } from './fragment';
-import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markLanded, noteFragmentLogin, parkDelivery, recordSending, retryDelivery, type Delivery } from './store';
+import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccount } from './gift-account';
+import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
 import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet } from './telegram';
 import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletAddress, walletState } from './ton';
 
 /*
- * Sends paid Stars orders through Fragment, one at a time. The rule that keeps an order from being paid twice:
+ * Sends paid Stars orders through Fragment and gifts from the shop's Telegram account, one at a time. The rule that keeps an order from being paid twice:
  * the signed payment is saved before it is sent, and after that only this same message may be sent again.
  * The chain accepts it once. An order returns to manual delivery only when it is certain that no money left.
  */
@@ -57,26 +58,109 @@ function send(boc: string) {
   return broadcast(boc).catch(() => { /* It may have arrived; settle() finds out and tries again. */ });
 }
 
+/** Pays Fragment for the order's Stars, or with `account` for Stars that the shop's own account needs for a gift. */
+async function buyStars(delivery: Delivery, account?: { username: string; quantity: number }) {
+  const { wallet, invoice, cost: whole } = await quote(account?.username ?? delivery.recipient, account?.quantity ?? delivery.quantity);
+  // Fragment sells at least 50 Stars. What a small gift leaves over stays on the account for the next one.
+  const cost = account ? Math.ceil(whole * Math.min(1, delivery.quantity / account.quantity)) : whole;
+  if (cost > delivery.income) throw new DeliveryError(`Zarar bo‘ladi: tannarx ${cost} so‘m, tushum ${delivery.income} so‘m. Star narxini ko‘taring.`);
+  if (wallet.balance < invoice.amount + FEE) throw new DeliveryError(`Hamyonda pul yetmaydi: ${nano(wallet.balance).toFixed(2)} TON bor, ${nano(invoice.amount + FEE).toFixed(2)} TON kerak`);
+  const validUntil = Math.min(invoice.validUntil, now() + 90);
+  if (validUntil < now() + ticks(4)) throw new DeliveryError('Fragment to‘lovining muddati tugagan', true);
+  const signed = await signPayment(invoice, wallet, validUntil);
+  // From here on the payment may have been sent, whatever happens to this process.
+  const saved = await recordSending(delivery, {
+    ...signed, seqno: wallet.seqno, validUntil, payTo: invoice.to, payNano: Number(invoice.amount), cost, confirm: invoice.confirm,
+  }, account?.quantity ?? null);
+  if (!saved) return; // Delivered by hand, refunded or taken over in the meantime.
+  step('prepared');
+  await send(signed.boc);
+  void report(delivery.orderId, invoice.confirm, signed.boc);
+  const { lowTon } = await getShopConfig();
+  const left = nano(wallet.balance - invoice.amount);
+  if (left < lowTon && nano(wallet.balance) >= lowTon) await announceLowWallet(left, wallet.address);
+}
+
+const accountPause = Math.min(tick, 1500);
+/** Gives a gift from the account's Stars. When they are not enough, they are bought first, at most once per order. */
+async function giveGift(delivery: Delivery) {
+  let account: GiftAccount | undefined;
+  try {
+    account = await openGiftAccount();
+    // Everything that can be refused is asked before any money moves.
+    const peer = await account.find(delivery.recipient);
+    const form = await account.form(peer, delivery.gift);
+    if (form.currency !== 'XTR' || form.stars !== delivery.quantity) throw new DeliveryError(`Sovg‘a narxi o‘zgargan: ${form.stars} ⭐`);
+    let balance = await account.balance();
+    for (let look = 0; delivery.bought && balance < delivery.quantity && look < 20; look += 1) { await wait(accountPause); balance = await account.balance(); }
+    if (balance < delivery.quantity) {
+      if (delivery.bought) throw new DeliveryError(`${delivery.bought} ⭐ sotib olindi, lekin sovg‘a akkaunti balansida ko‘rinmayapti`);
+      const missing = missingDeliverySettings(), short = delivery.quantity - balance;
+      if (missing.length) throw new DeliveryError(`Sovg‘a akkauntida ${short} ⭐ yetmaydi, Fragment esa ulanmagan`);
+      const { username } = await account.who();
+      if (!username) throw new DeliveryError('Stars olish uchun sovg‘a akkauntiga username qo‘ying');
+      return await buyStars(delivery, { username, quantity: Math.max(50, short) });
+    }
+    // The same person may have been given the same gift before: only a payment that is not in this list is ours.
+    const before = await account.payments(peer, delivery.gift);
+    step('gift prepared');
+    // From here on the gift may have been paid, whatever happens to this process.
+    if (await recordGift(delivery, form.id, before)) await payGift({ ...delivery, state: 'sending', stage: 'gift', formId: form.id, confirm: before, sentAt: now() }, account, peer, true);
+  } catch (error) {
+    throw explain(error);
+  } finally { await account?.close(); }
+}
+
+/** Pays the saved form. Telegram takes a form only once, so repeating it after a lost answer is safe. */
+async function payGift(delivery: Delivery, account: GiftAccount, peer: Awaited<ReturnType<GiftAccount['find']>>, first: boolean) {
+  try { await account.pay(delivery.formId, peer, delivery.gift); }
+  catch (error) {
+    if (!(error instanceof Refusal) || error.code === 420 || error.code >= 500) return; // Unknown: the same form is tried again.
+    if (error.text !== 'FORM_SUBMIT_DUPLICATE') {
+      const gave = await account.payments(peer, delivery.gift).catch(() => null);
+      if (!gave) return;
+      const before = delivery.confirm as string[];
+      if (!gave.some(id => !before.includes(id))) {
+        if (!first) return doubt(delivery, `Sovg‘a ketgan-ketmagani aniqlanmadi (${error.text})`);
+        const reason = explain(error).message, order = await failDelivery(delivery, reason);
+        return void (order && await announceDeliveryProblem(order, reason));
+      }
+    }
+  }
+  const result = await finishDelivery(delivery);
+  step('gift given');
+  console.info('Delivery steps:', steps.text.join(', '));
+  if (result) await announceDelivery(result.order, result.cashback);
+}
+
+async function settleGift(delivery: Delivery) {
+  let account: GiftAccount | undefined;
+  try {
+    account = await openGiftAccount();
+    await payGift(delivery, account, await account.find(delivery.recipient), false);
+  } catch (error) {
+    console.error('Gift check failed:', error instanceof Error ? error.message : error);
+    if (error instanceof DeliveryError || (error instanceof Refusal && error.code !== 420 && error.code < 500)) return doubt(delivery, `Sovg‘a ketgan-ketmagani aniqlanmadi. ${explain(error).message}`);
+  } finally { await account?.close(); }
+  // The queue must not wait for ever.
+  if (now() > delivery.sentAt + ticks(180)) await doubt(delivery, 'Sovg‘a ketgan-ketmagani aniqlanmadi: Telegram javob bermayapti');
+}
+
+/** What the admin sees before switching gifts to automatic. */
+export async function testGiftAccount() {
+  const missing = missingGiftSettings();
+  if (missing.length) throw new DeliveryError(`Render’da sozlanmagan: ${missing.join(', ')}`);
+  let account: GiftAccount | undefined;
+  try {
+    account = await openGiftAccount();
+    return { ...await account.who(), balance: await account.balance() };
+  } catch (error) { throw explain(error); } finally { await account?.close(); }
+}
+
 async function start(delivery: Delivery) {
   steps = { at: Date.now(), text: [] };
   try {
-    const { wallet, invoice, cost } = await quote(delivery.recipient, delivery.quantity);
-    if (cost > delivery.income) throw new DeliveryError(`Zarar bo‘ladi: tannarx ${cost} so‘m, tushum ${delivery.income} so‘m. Star narxini ko‘taring.`);
-    if (wallet.balance < invoice.amount + FEE) throw new DeliveryError(`Hamyonda pul yetmaydi: ${nano(wallet.balance).toFixed(2)} TON bor, ${nano(invoice.amount + FEE).toFixed(2)} TON kerak`);
-    const validUntil = Math.min(invoice.validUntil, now() + 90);
-    if (validUntil < now() + ticks(4)) throw new DeliveryError('Fragment to‘lovining muddati tugagan', true);
-    const signed = await signPayment(invoice, wallet, validUntil);
-    // From here on the payment may have been sent, whatever happens to this process.
-    const saved = await recordSending(delivery, {
-      ...signed, seqno: wallet.seqno, validUntil, payTo: invoice.to, payNano: Number(invoice.amount), cost, confirm: invoice.confirm,
-    });
-    if (!saved) return; // Delivered by hand, refunded or taken over in the meantime.
-    step('prepared');
-    await send(signed.boc);
-    void report(delivery.orderId, invoice.confirm, signed.boc);
-    const { lowTon } = await getShopConfig();
-    const left = nano(wallet.balance - invoice.amount);
-    if (left < lowTon && nano(wallet.balance) >= lowTon) await announceLowWallet(left, wallet.address);
+    await (delivery.kind === 'gift' ? giveGift(delivery) : buyStars(delivery));
   } catch (error) {
     const known = error instanceof DeliveryError;
     if (!known) console.error('Delivery failed:', error instanceof Error ? error.message : error);
@@ -88,7 +172,7 @@ async function start(delivery: Delivery) {
 
 async function doubt(delivery: Delivery, reason: string) {
   const order = await parkDelivery(delivery, reason);
-  if (order) await announceDeliveryDoubt(order, reason);
+  if (order) await announceDeliveryDoubt(order, reason, delivery.stage);
 }
 
 /** Finds out what became of a payment that was sent. Safe to run any number of times, in any process. True when Fragment can be asked right away. */
@@ -130,6 +214,11 @@ async function confirm(delivery: Delivery) {
   mode = state?.mode ?? 'new';
   if (state?.done) {
     mode = 'new';
+    if (delivery.stage === 'topup') {
+      step('Stars bought');
+      const funded = await markFunded(delivery);
+      return void (funded && await start(funded));
+    }
     const result = await finishDelivery(delivery);
     step('Stars given');
     console.info('Delivery steps:', steps.text.join(', '));
@@ -145,12 +234,12 @@ async function work() {
     const active = await getActiveDelivery();
     if (active) {
       let askNow = false;
-      try { if (active.state === 'sending') askNow = await settle(active); else await confirm(active); }
+      try { if (active.stage === 'gift') await settleGift(active); else if (active.state === 'sending') askNow = await settle(active); else await confirm(active); }
       catch (error) { console.error('Delivery check failed:', error instanceof Error ? error.message : error); }
-      if (!askNow) await wait(active.state === 'sending' ? chainPause : fragmentPause);
+      if (!askNow) await wait(active.stage === 'gift' ? tick : active.state === 'sending' ? chainPause : fragmentPause);
       continue;
     }
-    const next = await claimDelivery(missingDeliverySettings().length === 0);
+    const next = await claimDelivery({ stars: missingDeliverySettings().length === 0, gift: missingGiftSettings().length === 0 });
     if (!next) return;
     if (next === 'later') { await wait(tick); continue; }
     if ('off' in next) await announceDeliveryProblem(next.off, 'Avtomatik yuborish o‘chirilgan');

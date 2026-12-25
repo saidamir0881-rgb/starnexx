@@ -20,5 +20,7 @@ services:
         sync: false
       - key: HUMO_PAYMENT_CARD_NAME
         sync: false
+      - key: GIFT_ACCOUNT
+        sync: false
       - key: DATABASE_URL
         sync: false

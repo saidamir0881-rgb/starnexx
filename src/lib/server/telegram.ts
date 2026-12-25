@@ -73,17 +73,23 @@ export async function announcePaidOrder(order: Order) {
   // The queue delivers it and speaks up only when it cannot.
   if (order.delivery === 'queued') return void import('./delivery').then(({ runDeliveries }) => runDeliveries());
   if (order.kind === 'gift') return void await notifyAdmins(`🎁 Sovg‘a yuborish kerak\n\nKimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\n1. Profilni oching va “Sovg‘a yuborish”ni (Send a Gift) bosing.\n2. ${itemLabel(order)}ni tanlab, “Ismimni yashirish”ni (Hide My Name) yoqing.\n3. Yuborgandan keyingina “Yetkazildi”ni bosing.`,
-    [[{ text: `@${order.recipient} profilini ochish`, url: `https://t.me/${order.recipient}` }], delivered(order)]);
+    [openProfile(order), delivered(order)]);
   await notifyAdmins(`⭐ Yetkazish kerak\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\nStars yuborilgandan keyingina “Yetkazildi”ni bosing.`,
     [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/stars/buy' }], [{ text: '✅ Yetkazildi', callback_data: `done:${order.id}` }]]);
 }
 
 const delivered = (order: Order) => [{ text: '✅ Yetkazildi', callback_data: `done:${order.id}` }];
-export const announceDeliveryProblem = (order: Order, reason: string) =>
-  notifyAdmins(`⚠️ Avtomatik yuborilmadi, qo‘lda yuboring\n\nSabab: ${reason}\nPul hamyondan yechilmagan.\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}`,
+const openProfile = (order: Order) => [{ text: `@${order.recipient} profilini ochish`, url: `https://t.me/${order.recipient}` }];
+const giftLines = (order: Order) => `Kimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)\nBuyurtma: ${order.id}`;
+export const announceDeliveryProblem = (order: Order, reason: string) => order.kind === 'gift'
+  ? notifyAdmins(`⚠️ Sovg‘a avtomatik ketmadi, qo‘lda yuboring\n\nSabab: ${reason}\nSovg‘a uchun Stars yechilmagan.\n\n${giftLines(order)}`, [openProfile(order), delivered(order)])
+  : notifyAdmins(`⚠️ Avtomatik yuborilmadi, qo‘lda yuboring\n\nSabab: ${reason}\nPul hamyondan yechilmagan.\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}`,
     [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/stars/buy' }], delivered(order)]);
-export const announceDeliveryDoubt = (order: Order, reason: string) =>
-  notifyAdmins(`🛑 Avtomatik yuborish to‘xtatildi\n\n${reason}.\nQAYTA YUBORMANG: pul yechilgan bo‘lishi mumkin. Avval Fragment tarixidan tekshiring.\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}\n\nStars borgan bo‘lsa “Yetkazildi”ni bosing. Keyin admin panelda avtomatik yuborishni qayta yoqing.`,
+export const announceDeliveryDoubt = (order: Order, reason: string, stage: string | null) => order.kind === 'gift'
+  ? notifyAdmins(stage === 'gift'
+    ? `🛑 Sovg‘alarni avtomatik yuborish to‘xtatildi\n\n${reason}.\nQAYTA YUBORMANG: sovg‘a ketgan bo‘lishi mumkin. Avval sovg‘a akkauntida Sozlamalar → Stars tarixini tekshiring.\n\n${giftLines(order)}\n\nSovg‘a borgan bo‘lsa “Yetkazildi”ni bosing. Keyin admin panelda avtomatik yuborishni qayta yoqing.`
+    : `🛑 Avtomatik yuborish to‘xtatildi\n\nSovg‘a uchun Stars olinayotganda: ${reason}.\nPul yechilgan bo‘lishi mumkin, Fragment tarixini tekshiring. Sovg‘aning o‘zi hali ketmagan.\n\n${giftLines(order)}\n\nSovg‘ani qo‘lda yuborib “Yetkazildi”ni bosing. Keyin admin panelda avtomatik yuborishni qayta yoqing.`, [openProfile(order), delivered(order)])
+  : notifyAdmins(`🛑 Avtomatik yuborish to‘xtatildi\n\n${reason}.\nQAYTA YUBORMANG: pul yechilgan bo‘lishi mumkin. Avval Fragment tarixidan tekshiring.\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}\n\nStars borgan bo‘lsa “Yetkazildi”ni bosing. Keyin admin panelda avtomatik yuborishni qayta yoqing.`,
     [[{ text: 'Fragment tarixi', url: 'https://fragment.com/stars/history' }], delivered(order)]);
 export const announceGifts = (text: string) => notifyAdmins(text);
 export const announceLowWallet = (ton: number, address: string) =>

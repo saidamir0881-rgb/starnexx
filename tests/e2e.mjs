@@ -448,6 +448,70 @@ const tests = {
     assert.equal(sent.filter(m => m.body.chat_id === ADMIN && /sotuvga chiqdi/.test(m.body.text)).length, 2);
     await shop({ giftsOn: 0, autoDelivery: 0 });
   },
+  async 'gifts leave the account by themselves, and Stars are bought when they run out'() {
+    const { account } = world, id = 12395;
+    await me(id); await fund(id, 1_000_000);
+    const gift = async (name, unitPrice, recipient = 'receiver') => { const { order } = await call(id, '/api/orders', { kind: 'gift', gift: giftIds[name], method: 'balance', recipient, unitPrice }); assert.equal(order?.status, 'paid'); return order; };
+    const reach = async (order, state) => { let found; for (const end = Date.now() + 60_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) { found = (await me(id)).orders.find(o => o.id === order.id); if (found.delivery === state) return found; } assert.fail(`gift is ${found.delivery}, expected ${state}`); };
+    const why = async order => (await call(ADMIN, '/api/admin')).problems.find(p => p.id === order.id).error;
+    await shop({ giftsOn: 1, gift15: 3500, dailyStars: 100000 });
+    assert.equal((await gift('heart', 3500)).delivery, null); // By hand until it is switched on.
+    assert.equal((await call(id, '/api/admin', { action: 'test_gift' })).status, 403);
+    assert.deepEqual((await admin({ action: 'test_gift' })).test, { name: 'STARNEX', username: 'giftshop', balance: 0 });
+    await shop({ autoGift: 1 });
+    // Enough Stars: straight from the balance, with the sender's name hidden.
+    account.balance = 60;
+    const bought = world.payments.length;
+    let order = await gift('angel', 10000);
+    await reach(order, 'done');
+    assert.deepEqual([account.balance, account.given.length, account.given[0].hidden, account.given[0].stars, world.payments.length], [10, 1, true, 50, bought]);
+    assert.ok(await heard(id, 'Farishta ayiqcha', 'yuborildi')); assert.ok(!told(ADMIN, 'Sovg‘a yuborish kerak', order.id));
+    // Not enough: at least 50 Stars are bought for the account first, and the rest serves the next gift.
+    await reach(await gift('heart', 3500), 'done');
+    assert.deepEqual([paidFor(1), world.payments.at(-1).recipient, world.payments.length, account.balance, account.given.length], [50, 'giftshop', bought + 1, 45, 2]);
+    await Promise.all((await Promise.all([gift('heart', 3500), gift('heart', 3500), gift('cup', 20000)])).map(o => reach(o, 'done')));
+    // Which goes first is up to the queue, but every Star is accounted for and nothing is given twice.
+    const total = (list, key) => list.reduce((sum, item) => sum + item[key], 0);
+    assert.equal(account.given.length, 5);
+    assert.equal(60 + total(world.payments.slice(bought), 'quantity') - total(account.given, 'stars'), account.balance);
+    // Paid, but the answer is lost: the same form is repeated and Telegram takes it once.
+    account.balance = 500;
+    for (const trouble of ['lose-reply', 'expired']) {
+      const count = account.given.length; account.trouble = trouble;
+      await reach(await gift('rose', 5000), 'done'); account.trouble = null;
+      assert.equal(account.given.length, count + 1);
+    }
+    // A crash while Telegram does not answer.
+    account.trouble = 'down'; const count = account.given.length;
+    order = await gift('rose', 5000); await reach(order, 'sending');
+    assert.equal((await admin({ action: 'refund', id: order.id })).status, 409);
+    stopApp(); account.trouble = null; startApp(); await untilReady();
+    await reach(order, 'done'); assert.equal(account.given.length, count + 1);
+    // Refused before anything is paid: back to the admin, and nothing is bought.
+    account.balance = 0; const spent = world.payments.length;
+    for (const [refusal, reason] of [['USER_DISALLOWED_STARGIFTS', /yopib/], ['AUTH_KEY_UNREGISTERED', /uzilgan/]]) {
+      account.refuse = refusal; order = await gift('rose', 5000); await reach(order, 'failed');
+      assert.match(await why(order), reason); account.refuse = null;
+    }
+    assert.ok(await heard(ADMIN, 'Sovg‘a avtomatik ketmadi', order.id));
+    account.username = null; order = await gift('rose', 5000); await reach(order, 'failed'); assert.match(await why(order), /username/); account.username = 'giftshop';
+    await shop({ tonRate: 11000 }); order = await gift('angel', 10000); await reach(order, 'failed'); assert.match(await why(order), /Zarar/); await shop({ tonRate: 0 });
+    assert.equal(world.payments.length, spent);
+    // Bought Stars that do not show up are not bought twice.
+    account.arrives = false; order = await gift('rose', 5000); await reach(order, 'failed');
+    assert.match(await why(order), /ko‘rinmayapti/); assert.equal(world.payments.length, spent + 1);
+    account.arrives = true; account.balance = 50;
+    assert.equal((await admin({ action: 'deliver', id: order.id })).status, 200); await reach(order, 'done');
+    assert.equal(world.payments.length, spent + 1);
+    // Nobody knows whether it was paid: everything about gifts stops, and Stars orders go on.
+    account.balance = 100; account.trouble = 'vanish'; await shop({ autoDelivery: 1 });
+    order = await gift('rose', 5000); await reach(order, 'review'); account.trouble = null;
+    assert.ok(await heard(ADMIN, 'QAYTA YUBORMANG', order.id));
+    const { settings } = await call(ADMIN, '/api/admin'); assert.deepEqual([settings.autoGift, settings.autoDelivery], [0, 1]);
+    assert.equal((await admin({ action: 'deliver', id: order.id })).status, 409);
+    assert.equal((await gift('rose', 5000)).delivery, null);
+    await shop({ giftsOn: 0, autoDelivery: 0, dailyStars: 5000 });
+  },
   async 'sales are posted to the channel, which customers have to join'() {
     const posts = () => sent.filter(m => m.method === 'sendMessage' && m.body.chat_id === channel.id);
     const sell = async id => { const { order } = await stars(id, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); };
@@ -528,7 +592,8 @@ const tests = {
 let failed = 0;
 try {
   await untilReady();
-  for (const [name, test] of Object.entries(tests)) {
+  // ONLY=gifts runs just the tests with that word in their name.
+  for (const [name, test] of Object.entries(tests).filter(([name]) => name.includes(process.env.ONLY ?? ''))) {
     try { await test(); console.log(`ok   ${name}`); } catch (error) { failed += 1; console.log(`FAIL ${name}\n${error.stack}`); }
   }
   if (process.env.KEEP_OPEN) { await setChannel(ADMIN); console.log(`Open at ${base}\ncustomer: ${initData(1)}\nadmin: ${initData(ADMIN)}`); await new Promise(() => {}); }
