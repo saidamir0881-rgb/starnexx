@@ -109,7 +109,7 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Pr
   return transaction(async q => {
     const config = await readShop(q);
     const gift = input.kind === 'gift' ? findGift(input.gift) : undefined;
-    if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
+    if (input.kind === 'gift' && (!gift || gift.retired || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
     const unitPrice = gift ? config[`gift${gift.stars}`] : config.pricePerStar;
     if (input.kind === 'stars') {
       if (input.quantity < config.minStars || input.quantity > config.maxStars) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);

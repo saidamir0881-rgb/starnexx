@@ -396,21 +396,22 @@ const tests = {
     await me(12390); await fund(12390, 10000);
     const prices = async () => (await fetch(`${base}/api/config`)).json().then(config => config.gifts);
     assert.equal(await prices(), null);
-    assert.equal((await order('bear', 3000)).status, 409); // Not on sale until the admin switches it on.
+    assert.equal((await order('heart', 3000)).status, 409); // Not on sale until the admin switches it on.
     await shop({ giftsOn: 1, gift15: 3500, autoDelivery: 1 });
     assert.deepEqual(await prices(), { 15: 3500, 25: 5000, 50: 10000, 100: 20000 });
-    assert.equal((await order('bear', 3000)).status, 409);
+    assert.equal((await order('heart', 3000)).status, 409);
+    assert.equal((await order('bear', 3500)).status, 409); // Telegram no longer sells it.
     assert.equal((await order('dragon', 3500)).status, 409);
     assert.equal((await order('cup', 20000)).status, 409); // More than the balance.
     const paid = world.payments.length, stars = (await call(12390, '/api/leaderboard')).leaders;
-    const { order: bear } = await order('bear', 3500);
-    assert.equal(bear.status, 'paid'); assert.equal(bear.total, 3500);
-    assert.ok(told(ADMIN, 'Sovg‘a yuborish kerak', '@receiver', '🧸 Ayiqcha (15 ⭐)', bear.id));
+    const { order: heart } = await order('heart', 3500);
+    assert.equal(heart.status, 'paid'); assert.equal(heart.total, 3500);
+    assert.ok(told(ADMIN, 'Sovg‘a yuborish kerak', '@receiver', '💝 Yurakcha (15 ⭐)', heart.id));
     await new Promise(resolve => setTimeout(resolve, 1000));
     assert.equal(world.payments.length, paid); // Never bought on Fragment.
-    assert.equal((await admin({ action: 'deliver', id: bear.id })).status, 409);
-    assert.equal((await admin({ action: 'complete', id: bear.id })).status, 200);
-    assert.ok(told(12390, '🧸 Ayiqcha @receiver hisobiga yuborildi', 'Keshbek'));
+    assert.equal((await admin({ action: 'deliver', id: heart.id })).status, 409);
+    assert.equal((await admin({ action: 'complete', id: heart.id })).status, 200);
+    assert.ok(told(12390, '💝 Yurakcha @receiver hisobiga yuborildi', 'Keshbek'));
     assert.equal((await me(12390)).balance, 6535);
     assert.deepEqual((await call(12390, '/api/leaderboard')).leaders, stars);
     const { order: rose } = await order('rose', 5000);
