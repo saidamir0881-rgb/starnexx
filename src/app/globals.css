@@ -124,8 +124,8 @@
 .snow{position:fixed;inset:0;z-index:4;overflow:hidden;pointer-events:none}
 .snow i{position:absolute;top:-24px;color:#eaf6ff;font-style:normal;line-height:1;will-change:transform;animation:snowfall linear infinite}
 .snow.paused i{animation-play-state:paused}
-.greeting{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;border:0;background:radial-gradient(circle at 50% 38%,#12e0a040,#ffffff14 58%,#ffffff14);text-align:center;animation:greeting 3.8s ease both}
-.greeting-tree{font-size:86px;line-height:1.1;transform-origin:50% 90%;animation:tree 1s cubic-bezier(.2,1.5,.4,1) both,sway 3s 1s ease-in-out infinite}
+.greeting{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;border:0;background:radial-gradient(circle at 50% 38%,#12e0a040,#ffffff14 58%,#ffffff14);text-align:center;animation:greeting 4.6s ease both}
+.greeting-tree{width:150px;height:188px;overflow:visible;filter:drop-shadow(0 14px 30px #15133f90);transform-origin:50% 90%;animation:tree 1s cubic-bezier(.2,1.5,.4,1) both,sway 3s 1s ease-in-out infinite}
 .greeting-year{display:flex;gap:4px;font-size:64px;line-height:1.1;color:var(--gold);text-shadow:0 0 28px #ffb82e70}
 .greeting-year b{animation:star-pop .6s cubic-bezier(.2,1.4,.4,1) backwards}
 .greeting>strong{font-size:23px;animation:fade-up .5s .75s ease-out backwards}
@@ -313,3 +313,24 @@ html{background:#33337f}body{background:none;overflow-x:hidden}
 .skeleton-card{border-color:#ffffff1f;background:#ffffff1a}
 option{color:#fff;background:#3c3b8f}
 .avatar{box-shadow:0 0 0 3px #ffffff33}.preset-grid button.selected{border-color:var(--gold);background:#ffd2572e;color:#fff}input::placeholder{color:#b4b7e2;opacity:1}
+
+/* New Year: a wood on the horizon, a string of lights, the countdown and the fireworks */
+.forest{position:fixed;left:0;right:0;bottom:0;z-index:-1;width:100%;height:min(34vh,270px);pointer-events:none}
+.twinkle{animation:twinkle 2.6s ease-in-out infinite}@keyframes twinkle{50%{opacity:.25}}
+.garland{position:relative;height:26px;margin:-10px 0 6px;pointer-events:none}
+.garland svg{position:absolute;inset:0;width:100%;height:100%}
+.garland path{fill:none;stroke:#ffffff59;stroke-width:1.2;vector-effect:non-scaling-stroke}
+.garland i{position:absolute;width:7px;height:9px;margin-left:-3.5px;border-radius:50% 50% 50% 50%/40% 40% 60% 60%;background:currentColor;box-shadow:0 0 10px 1px currentColor;animation:twinkle 2.8s ease-in-out infinite}
+.countdown{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:46px;margin-bottom:12px;padding:6px 8px 6px 16px;border:1px solid #ffffff29;border-radius:18px;background:#ffffff17;color:#e8e9ff;font-size:13px;font-weight:600;text-align:left}
+.countdown>span:only-child{width:100%;text-align:center}
+.countdown>span>b{color:var(--gold)}
+.countdown-time{display:flex;gap:5px}
+.countdown-time>span{display:grid;justify-items:center;min-width:36px;padding:3px 4px;border-radius:11px;background:#1c1a5057;overflow:hidden}
+.countdown-time b{color:#fff;font-size:15px;line-height:1.2;font-variant-numeric:tabular-nums;animation:tick .3s ease-out}
+.countdown-time small{color:var(--muted);font-size:9px;line-height:1.2}
+@keyframes tick{from{transform:translateY(-9px);opacity:0}}
+.countdown:active{transform:scale(.985)}
+.fireworks{position:absolute;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none}
+.tier{transform-origin:60px 130px;animation:tier .6s cubic-bezier(.2,1.4,.4,1) backwards}@keyframes tier{from{transform:scale(0);opacity:0}}
+.top-star{transform-box:fill-box;transform-origin:center;filter:drop-shadow(0 0 8px #ffd257);animation:star-pop .6s .55s cubic-bezier(.2,1.5,.4,1) backwards}
+@media(max-width:360px){.countdown{padding-left:12px;font-size:12px}.countdown-time>span{min-width:32px}}

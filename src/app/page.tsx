@@ -7,7 +7,7 @@ import { itemLabel, orderLabel, type Gift } from './gifts';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
 import { supportName, supportUrl } from './support';
 import { Celebration, CountUp, PayTimer, useParties, type Credit } from './celebrate';
-import { NewYearGreeting, Snow, useFestive } from './festive';
+import { Forest, Garland, NewYearCountdown, NewYearGreeting, Snow, useFestive } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
 type Recipient = { username: string; status: 'found' | 'missing' | 'unknown'; name?: string; photo?: string | null };
@@ -66,10 +66,10 @@ export default function Home() {
   const [authError, setAuthError] = useState('');
 
   const { party, next } = useParties(account?.orders, account?.credits, identity?.telegramId);
-  const [greet, setGreet] = useState(true);
+  const [greet, setGreet] = useState(1);
   const [gain, setGain] = useState(0);
   // Money news matters more than the greeting, so it does not wait for it.
-  useEffect(() => { if (party) setGreet(false); }, [party]);
+  useEffect(() => { if (party) setGreet(0); }, [party]);
   const closeParty = useCallback(() => {
     next();
     setModal(current => current === 'pay' ? null : current);
@@ -211,10 +211,13 @@ export default function Home() {
   return <main className="app-shell">
     {snow && <Snow paused={modal !== null || party !== null}/>}
     {party && <Celebration key={party.id} party={party} star={<Stars size={64}/>} onClose={closeParty}/>}
-    {year && greet && <NewYearGreeting year={year} name={identity?.firstName ?? null}/>}
+    {year && <Forest/>}
+    {year && greet > 0 && <NewYearGreeting key={greet} year={year} name={identity?.firstName ?? null}/>}
     <header className="home-header"><button className="home-user" onClick={() => setModal('profile')} aria-label="Profil"><UserAvatar identity={identity}/><span className="welcome-copy"><span>{year ? '🎄 Yangi yilingiz bilan' : 'Xush kelibsiz'}</span><strong>{identity?.firstName || profileName}</strong></span></button><div className="top-actions">{account?.isAdmin && <a className="icon-button admin-shortcut" href="/admin" aria-label="Admin panel"><Menu size={18}/></a>}<button className={`icon-button snow-toggle${snow ? ' on' : ''}`} onClick={toggleSnow} aria-label="Qor rejimi" aria-pressed={snow}><Snowflake size={19}/></button><button className="icon-button" onClick={() => setModal('help')} aria-label="Yordam"><Headphones size={19}/></button></div></header>
+    {year && <Garland/>}
 
     {tab === 'Do\'kon' && <>
+      {year && <NewYearCountdown year={year} onShow={() => { if (!party) setGreet(count => count + 1); }}/>}
       {config && !config.paymentsReady && <div className="service-note warning"><Info size={17}/><span>Do‘kon hozircha buyurtma qabul qilmayapti.</span></div>}
       <section className={`balance-card${gain ? ' gained' : ''}`}><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span>{Boolean(config?.cashbackPercent) && <button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek {config?.cashbackPercent}% <ChevronRight size={15}/></button>}</div><div className="balance-bottom"><div className="balance-amount"><CountUp value={balance} hold={party !== null}/> <small>so'm</small>{gain > 0 && <span className="gain">+{money(gain)}</span>}</div><button className="primary-button" onClick={() => start('topup')}><Plus size={20}/> To‘ldirish</button></div></section>
       {hasPrizes && <button className="weekly-card" onClick={() => setTab('Reyting')}><span className="weekly-icon">🏆</span><div><strong>Haftalik bonus: {money(Math.max(...prizes))} gacha</strong><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Xarid qiling — reytingga kiring'}</span></div><ChevronRight className="weekly-arrow"/></button>}
