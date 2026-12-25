@@ -16,7 +16,7 @@ const sent = [];
 const gift = (id, emoji, star_count, more) => ({ id, star_count, sticker: { emoji, file_id: `file${id}` }, ...more });
 const giftIds = { heart: '5170145012310081615', bear: '5170233102089322756', angel: '5868290979907241513', cup: '5168043875654172773', rose: '5168103777563050263' };
 let catalog = [gift(giftIds.angel, '🧸', 50), gift(giftIds.heart, '💝', 15), gift(giftIds.cup, '🏆', 100), gift(giftIds.rose, '🌹', 25), gift('limited', '🐸', 50, { total_count: 1000 }), gift('premium', '👑', 50, { is_premium: true })];
-const channel = { id: -1001234567890, members: new Set(), down: false };
+const channel = { id: -1001234567890, members: new Set(), down: false, locked: true };
 let dropped = 0;
 const telegram = createServer((request, response) => {
   let raw = '';
@@ -27,6 +27,7 @@ const telegram = createServer((request, response) => {
     sent.push({ method, body });
     if (method === 'sendPhoto' && body.chat_id === 31) return response.end('{"ok":false,"description":"no picture"}');
     if (method === 'getChatMember' && channel.down) return response.end('{"ok":false,"description":"Internal Server Error"}');
+    if (method === 'setChatPhoto' && channel.locked) return response.end('{"ok":false,"description":"not enough rights"}');
     if (method === 'getAvailableGifts' && !catalog) return response.end('{"ok":false,"description":"down"}');
     const result = method === 'getAvailableGifts' ? { gifts: catalog } : method === 'getFile' ? { file_path: 'stickers/file_1.webp' } : method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
       : method === 'getChatMember' ? { status: channel.members.has(body.user_id) ? 'member' : 'left' } : method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
@@ -92,7 +93,7 @@ const buy = async (quantity = 50, recipient = 'receiver') => { const { order } =
 const told = (id, ...texts) => sent.some(m => m.body.chat_id === id && texts.every(text => m.body.text.includes(text)));
 // A message leaves just after the state it reports is saved.
 const heard = async (...what) => { for (let i = 0; i < 40 && !told(...what); i += 1) await new Promise(resolve => setTimeout(resolve, 50)); return told(...what); };
-const setChannel = (from, status = 'administrator') => hook({ my_chat_member: { chat: { id: channel.id, type: 'channel', title: 'Sotuvlar' }, from: { id: from }, date: now(), new_chat_member: { status, can_post_messages: status === 'administrator' } } });
+const setChannel = (from, status = 'administrator', more = {}) => hook({ my_chat_member: { chat: { id: channel.id, type: 'channel', title: 'Sotuvlar' }, from: { id: from }, date: now(), new_chat_member: { status, can_post_messages: status === 'administrator', ...more } } });
 const paidFor = last => world.payments.at(-last).quantity;
 async function settled(order, state) {
   let found;
@@ -112,7 +113,7 @@ const tests = {
     const last = id => sent.filter(m => m.body.chat_id === id).at(-1);
     await write(30, '/start');
     assert.equal(last(30).method, 'sendPhoto');
-    assert.match(last(30).body.photo, /\/bot\/welcome\.jpg$/);
+    assert.match(last(30).body.photo, /\/bot\/welcome\.jpg\?v=\d+$/);
     assert.match(last(30).body.caption, /Salom, Ali![^]*200 so‘m/);
     assert.ok(last(30).body.reply_markup.inline_keyboard[0][0].web_app.url);
     await write(31, 'salom');
@@ -126,7 +127,7 @@ const tests = {
     await call(30, `/api/orders/${order.id}`, { action: 'cancel' });
     await press(30, 'show:help'); assert.match(last(30).body.text, /To‘lov qildim/);
     await press(30, 'show:support'); assert.match(last(30).body.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/\w+$/);
-    for (const file of ['avatar', 'welcome']) assert.equal((await fetch(`${base}/bot/${file}.jpg`)).headers.get('content-type'), 'image/jpeg');
+    for (const file of ['avatar', 'welcome', 'channel']) assert.equal((await fetch(`${base}/bot/${file}.jpg`)).headers.get('content-type'), 'image/jpeg');
     if (databaseUrl) for (const method of ['setChatMenuButton', 'setMyCommands', 'setMyDescription', 'setMyShortDescription', 'setMyProfilePhoto']) assert.ok(sent.some(m => m.method === method), method);
   },
   async 'rejects forged and missing logins'() {
@@ -509,6 +510,16 @@ const tests = {
     assert.match(reports()[0].body.text, /Sotildi: 150 Stars\n🎁 Sovg‘alar: 1 ta\n👥 Xaridorlar: 3 kishi$/);
     await new Promise(resolve => setTimeout(resolve, 21_000)); // Its next look at the clock.
     assert.equal(reports().length, 1);
+    // The channel's picture waits for the right to change it, and the owner hears about that once.
+    const photos = () => sent.filter(m => m.method === 'setChatPhoto'), asked = () => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes('yangi logosi tayyor')).length;
+    const before = photos().length;
+    await setChannel(ADMIN); assert.equal(photos().length, before);
+    for (let i = 0; i < 2; i += 1) await setChannel(ADMIN, 'administrator', { can_change_info: true });
+    assert.deepEqual([photos().length - before, asked()], [2, 1]);
+    channel.locked = false;
+    for (let i = 0; i < 2; i += 1) await setChannel(ADMIN, 'administrator', { can_change_info: true });
+    assert.deepEqual([photos().length - before, asked()], [3, 1]);
+    assert.match(photos().at(-1).body.form, /name="chat_id"\r\n\r\n-1001234567890[^]*channel\.jpg/);
     await setChannel(OUTSIDER, 'left');
     assert.equal((await me(12382)).join, null);
   },

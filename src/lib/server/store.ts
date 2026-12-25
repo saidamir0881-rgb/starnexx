@@ -328,6 +328,11 @@ export const getBotProfile = () => transaction(async q => (await q<{ value: numb
 export const saveBotProfile = (version: number) => transaction(async q => { await q(`insert into starnex.settings(name, value, updated_by) values ('botProfile', $1, 0)
   on conflict (name) do update set value = excluded.value, updated_at = now()`, [version]); });
 
+/** Which version of the channel's picture has been set; negative when Telegram refused it. */
+export const getChannelPhoto = () => transaction(async q => (await q<{ value: number }>("select value from starnex.settings where name = 'channelPhoto'"))[0]?.value ?? 0);
+export const saveChannelPhoto = (version: number) => transaction(async q => { await q(`insert into starnex.settings(name, value, updated_by) values ('channelPhoto', $1, 0)
+  on conflict (name) do update set value = excluded.value, updated_at = now()`, [version]); });
+
 /** The Telegram channel where sales are posted, 0 when there is none. */
 export const getChannelId = () => transaction(async q => (await q<{ value: number }>(`select value from starnex.settings where name = 'channelId'`))[0]?.value ?? 0);
 export const saveChannelId = (id: number) => transaction(async q => { await q(`insert into starnex.settings(name, value, updated_by) values ('channelId', $1, 0)

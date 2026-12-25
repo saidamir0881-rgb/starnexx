@@ -1,13 +1,15 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { getConfig } from './config';
-import { claimPost, getChannelId, getShopConfig, releasePost, saleNumber, saveChannelId, unpostedSales, type Order } from './store';
-import { telegramCall } from './telegram';
+import { claimPost, getChannelId, getChannelPhoto, getShopConfig, releasePost, saleNumber, saveChannelId, saveChannelPhoto, unpostedSales, type Order } from './store';
+import { telegramCall, telegramUpload } from './telegram';
 
 /** The shop's Telegram channel. It is connected by making the bot its admin; every sale is posted there. */
 export type Channel = { id: number; title: string; url: string | null };
 export type MemberUpdate = {
   chat: { id: number; type: string; title?: string };
   from: { id: number };
-  new_chat_member: { status: string; can_post_messages?: boolean };
+  new_chat_member: { status: string; can_post_messages?: boolean; can_change_info?: boolean };
 };
 
 export const failed = (what: string) => (error: unknown) => { console.error(`${what}:`, error instanceof Error ? error.message : error); return null; };
@@ -20,6 +22,30 @@ export async function getChannel(): Promise<Channel | null> {
   const chat = await telegramCall<{ title?: string; username?: string; invite_link?: string }>('getChat', { chat_id: id });
   known = { channel: { id, title: chat.title || 'Kanal', url: chat.username ? `https://t.me/${chat.username}` : chat.invite_link ?? null }, at: Date.now() };
   return known.channel;
+}
+
+export const picture = async (name: string) => new Blob([new Uint8Array(await readFile(join(process.cwd(), `public/bot/${name}.jpg`)))], { type: 'image/jpeg' });
+
+/** Raise this to publish a changed channel picture. Between versions the owner's own picture is left alone. */
+const PHOTO = 1;
+/** Needs the bot's right to change the channel's info. Without it the owner is told once, and it is done when the right is given. */
+export async function setChannelPhoto() {
+  try {
+    const id = await getChannelId(), done = await getChannelPhoto(); // Negative: refused, and the owner knows.
+    if (!id || done === PHOTO) return;
+    const form = new FormData();
+    form.set('chat_id', String(id));
+    form.set('photo', await picture('channel'), 'channel.jpg');
+    try {
+      await telegramUpload('setChatPhoto', form);
+      await saveChannelPhoto(PHOTO);
+    } catch (error) {
+      failed('Could not set the channel picture')(error);
+      if (done === -PHOTO) return;
+      await telegramCall('sendMessage', { chat_id: getConfig().adminIds[0], text: '🖼 Kanalning yangi logosi tayyor, lekin botda uni qo‘yish huquqi yo‘q.\n\nKanal → Administratorlar → bot → “Kanal ma’lumotlarini o‘zgartirish”ni yoqing. Logo shu zahoti o‘zi qo‘yiladi.' });
+      await saveChannelPhoto(-PHOTO);
+    }
+  } catch (error) { failed('Could not check the channel picture')(error); }
 }
 
 /** Anyone can add the bot to a channel, so only a shop admin's channel counts. */
@@ -35,7 +61,7 @@ export async function handleChannelMember({ chat, from, new_chat_member: bot }: 
     await tell(`📢 Bot “${chat.title}” kanalidan chiqarildi. Sotuvlar chiqmaydi, majburiy obuna ham to‘xtadi.`);
   } else if (adminIds.includes(from.id)) {
     if (!bot.can_post_messages) return void await tell(`⚠️ “${chat.title}” kanalida botga xabar joylash huquqini bering.`);
-    if (chat.id === current) return;
+    if (chat.id === current) return void (bot.can_change_info && await setChannelPhoto());
     await saveChannelId(chat.id);
     await tell(`✅ “${chat.title}” kanali ulandi.\n\nHar bir sotuv kanalga chiqadi, xarid uchun kanalga obuna majburiy. Ikkalasini admin panel → Sozlamalarda o‘chirish mumkin.`);
     void postMissedSales();
