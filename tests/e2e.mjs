@@ -42,7 +42,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'starnex-test-'));
 const launch = () => spawn(process.execPath, ['node_modules/next/dist/bin/next', databaseUrl ? 'start' : 'dev', '-p', String(PORT)], {
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, DATABASE_URL: databaseUrl, STARNEX_DATA_DIR: dataDir, TELEGRAM_API_URL: `http://localhost:${telegram.address().port}`, TELEGRAM_BOT_TOKEN: TOKEN,
-    TELEGRAM_WEBHOOK_SECRET: SECRET, TELEGRAM_WEB_APP_URL: 'https://example.test', ADMIN_TELEGRAM_IDS: String(ADMIN), HUMO_PAYMENT_CARD: '9860 0000 0000 0000',
+    TELEGRAM_WEBHOOK_SECRET: SECRET, TELEGRAM_WEB_APP_URL: 'https://example.test', TELEGRAM_OPEN_URL: 'https://wait.example.test', ADMIN_TELEGRAM_IDS: String(ADMIN), HUMO_PAYMENT_CARD: '9860 0000 0000 0000',
     PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', GIFT_CHECK_MS: '400', ...worldEnv },
 });
 let log = '', app;
@@ -304,6 +304,7 @@ const tests = {
     assert.equal((await call(8, '/api/admin', { action: 'settings', values: { pricePerStar: 1 } })).status, 403);
     assert.equal((await save({ pricePerStar: 100, cashbackPercent: 2 })).status, 200);
     assert.equal((await call(8, '/api/config')).pricePerStar, 100);
+    assert.equal((await call(8, '/api/config')).waitingPage, 'https://wait.example.test');
     const buy = unitPrice => call(8, '/api/orders', { kind: 'stars', method: 'balance', recipient: 'receiver', quantity: 50, unitPrice });
     assert.equal((await buy(200)).status, 409);
     assert.equal((await me(8)).balance, 10000);
@@ -342,7 +343,7 @@ const tests = {
     assert.ok(await heard(ADMIN, 'Yetkazish kerak', order.id));
     assert.equal((await admin({ action: 'deliver', id: order.id })).status, 409);
     const { test } = await admin({ action: 'test_delivery' });
-    assert.deepEqual([test.quantity, test.ton, test.balance, test.address], [50, 1, 100, walletAddress]);
+    assert.deepEqual([test.quantity, test.ton, test.balance, test.stars, test.address], [50, 1, 100, 4997, walletAddress]); // 0.05 TON stays for fees
     assert.equal(world.sends, 0);
     assert.equal((await call(20, '/api/admin', { action: 'test_delivery' })).status, 403);
     await shop({ autoDelivery: 1, dailyStars: 5000 });

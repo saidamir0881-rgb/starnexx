@@ -30,7 +30,7 @@ type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; paymentsReady: boolean };
+type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; waitingPage: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
 
 const cleanUsername = (value: string) => value.replace(/^(https?:\/\/)?t\.me\//, '').replace(/[^a-zA-Z0-9_]/g, '');
@@ -97,6 +97,10 @@ export default function Home() {
 
   useEffect(() => {
     void loadConfig();
+    try {
+      if (new URLSearchParams(window.location.search).has('waited')) sessionStorage.setItem('waited', '1');
+      if (sessionStorage.getItem('left')) { sessionStorage.removeItem('left'); setGreet(0); } // Back from a chat, greeted already.
+    } catch { /* storage may be blocked */ }
     const webApp = window.Telegram?.WebApp;
     if (!webApp?.initData) { setAuthError('Telegram botidan oching'); return; }
     webApp.ready?.(); webApp.expand?.();
@@ -199,12 +203,19 @@ export default function Home() {
   const openLink = (url: string) => {
     const webApp = window.Telegram?.WebApp;
     if (!webApp?.openTelegramLink || !webApp.initData) { window.open(url, '_blank', 'noopener'); return; }
-    // On phones Telegram obeys only the address it opened first, the waiting page in splash/, and ignores the shop's
-    // commands. An ordinary link to t.me works from any address.
-    if (/^(ios|android)/.test(webApp.platform ?? '')) { window.location.href = url; return; }
+    const phone = /^(ios|android)/.test(webApp.platform ?? '');
+    // Telegram obeys only the address it opened first. After the waiting page in splash/ the shop's own commands are
+    // ignored, on computers too, so that page gives them for the shop and comes back. In a browser's frame they work.
+    let waited = false;
+    try { waited = sessionStorage.getItem('waited') === '1'; if (waited) sessionStorage.setItem('left', '1'); } catch { /* storage may be blocked */ }
+    if (config?.waitingPage && waited && window.parent === window) {
+      const { pathname, search } = new URL(url);
+      window.location.href = `${config.waitingPage}?${new URLSearchParams({ tg: pathname + search, ...(phone ? {} : { close: '1' }) })}`;
+      return;
+    }
     webApp.openTelegramLink(url);
     // On a computer the chat opens behind this window, so the window has to go or nothing seems to happen.
-    window.setTimeout(() => webApp.close?.(), 500);
+    if (!phone) window.setTimeout(() => webApp.close?.(), 500);
   };
   const openChannel = (url: string) => { openLink(url); void api('/api/join', {}).catch(() => {}); };
   const openSupport = (orderId?: string) => openLink(supportUrl(orderId));

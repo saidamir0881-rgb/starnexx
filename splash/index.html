@@ -35,7 +35,9 @@ a{display:inline-block;padding:13px 24px;border-radius:16px;background:#ffb82e;c
 <script>
 // Shown while the shop's server wakes up. Telegram's login data is in the hash, so it goes only to this one address.
 const shop = 'https://starnexx-ym2k.onrender.com';
-const target = shop + '/' + location.search + location.hash;
+const query = new URLSearchParams(location.search), chat = query.get('tg');
+query.set('waited', '1'); // Tells the shop to give Telegram's commands through this page.
+const target = shop + '/?' + query + location.hash;
 const started = Date.now(), text = document.getElementById('text'), open = document.getElementById('open');
 open.href = target;
 // Phones take these commands only from the page Telegram opened first, so the shop cannot give them itself.
@@ -49,7 +51,20 @@ for (let i = 0; i < 16; i += 1) {
   flake.style.cssText = `left:${Math.random() * 100}%;font-size:${8 + Math.random() * 10}px;opacity:${.2 + Math.random() * .5};animation-duration:${7 + Math.random() * 8}s;animation-delay:${-Math.random() * 15}s`;
   document.getElementById('snow').append(flake);
 }
-(async () => {
+/** The shop sends its links to chats here, because Telegram obeys only this address. Then it goes back to the shop. */
+function openChat(path) {
+  const link = 'https://t.me' + path;
+  text.textContent = 'Telegram ochilmoqda…';
+  open.href = link; open.textContent = 'Telegramda ochish';
+  if (!window.TelegramWebviewProxy) return location.replace(link);
+  const tell = (name, data) => window.TelegramWebviewProxy.postEvent(name, JSON.stringify(data));
+  tell('web_app_open_tg_link', { path_full: path });
+  // On a computer the chat opens behind this window.
+  if (query.has('close')) setTimeout(() => tell('web_app_close', {}), 500);
+  setTimeout(() => { open.hidden = false; history.back(); }, 1500);
+}
+if (/^\/[\w+]/.test(chat || '')) openChat(chat);
+else (async () => {
   for (;;) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
     // Only the shop itself answers this way: the hosting's own waiting page never counts as ready.

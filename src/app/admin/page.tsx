@@ -7,7 +7,7 @@ import { giftSizes, orderLabel, type Gift } from '../gifts';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
 type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; autoGift: number; giftsOn: number; gift15: number; gift25: number; gift50: number; gift100: number };
-type DeliveryTest = { address: string; balance: number; rate: number; quantity: number; ton: number; cost: number; price: number };
+type DeliveryTest = { address: string; balance: number; stars: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
   orders: AdminOrder[];
@@ -147,7 +147,7 @@ function AutoDelivery({ data, say, onChanged }: { data: Overview; say: Say; onCh
     <div className="config-row"><div><strong className={on ? 'auto-on' : ''}><Bot size={16}/> {on ? 'Yoqilgan' : 'O‘chirilgan'}</strong><span>{data.missingDelivery.length ? `Render’ga kiriting: ${data.missingDelivery.join(', ')}` : `Bugun ${data.starsToday.toLocaleString('ru-RU')} ⭐ yuborildi`}</span></div>
       <Confirm key={String(on)} className={`admin-action${on ? '' : ' complete'}`} disabled={busy || (!on && data.missingDelivery.length > 0)} label={on ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>
     <div className="config-row"><div><strong>Ulanishni tekshirish</strong><span>Pul sarflanmaydi</span></div><button className="admin-action" disabled={busy || data.missingDelivery.length > 0} onClick={check}>{busy ? 'Kuting…' : 'Tekshirish'}</button></div>
-    {test && <div className="delivery-test"><p>✅ Fragment va hamyon ishlayapti</p><p>Hamyonda <b>{test.balance.toFixed(2)} TON</b></p><code>{test.address}</code>
+    {test && <div className="delivery-test"><p>✅ Fragment va hamyon ishlayapti</p><p>Hamyonda <b>{test.balance.toFixed(2)} TON</b> ≈ <b>{test.stars.toLocaleString('ru-RU')} ⭐</b>{test.stars < test.quantity && ' — bitta buyurtmaga ham yetmaydi, to‘ldiring'}</p><code>{test.address}</code>
       <p>{test.quantity} ⭐ tannarxi {test.ton.toFixed(3)} TON ≈ {money(test.cost)}, sotuv narxi {money(test.price)}. Keshbekkacha foyda: <b className={test.price > test.cost ? 'in' : 'out'}>{money(test.price - test.cost)}</b></p></div>}
   </SettingsForm>;
 }

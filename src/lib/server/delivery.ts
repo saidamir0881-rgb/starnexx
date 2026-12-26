@@ -33,7 +33,10 @@ export async function testDelivery(username: string) {
   const { pricePerStar, minStars } = await getShopConfig();
   const quantity = Math.max(50, minStars);
   const { wallet, rate, invoice, cost } = await quote(username, quantity);
-  return { address: wallet.address, balance: nano(wallet.balance), rate: Math.round(rate), quantity, ton: nano(invoice.amount), cost, price: quantity * pricePerStar };
+  // What the wallet can still buy at Fragment's price of this moment.
+  const spendable = wallet.balance > FEE ? wallet.balance - FEE : 0n;
+  const stars = Number((spendable * BigInt(quantity)) / invoice.amount);
+  return { address: wallet.address, balance: nano(wallet.balance), stars, rate: Math.round(rate), quantity, ton: nano(invoice.amount), cost, price: quantity * pricePerStar };
 }
 
 /** How long each step of the running delivery took, for the server's log. */
