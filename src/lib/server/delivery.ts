@@ -1,5 +1,5 @@
 import { DeliveryError } from './delivery-error';
-import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, type Invoice } from './fragment';
+import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, warmFragment, type Invoice } from './fragment';
 import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccount } from './gift-account';
 import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
 import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet } from './telegram';
@@ -11,8 +11,8 @@ import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, w
  * The chain accepts it once. An order returns to manual delivery only when it is certain that no money left.
  */
 const tick = Number(process.env.DELIVERY_TICK_MS) || 5000;
-/** Pauses between looks: at the chain, where toncenter allows about one request per second, and at Fragment. */
-const chainPause = Math.min(tick, 900), fragmentPause = Math.min(tick, 600);
+/** Pauses between looks at the chain (ton.ts keeps to what toncenter allows) and at Fragment. */
+const chainPause = Math.min(tick, 250), fragmentPause = Math.min(tick, 400);
 const ticks = (count: number) => (count * tick) / 1000; // in seconds
 const FEE = 50_000_000n; // 0.05 TON kept for network fees
 const nano = (amount: bigint) => Number(amount) / 1e9;
@@ -22,8 +22,7 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const missingDeliverySettings = () => [...missingWalletSettings(), ...missingFragmentSettings()];
 
 async function quote(username: string, quantity: number) {
-  const { tonRate } = await getShopConfig();
-  const [wallet, rate, invoice] = await Promise.all([walletState(), tonPrice(tonRate), walletAddress().then(address => createInvoice(username, quantity, address))]);
+  const [wallet, rate, invoice] = await Promise.all([walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate)), walletAddress().then(address => createInvoice(username, quantity, address))]);
   return { wallet, rate, invoice, cost: Math.ceil(nano(invoice.amount + FEE / 5n) * rate) };
 }
 
@@ -76,8 +75,12 @@ async function buyStars(delivery: Delivery, account?: { username: string; quanti
   step('prepared');
   await send(signed.boc);
   void report(delivery.orderId, invoice.confirm, signed.boc);
+  void warnLowWallet(wallet, invoice.amount).catch(error => console.error('Low wallet check failed:', error instanceof Error ? error.message : error));
+}
+
+async function warnLowWallet(wallet: { address: string; balance: bigint }, spent: bigint) {
   const { lowTon } = await getShopConfig();
-  const left = nano(wallet.balance - invoice.amount);
+  const left = nano(wallet.balance - spent);
   if (left < lowTon && nano(wallet.balance) >= lowTon) await announceLowWallet(left, wallet.address);
 }
 
@@ -253,6 +256,15 @@ export function runDeliveries() {
   shared.starnexDelivery ??= work()
     .catch(error => console.error('Delivery queue failed:', error instanceof Error ? error.message : error))
     .finally(() => { shared.starnexDelivery = undefined; });
+}
+
+/** Gets ready while the buyer is still paying: no money moves and nothing is ordered. */
+export function prepareDelivery(username?: string) {
+  if (shared.starnexDelivery || missingDeliverySettings().length) return;
+  void (async () => {
+    const shop = await getShopConfig();
+    if (shop.autoDelivery) await Promise.all([warmFragment(username), tonPrice(shop.tonRate), walletAddress()]);
+  })().catch(error => console.error('Could not prepare a delivery:', error instanceof Error ? error.message : error));
 }
 
 async function checkFragment() {

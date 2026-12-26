@@ -48,15 +48,24 @@ function openWallet(): Promise<Wallet> {
   return opened.wallet;
 }
 
+/** Toncenter allows one request per second without a key and ten with one. A refused request costs more time than keeping the pace. */
+let nextCall = 0;
+async function keepPace() {
+  const gap = process.env.TONCENTER_URL ? 0 : env().apiKey ? 120 : 1250;
+  const at = Math.max(Date.now(), nextCall);
+  nextCall = at + gap;
+  if (at > Date.now()) await new Promise(resolve => setTimeout(resolve, at - Date.now()));
+}
+
 async function call<T>(method: string, params: Record<string, unknown>, post = false): Promise<T> {
   const { api, apiKey } = env();
   const query = post ? '' : `?${new URLSearchParams(params as Record<string, string>)}`;
   for (let attempt = 1; ; attempt += 1) {
+    await keepPace();
     const response = await fetch(`${api}/${method}${query}`, {
       method: post ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(apiKey && { 'x-api-key': apiKey }) },
       body: post ? JSON.stringify(params) : undefined, signal: AbortSignal.timeout(15_000), cache: 'no-store',
     }).catch(() => { throw new DeliveryError('TON tarmog‘iga ulanib bo‘lmadi', true); });
-    // Without an API key toncenter allows about one request per second.
     if (response.status === 429 && attempt < 4) { await new Promise(resolve => setTimeout(resolve, 1200 * attempt)); continue; }
     const data = await response.json().catch(() => null) as { ok?: boolean; result?: T } | null;
     if (!response.ok || !data?.ok || data.result === undefined) throw new DeliveryError(`TON tarmog‘i javob bermadi (${method}, ${response.status})`, true);
@@ -66,12 +75,26 @@ async function call<T>(method: string, params: Record<string, unknown>, post = f
 
 export const walletAddress = async () => (await openWallet()).contract.address.toString({ bounceable: false });
 
+/** The payment counter as the wallet contract stores it, so that one request tells both it and the balance. Null when the data looks unfamiliar. */
+function readSeqno(contract: Wallet['contract'], data: string | undefined) {
+  try {
+    const slice = Cell.fromBase64(data!).beginParse();
+    if (contract instanceof WalletContractV5R1) slice.skip(1); // Whether signatures are allowed.
+    const seqno = slice.loadUint(32);
+    slice.skip(32); // The wallet id.
+    return slice.loadBuffer(32).equals(contract.publicKey) ? seqno : null;
+  } catch { return null; }
+}
+
 /** `readAt` is the chain time of the answer: it proves that an expired payment can no longer land. */
 export async function walletState() {
+  const { contract } = await openWallet();
   const address = await walletAddress();
-  const info = await call<{ balance: string | number; state: string; sync_utime: number }>('getAddressInformation', { address });
+  const info = await call<{ balance: string | number; state: string; sync_utime: number; data?: string }>('getAddressInformation', { address });
   let seqno = 0;
-  if (info.state === 'active') {
+  const stored = info.state === 'active' ? readSeqno(contract, info.data) : null;
+  if (stored !== null) seqno = stored;
+  else if (info.state === 'active') {
     const answer = await call<{ exit_code: number; stack: [string, string][] }>('runGetMethod', { address, method: 'seqno', stack: [] }, true);
     seqno = answer.exit_code === 0 ? Number(answer.stack?.[0]?.[1]) : NaN;
     if (!Number.isSafeInteger(seqno)) throw new DeliveryError('Hamyon holatini o‘qib bo‘lmadi', true);

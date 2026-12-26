@@ -7,7 +7,7 @@ export const missingFragmentSettings = () => [cookieNames.stel_token, cookieName
 
 const site = () => (process.env.FRAGMENT_URL || 'https://fragment.com').replace(/\/$/, '');
 const agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
-let apiHash = '';
+let apiHash = '', hashAt = 0;
 /** The page hands out this cookie, and its API hash works only together with it. */
 let session = '';
 const cookies = () => [...Object.entries(cookieNames).map(([name, key]) => `${name}=${process.env[key]?.trim().replace(/[;\r\n]/g, '')}`), session].filter(Boolean).join('; ');
@@ -27,6 +27,7 @@ async function readHash() {
   const hash = page.match(/\/api\?hash=([a-f0-9]+)/)?.[1];
   if (!hash) throw new DeliveryError('Fragment sahifasi o‘zgargan, avtomatik yuborib bo‘lmaydi');
   if (!/"logged_in"\s*:\s*true/.test(page)) throw new DeliveryError('Fragment’dan chiqib ketilgan. Qayta kirib, cookie’larni yangilang.');
+  hashAt = Date.now();
   return hash;
 }
 
@@ -57,13 +58,31 @@ function check(answer: Answer) {
 
 export type Invoice = Payment & { validUntil: number; confirm: { method: string; params: Record<string, string> } | null };
 
+/** Fragment's own ids of recent buyers. */
+const found = new Map<string, { id: string; until: number }>();
+async function findBuyer(username: string) {
+  const key = username.toLowerCase(), saved = found.get(key);
+  if (saved && saved.until > Date.now()) return saved.id;
+  const search = await call('searchStarsRecipient', { query: username, quantity: '' });
+  const id = (search.found as { recipient?: string } | undefined)?.recipient;
+  if (!id) { check(search); throw new DeliveryError(`@${username} Fragment’da topilmadi`); }
+  if (found.size > 500) found.clear();
+  found.set(key, { id, until: Date.now() + 10 * 60_000 });
+  return id;
+}
+
+/** Does the slow first steps while the buyer is still paying. */
+export async function warmFragment(username?: string) {
+  if (!apiHash || Date.now() - hashAt > 10 * 60_000) await checkLogin();
+  if (username) await findBuyer(username);
+}
+
 /** Asks Fragment for a payment and checks every part of it. No money moves here. */
 export async function createInvoice(username: string, quantity: number, walletAddress: string): Promise<Invoice> {
-  const search = await call('searchStarsRecipient', { query: username, quantity: '' });
-  const recipient = (search.found as { recipient?: string } | undefined)?.recipient;
-  if (!recipient) { check(search); throw new DeliveryError(`@${username} Fragment’da topilmadi`); }
-
-  const started = await call('initBuyStarsRequest', { recipient, quantity: String(quantity), payment_method: 'ton' });
+  const known = found.has(username.toLowerCase());
+  const begin = async () => call('initBuyStarsRequest', { recipient: await findBuyer(username), quantity: String(quantity), payment_method: 'ton' });
+  let started = await begin();
+  if (known && started.error) { found.delete(username.toLowerCase()); started = await begin(); } // The remembered id may be out of date.
   if (started.need_ton) throw new DeliveryError('Fragment’ga TON hamyon ulanmagan');
   check(started);
   if (!started.req_id) throw new DeliveryError('Fragment buyurtma ochmadi', true);

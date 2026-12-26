@@ -108,8 +108,11 @@ function telegramAccount(request) {
   refuse(400, 'METHOD_INVALID');
 }
 
+const publicKey = Buffer.from('7952e94118f34607c75e23258dd9220d66ccac5a3ee074125c25068e8107bfbf', 'hex');
+const walletData = () => beginCell().storeUint(1, 1).storeUint(world.seqno, 32).storeUint(0, 32).storeBuffer(publicKey).storeBit(0).endCell().toBoc().toString('base64');
+
 function ton(method, body) {
-  if (method === 'getAddressInformation') return { balance: String(world.balance), state: 'active', sync_utime: Math.floor(Date.now() / 1000) };
+  if (method === 'getAddressInformation') return { balance: String(world.balance), state: 'active', sync_utime: Math.floor(Date.now() / 1000), data: walletData() };
   if (method === 'runGetMethod') return { exit_code: 0, stack: [['num', `0x${world.seqno.toString(16)}`]] };
   if (method === 'getTransactions') return world.transactions.map(entry => ({ data: serialize(entry) }));
   if (method === 'sendBoc') {

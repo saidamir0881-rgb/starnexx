@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { channelToJoin } from '@/lib/server/channel';
 import { getConfig, missingSettings } from '@/lib/server/config';
+import { prepareDelivery } from '@/lib/server/delivery';
 import { refreshGifts } from '@/lib/server/gift-list';
 import { requireUser, respond } from '@/lib/server/http';
 import { findRecipient } from '@/lib/server/recipient';
@@ -24,6 +25,7 @@ export function POST(request: Request) {
     await ensureTelegramWebhook(config);
     const order = await createOrder(user, input.data);
     if (order.status === 'paid') await announcePaidOrder(order);
+    else if (order.kind === 'stars') prepareDelivery(order.recipient);
     return { order };
   }, 201);
 }

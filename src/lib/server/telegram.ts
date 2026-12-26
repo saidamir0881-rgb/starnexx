@@ -103,8 +103,8 @@ export const announceFragmentLogin = (problem: string | null) => notifyAdmins(pr
 
 export async function announceConfirmedPayment(order: Order) {
   if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.`);
-  await notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${itemLabel(order)} tez orada yuboriladi.`);
-  await announcePaidOrder(order);
+  // The delivery does not wait for this message.
+  await Promise.all([announcePaidOrder(order), notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${itemLabel(order)} tez orada yuboriladi.`)]);
 }
 
 export async function announceClaim(order: Order) {
