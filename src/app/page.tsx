@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, Clock3, Copy, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Snowflake, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
@@ -174,9 +174,14 @@ export default function Home() {
     setBusy(true);
     try { await work(); } catch (error) { flash(error instanceof Error ? error.message : 'Xatolik yuz berdi.'); } finally { setBusy(false); }
   };
-  const submit = (body: unknown) => run(async () => {
-    const { order } = await api<{ order: Order }>('/api/orders', body).catch(error => { void loadConfig(); void refresh(); throw error; });
-    setAccount(current => current && { ...current, orders: [order, ...current.orders] });
+  // The same order pressed again after a lost answer carries the same id, so it cannot be paid twice.
+  const attempt = useRef<{ key: string; id?: string } | null>(null);
+  const submit = (body: object) => run(async () => {
+    const key = JSON.stringify(body);
+    if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID?.() };
+    const { order } = await api<{ order: Order }>('/api/orders', { ...body, requestId: attempt.current.id }).catch(error => { void loadConfig(); void refresh(); throw error; });
+    attempt.current = null;
+    setAccount(current => current && { ...current, orders: [order, ...current.orders.filter(other => other.id !== order.id)] });
     setPayOrderId(order.id); setModal('pay');
     void refresh();
   });
@@ -185,6 +190,7 @@ export default function Home() {
     await refresh();
     if (action === 'cancel') setModal(null);
     if (action === 'cancel') return flash('Buyurtma bekor qilindi.');
+    if (chat === '') return flash('Telegramda bot chatini ochib, chekni o‘sha yerga yuboring.');
     if (!chat) return;
     flash('Endi to‘lov chekini botga yuboring.');
     window.setTimeout(() => openLink(chat), 900);

@@ -14,6 +14,7 @@ type TelegramMessage = {
   caption?: string;
   photo?: TelegramFile[];
   document?: TelegramFile;
+  video?: TelegramFile;
   chat: { id: number; type?: string };
   from?: TelegramUser;
   forward_origin?: { type: string; date: number; sender_user?: TelegramUser };
@@ -129,7 +130,7 @@ export const announceRejection = (order: Order) =>
 /** A picture proves nothing by itself, so the admin compares it with the money that really came. */
 async function handleCheck(message: TelegramMessage, user: TelegramUser, file: TelegramFile, method: 'sendPhoto' | 'sendDocument') {
   const result = await attachCheck(user.id, file.file_unique_id);
-  if (result === 'none') return notify(user.id, 'Hozir chek kutilayotgan to‘lov yo‘q.\n\nDo‘konda balansni to‘ldirib, “To‘ladim” tugmasini bosing, keyin chekni shu yerga yuboring.');
+  if (result === 'none') return notify(user.id, `Hozir chek kutilayotgan to‘lov yo‘q.\n\nPul o‘tkazgan bo‘lsangiz, qayta to‘lamang: chekni @${supportName} ga yuboring.\nHali o‘tkazmagan bo‘lsangiz, do‘konda “To‘ldirish”ni bosing.`);
   if (result === 'enough') return notify(user.id, `Cheklaringiz adminda, tekshirilyapti. Savol bo‘lsa: @${supportName}`);
   const { order, repeated } = result;
   const caption = `🧾 Mijoz chek yubordi\n\n${claimLines(order, user.username)}${repeated ? '\n\n⚠️ DIQQAT: aynan shu chek boshqa to‘lov uchun ham yuborilgan!' : ''}\n\nKartangizga aynan shu summa tushganini tekshiring: chekni soxtalashtirish mumkin.`;
@@ -229,7 +230,7 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
   const [, action, id] = query.data?.match(/^(paid|reject|done):([0-9a-f-]{36})$/) || [];
   if (!action || !getConfig().adminIds.includes(query.from.id)) return answer('Ruxsat yo‘q');
   try {
-    if (action === 'paid') await announceConfirmedPayment(await confirmManually(id, query.from.id));
+    if (action === 'paid') await announceConfirmedPayment(await confirmManually(id, query.from.id, false));
     else if (action === 'reject') await announceRejection(await rejectOrder(id, query.from.id));
     else {
       const { order, cashback } = await completeOrder(id, query.from.id);
@@ -238,7 +239,7 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
     await answer(action === 'reject' ? 'Rad etildi ❌' : action === 'paid' ? 'Qabul qilindi ✅' : 'Saqlandi ✅');
   } catch (error) {
     if (!(error instanceof UserError)) throw error;
-    await answer(error.message);
+    await answer(error.message, true);
   }
   if (query.message) await telegramCall('editMessageReplyMarkup', { chat_id: query.message.chat.id, message_id: query.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
 }
@@ -254,6 +255,7 @@ export async function handleTelegramUpdate(update: TelegramUpdate) {
   // An admin forwards bank notices; anything else with a picture or a PDF is a buyer's proof of payment.
   const picture = message.photo?.at(-1), file = picture ?? (/^(image\/|application\/pdf$)/.test(message.document?.mime_type ?? '') ? message.document : undefined);
   if (file && message.from && message.chat.type === 'private' && !(message.forward_origin && getConfig().adminIds.includes(message.from.id))) return void await handleCheck(message, message.from, file, picture ? 'sendPhoto' : 'sendDocument');
+  if ((message.document || message.video) && message.chat.type === 'private') return void await notify(message.chat.id, 'Chekni rasm (skrinshot) yoki PDF qilib yuboring, boshqa turdagi fayl qabul qilinmaydi.');
   if (message.forward_origin) return void await handleForward(message);
   if (message.chat.type !== 'private' || !message.from || !message.text) return;
   const command = message.text.trim().match(/^\/(start|help|support|buy|balance|orders|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();

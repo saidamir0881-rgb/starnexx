@@ -14,8 +14,8 @@ export function POST(request: Request, { params }: { params: Promise<{ id: strin
     else {
       const claim = await claimOrder(user.id, input.data.id);
       if (claim?.first) await askForCheck(claim.order);
-      // Where the buyer sends the picture; null when the money has already been counted.
-      return { ok: true, chat: claim && await getBotName().then(name => `https://t.me/${name}`, () => null) };
+      // Where the buyer sends the picture; null when the money has already been counted, empty when Telegram did not tell the bot's name.
+      return { ok: true, chat: claim && await getBotName().then(name => `https://t.me/${name}`, () => '') };
     }
     return { ok: true };
   });

@@ -13,10 +13,11 @@ export function POST(request: Request) {
     const user = requireUser(request);
     const config = getConfig();
     if (missingSettings(config).length) throw new UserError('Do‘kon hozircha buyurtma qabul qilmayapti', 503);
+    const requestId = z.object({ requestId: z.string().uuid().optional() });
     const input = z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('stars'), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), quantity: z.number().int().min(1).max(1_000_000), unitPrice: z.number().int().optional() }),
-      z.object({ kind: z.literal('gift'), gift: z.string().max(30), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }),
-      z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }),
+      z.object({ kind: z.literal('stars'), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), quantity: z.number().int().min(1).max(1_000_000), unitPrice: z.number().int().optional() }).extend(requestId.shape),
+      z.object({ kind: z.literal('gift'), gift: z.string().max(30), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
+      z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }).extend(requestId.shape),
     ]).safeParse(await request.json().catch(() => null));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
     // Stars and gifts are bought from the balance only; a card just fills the balance.
@@ -25,7 +26,8 @@ export function POST(request: Request) {
     if (input.data.kind !== 'balance' && (await findRecipient(input.data.recipient, user.id)).status === 'missing') throw new UserError('Bunday username topilmadi. To‘g‘ri username kiriting.', 400);
     if (input.data.kind === 'gift') await refreshGifts(60_000);
     await ensureTelegramWebhook(config);
-    const order = await createOrder(user, input.data);
+    const { order, repeated } = await createOrder(user, input.data, input.data.requestId);
+    if (repeated) return { order }; // The first request has already told everybody.
     if (order.status === 'paid') await announcePaidOrder(order);
     else prepareDelivery(); // A purchase usually follows a top-up.
     return { order };

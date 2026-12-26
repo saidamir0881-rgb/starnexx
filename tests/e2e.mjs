@@ -176,6 +176,16 @@ const tests = {
     const { leaders } = await call(1, '/api/leaderboard');
     assert.deepEqual(leaders, [{ name: 'U1', stars: 50, isMe: true }]);
   },
+  async 'a purchase repeated after a lost answer is paid once'() {
+    await me(35); await fund(35, 50_000);
+    const body = { kind: 'stars', method: 'balance', recipient: 'receiver', quantity: 50, requestId: crypto.randomUUID() };
+    const results = await Promise.all([1, 2, 3].map(() => call(35, '/api/orders', body)));
+    assert.deepEqual(results.map(r => [r.status, r.order.id]), [1, 2, 3].map(() => [201, body.requestId]));
+    assert.equal((await me(35)).balance, 40_000);
+    assert.equal(sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes(body.requestId)).length, 1);
+    assert.equal((await call(36, '/api/orders', body)).status, 404);
+    assert.equal((await admin({ action: 'refund', id: body.requestId })).status, 200);
+  },
   async 'parallel purchases cannot overspend'() {
     const results = await Promise.all([1, 2, 3, 4].map(() => stars(1, 'balance')));
     assert.deepEqual(results.map(r => r.status).sort(), [201, 409, 409, 409]);
@@ -218,6 +228,20 @@ const tests = {
     assert.deepEqual((({ status, rejectedAt }) => [status, Boolean(rejectedAt)])((await me(3)).orders[0]), ['cancelled', true]);
     await business(second.paymentAmount, now() + 60);
     assert.equal((await me(3)).balance, 50000);
+    // A refusal is final under the bot's old buttons, but the panel can take it back.
+    const wrong = await topup(3, 60000); await claim(3, wrong); await picture(3, 'three');
+    assert.match(checks(wrong)[0].body.caption, /DIQQAT/); // Every earlier picture is remembered, not just the last.
+    assert.equal((await call(3, `/api/orders/${wrong.id}`, { action: 'cancel' })).status, 409);
+    await press(ADMIN, `reject:${wrong.id}`); await press(ADMIN, `paid:${wrong.id}`);
+    assert.equal((await me(3)).balance, 50000);
+    assert.equal((await admin({ action: 'confirm', id: wrong.id })).status, 200);
+    assert.equal((await me(3)).balance, 110000);
+    await hook({ message: { message_id: 1, date: now(), chat: { id: 3, type: 'private' }, from: { id: 3 }, document: { file_id: 'zip', file_unique_id: 'z', mime_type: 'application/zip' } } });
+    assert.ok(told(3, 'rasm (skrinshot) yoki PDF'));
+    // Sent without pressing the button first, and beside an older payment that already has its picture.
+    const older = await topup(34, 10000); await claim(34, older); await picture(34, 'older');
+    const newer = await topup(34, 20000); await picture(34, 'newer');
+    assert.deepEqual([checks(older).length, checks(newer).length], [1, 1]);
     // The panel can refuse too, but not twice.
     const third = await topup(3, 40000); await claim(3, third);
     assert.equal((await call(3, '/api/admin', { action: 'reject', id: third.id })).status, 403);
@@ -428,10 +452,16 @@ const tests = {
       const { order } = await stars(id, 'balance', 400 - i * 50);
       assert.equal((await admin({ action: 'complete', id: order.id })).status, 200);
     }
+    const slow = await topup(37, 10000); // Its time runs out before the buyer sends the picture.
     // Only a direct change of the database can move these purchases to last week.
     stopApp(); await new Promise(resolve => setTimeout(resolve, 1000));
     await sql(`update starnex.orders set completed_at = completed_at - interval '7 days' where user_id in (${places})`);
+    await sql("update starnex.orders set expires_at = now() - interval '1 minute' where user_id = 37");
     startApp(); await untilReady();
+    assert.equal(await statusOf(37, slow), 'expired');
+    await hook({ message: { message_id: 1, date: now(), chat: { id: 37, type: 'private' }, from: { id: 37 }, photo: [{ file_id: 'late', file_unique_id: 'late' }] } });
+    assert.ok(told(37, 'Chek qabul qilindi'));
+    await press(ADMIN, `paid:${slow.id}`); assert.equal((await me(37)).balance, 10000);
     const before = await Promise.all(places.map(async id => (await me(id)).balance));
     const answers = await Promise.all([1, 2].map(() => admin({ action: 'weekly_bonus' })));
     assert.deepEqual(answers.map(a => a.status).sort(), [200, 409]);

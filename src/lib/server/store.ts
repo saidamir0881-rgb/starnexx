@@ -110,8 +110,16 @@ async function reserveAmount(q: Query, total: number) {
 type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number }
   | { kind: 'gift'; gift: string; method: 'card' | 'balance'; recipient: string; unitPrice?: number } | { kind: 'balance'; amount: number };
 
-export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Promise<Order> {
+/** `requestId` becomes the order's id: a request repeated after a lost answer finds the first order instead of paying again. */
+export async function createOrder(user: TelegramWebAppUser, input: NewOrder, requestId?: string): Promise<{ order: Order; repeated: boolean }> {
   return transaction(async q => {
+    await upsertUser(q, user);
+    const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1 for update', [user.id]);
+    if (requestId) {
+      const [made] = await q<Order>(`select ${columns} from starnex.orders o where o.id = $1`, [requestId]);
+      if (made?.userId === user.id) return { order: made, repeated: true };
+      if (made) throw new UserError('Buyurtma topilmadi', 404);
+    }
     const config = await readShop(q);
     const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
     if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
@@ -123,10 +131,8 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Pr
       // The buyer must pay the price they saw, not one that changed a moment ago.
       if (input.unitPrice !== undefined && input.unitPrice !== unitPrice) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
     }
-    await upsertUser(q, user);
-    const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1 for update', [user.id]);
     await expireOrders(q);
-    const id = randomUUID();
+    const id = requestId ?? randomUUID();
     const quantity = input.kind === 'stars' ? input.quantity : gift?.stars ?? 0;
     const total = input.kind === 'balance' ? input.amount : gift ? unitPrice : quantity * unitPrice;
     const method = input.kind === 'balance' ? 'card' : input.method;
@@ -144,7 +150,7 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder): Pr
     [id, user.id, input.kind, method, input.kind === 'balance' ? '' : input.recipient, quantity, input.kind === 'balance' ? 1 : unitPrice, total, paymentAmount,
       input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, gift?.id ?? null, gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : null]);
     if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
-    return queueDelivery(q, order);
+    return { order: await queueDelivery(q, order), repeated: false };
   });
 }
 
@@ -166,6 +172,7 @@ export async function cancelOrder(userId: number, id: string) {
     const order = await lockOrder(q, id);
     if (order.userId !== userId) throw new UserError('Buyurtma topilmadi', 404);
     if (order.status !== 'awaiting_payment') throw new UserError('Bu buyurtmani endi bekor qilib bo‘lmaydi');
+    if (order.checkAt) throw new UserError('Chekingiz tekshirilyapti, biroz kuting');
     await q(`update starnex.orders set status = 'cancelled' where id = $1`, [id]);
   });
 }
@@ -185,12 +192,13 @@ export async function claimOrder(userId: number, id: string): Promise<{ order: O
 export async function attachCheck(userId: number, key: string): Promise<{ order: Order; repeated: boolean } | 'none' | 'enough'> {
   return transaction(async q => {
     const [open] = await q<{ id: string; count: number }>(`select id, check_count as count from starnex.orders where user_id = $1 and method = 'card' and created_at > now() - interval '2 days'
-      and (status = 'awaiting_payment' or (status = 'expired' and claimed_at is not null))
-      order by (claimed_at is not null and check_at is null) desc, claimed_at desc nulls last, created_at desc limit 1 for update`, [userId]);
+      and status in ('awaiting_payment','expired')
+      order by case when check_count >= 3 then 5 when check_at is null and claimed_at is not null then 1 when check_at is null and status = 'awaiting_payment' then 2
+        when check_at is not null then 3 else 4 end, claimed_at desc nulls last, created_at desc limit 1 for update`, [userId]);
     if (!open) return 'none';
     if (open.count >= 3) return 'enough'; // Every picture reaches the admin's chat.
-    const repeated = (await q('select 1 from starnex.orders where check_key = $1 and id <> $2 limit 1', [key, open.id])).length > 0;
-    const [order] = await q<Order>(`update starnex.orders o set claimed_at = coalesce(claimed_at, now()), check_at = now(), check_key = $2, check_count = check_count + 1 where o.id = $1 returning ${columns}`, [open.id, key]);
+    const repeated = (await q(`select 1 from starnex.orders where $1 = any(string_to_array(check_key, ' ')) and id <> $2 limit 1`, [key, open.id])).length > 0;
+    const [order] = await q<Order>(`update starnex.orders o set claimed_at = coalesce(claimed_at, now()), check_at = now(), check_key = concat_ws(' ', check_key, $2::text), check_count = check_count + 1 where o.id = $1 returning ${columns}`, [open.id, key]);
     return { order, repeated };
   });
 }
@@ -238,9 +246,11 @@ export async function recordNotice(receivedAt: Date, result: NoticeResult) {
     on conflict (id) do update set received_at = excluded.received_at, result = excluded.result where excluded.received_at > n.received_at`, [receivedAt.toISOString(), result]));
 }
 
-export async function confirmManually(id: string, adminId: number) {
+/** The buttons in the bot stay under old messages, so there a refusal is final; the panel can still take it back. */
+export async function confirmManually(id: string, adminId: number, evenRejected = true) {
   return transaction(async q => {
     const order = await lockOrder(q, id);
+    if (!evenRejected && order.status === 'cancelled' && order.rejectedAt) throw new UserError('Bu to‘lov rad etilgan. Adashgan bo‘lsangiz, admin panelda “Pul tushgan”ni bosing.');
     if (!['awaiting_payment', 'expired', 'cancelled'].includes(order.status)) throw new UserError('Bu buyurtma to‘lovi allaqachon ko‘rib chiqilgan');
     return markPaid(q, order, adminId);
   });

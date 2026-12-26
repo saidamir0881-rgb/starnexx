@@ -32,7 +32,7 @@ const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbat
 const noticeLabels = { matched: 'buyurtma tasdiqlandi', no_order: 'mos buyurtma yo‘q', unreadable: 'kirim xabari emas yoki o‘qilmadi' };
 const filters = [['all', 'Barchasi'], ['paid', 'Yetkazish kerak'], ['claimed', 'Mijoz to‘ladim degan'], ['awaiting_payment', 'To‘lov kutilmoqda'], ['completed', 'Bajarilgan'], ['expired', 'Muddati tugagan'], ['cancelled', 'Bekor qilingan'], ['refunded', 'Qaytarilgan']];
 const sorts = [['recent', 'Oxirgi kirgan'], ['balance', 'Balansi ko‘p'], ['stars', 'Ko‘p Stars olgan']];
-const entryLabels: Record<string, string> = { topup: 'Karta orqali to‘ldirdi', purchase: 'Stars xarid qildi', refund: 'Buyurtma puli qaytdi', cashback: 'Keshbek', weekly_bonus: 'Haftalik bonus', adjustment: 'Admin o‘zgartirdi' };
+const entryLabels: Record<string, string> = { topup: 'Karta orqali to‘ldirdi', purchase: 'Xarid qildi', refund: 'Buyurtma puli qaytdi', cashback: 'Keshbek', weekly_bonus: 'Haftalik bonus', adjustment: 'Admin o‘zgartirdi' };
 const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar', Users], ['settings', 'Sozlamalar', SlidersHorizontal]] as const;
 const settingFields = [
   ['pricePerStar', '1 Star narxi', 'so‘m, yangi buyurtmalar uchun'], ['minStars', 'Eng kam miqdor', 'Stars'], ['maxStars', 'Eng ko‘p miqdor', 'Stars'],
