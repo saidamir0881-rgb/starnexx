@@ -73,7 +73,7 @@ export async function show(screen: Screen, chatId: number, user: User) {
 }
 
 /** Raise this to publish a changed profile. Between versions the owner's own edits in BotFather are left alone. */
-const PROFILE = 6, TEXTS = 6, AVATAR = 5;
+const PROFILE = 7, TEXTS = 7, AVATAR = 5;
 export async function setUpBot() {
   // The address may change with a setting, so the button is set on every start.
   await telegramCall('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Do‘kon', web_app: { url: getConfig().openUrl } } });
@@ -99,5 +99,6 @@ async function publishTexts() {
     { command: 'support', description: '💬 Yordam xizmati' },
   ] });
   await telegramCall('setMyDescription', { description: `⭐ STARNEX — Telegram Stars do‘koni\n\n💳 To‘lov so‘mda, istalgan kartadan\n👥 O‘zingizga yoki do‘stingizga: faqat username kerak\n🎁 Xaridlardan keshbek va haftalik bonuslar\n🔒 Parol va SMS kod so‘ralmaydi${channel ? `\n📢 Kanalimiz: ${channel}` : ''}\n\nBoshlash uchun pastdagi tugmani bosing 👇` });
-  await telegramCall('setMyShortDescription', { short_description: `⭐ Telegram Stars so‘mda, istalgan kartadan.${channel ? ` Kanal: ${channel}.` : ' Keshbek va haftalik bonuslar.'} Yordam: @${supportName}` });
+  // Telegram allows 120 characters here.
+  await telegramCall('setMyShortDescription', { short_description: ['⭐ Telegram Stars va sovg‘alar', '💳 Istalgan kartadan so‘mda', channel ? `📢 Kanal: ${channel}` : '🎁 Keshbek va bonuslar', `💬 Yordam: @${supportName}`].join('\n') });
 }
