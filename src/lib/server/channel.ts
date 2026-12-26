@@ -27,7 +27,7 @@ export async function getChannel(): Promise<Channel | null> {
 export const picture = async (name: string) => new Blob([new Uint8Array(await readFile(join(process.cwd(), `public/bot/${name}.jpg`)))], { type: 'image/jpeg' });
 
 /** Raise this to publish a changed channel picture. Between versions the owner's own picture is left alone. */
-const PHOTO = 1;
+const PHOTO = 2;
 /** Needs the bot's right to change the channel's info. Without it the owner is told once, and it is done when the right is given. */
 export async function setChannelPhoto() {
   try {

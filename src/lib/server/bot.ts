@@ -73,7 +73,7 @@ export async function show(screen: Screen, chatId: number, user: User) {
 }
 
 /** Raise this to publish a changed profile. Between versions the owner's own edits in BotFather are left alone. */
-const PROFILE = 4, TEXTS = 4, AVATAR = 3;
+const PROFILE = 5, TEXTS = 4, AVATAR = 5;
 export async function setUpBot() {
   // The address may change with a setting, so the button is set on every start.
   await telegramCall('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Do‘kon', web_app: { url: getConfig().openUrl } } });
