@@ -578,7 +578,7 @@ const tests = {
     await new Promise(resolve => setTimeout(resolve, 21_000)); // Its next look at the clock.
     assert.equal(reports().length, 1);
     // The channel's picture waits for the right to change it, and the owner hears about that once.
-    const photos = () => sent.filter(m => m.method === 'setChatPhoto'), asked = () => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes('yangi logosi tayyor')).length;
+    const photos = () => sent.filter(m => m.method === 'setChatPhoto'), asked = () => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes('yangi logosi va tavsifi tayyor')).length;
     const before = photos().length;
     await setChannel(ADMIN); assert.equal(photos().length, before);
     for (let i = 0; i < 2; i += 1) await setChannel(ADMIN, 'administrator', { can_change_info: true });
@@ -587,6 +587,11 @@ const tests = {
     for (let i = 0; i < 2; i += 1) await setChannel(ADMIN, 'administrator', { can_change_info: true });
     assert.deepEqual([photos().length - before, asked()], [3, 1]);
     assert.match(photos().at(-1).body.form, /name="chat_id"\r\n\r\n-1001234567890[^]*channel\.jpg/);
+    const described = sent.filter(m => m.method === 'setChatDescription');
+    assert.equal(described.length, 1);
+    assert.equal(described[0].body.chat_id, channel.id);
+    assert.match(described[0].body.description, /@shop_bot/);
+    assert.ok(described[0].body.description.length <= 255);
     await setChannel(OUTSIDER, 'left');
     assert.equal((await me(12382)).join, null);
   },

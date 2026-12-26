@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { supportName } from '@/app/support';
 import { getConfig } from './config';
 import { claimPost, getChannelId, getChannelPhoto, getShopConfig, releasePost, saleNumber, saveChannelId, saveChannelPhoto, unpostedSales, type Order } from './store';
 import { telegramCall, telegramUpload } from './telegram';
@@ -26,24 +27,29 @@ export async function getChannel(): Promise<Channel | null> {
 
 export const picture = async (name: string) => new Blob([new Uint8Array(await readFile(join(process.cwd(), `public/bot/${name}.jpg`)))], { type: 'image/jpeg' });
 
-/** Raise this to publish a changed channel picture. Between versions the owner's own picture is left alone. */
-const PHOTO = 2;
+/** Raise LOOK to publish a changed description, and PHOTO with it for a changed picture. Between versions the owner's own are left alone. */
+const LOOK = 3, PHOTO = 2;
 /** Needs the bot's right to change the channel's info. Without it the owner is told once, and it is done when the right is given. */
 export async function setChannelPhoto() {
   try {
     const id = await getChannelId(), done = await getChannelPhoto(); // Negative: refused, and the owner knows.
-    if (!id || done === PHOTO) return;
-    const form = new FormData();
-    form.set('chat_id', String(id));
-    form.set('photo', await picture('channel'), 'channel.jpg');
+    if (!id || done === LOOK) return;
     try {
-      await telegramUpload('setChatPhoto', form);
-      await saveChannelPhoto(PHOTO);
+      if (done < PHOTO) {
+        const form = new FormData();
+        form.set('chat_id', String(id));
+        form.set('photo', await picture('channel'), 'channel.jpg');
+        await telegramUpload('setChatPhoto', form);
+      }
+      // Telegram allows 255 characters here, and calls an unchanged text an error.
+      await telegramCall('setChatDescription', { chat_id: id, description: `⭐ Telegram Stars va sovg‘alar do‘koni\n\n🤖 Bot: @${await getBotName()}\n💳 Istalgan kartadan so‘mda to‘lov\n🎁 O‘zingizga yoki do‘stingizga\n\n💬 Yordam: @${supportName}` })
+        .catch(error => { if (!/not modified/i.test(String(error))) throw error; });
+      await saveChannelPhoto(LOOK);
     } catch (error) {
-      failed('Could not set the channel picture')(error);
-      if (done === -PHOTO) return;
-      await telegramCall('sendMessage', { chat_id: getConfig().adminIds[0], text: '🖼 Kanalning yangi logosi tayyor, lekin botda uni qo‘yish huquqi yo‘q.\n\nKanal → Administratorlar → bot → “Kanal ma’lumotlarini o‘zgartirish”ni yoqing. Logo shu zahoti o‘zi qo‘yiladi.' });
-      await saveChannelPhoto(-PHOTO);
+      failed('Could not set the channel picture and description')(error);
+      if (done === -LOOK) return;
+      await telegramCall('sendMessage', { chat_id: getConfig().adminIds[0], text: '🖼 Kanalning yangi logosi va tavsifi tayyor, lekin botda ularni qo‘yish huquqi yo‘q.\n\nKanal → Administratorlar → bot → “Kanal ma’lumotlarini o‘zgartirish”ni yoqing. Ular shu zahoti o‘zi qo‘yiladi.' });
+      await saveChannelPhoto(-LOOK);
     }
   } catch (error) { failed('Could not check the channel picture')(error); }
 }
@@ -95,9 +101,9 @@ export async function channelToJoin(userId: number): Promise<{ title: string; ur
 }
 
 let botName = '';
+const getBotName = async () => botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
 export async function buyButton() {
-  botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
-  return { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${botName}?start=kanal` }]] };
+  return { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${await getBotName()}?start=kanal` }]] };
 }
 
 /** One post per delivered order. The buyer stays unknown: only the ends of the ID are shown. */
