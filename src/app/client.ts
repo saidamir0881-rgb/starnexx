@@ -13,7 +13,7 @@ export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'don
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
   id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
-  total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null;
+  total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null; checkAt: string | null; rejectedAt: string | null;
   paidAt: string | null; delivery: DeliveryState | null; outOfStock: boolean;
 };
 /** A paid order that the shop is not delivering by itself: the admin sends it. */
@@ -21,8 +21,10 @@ export const isByHand = (order: Order) => order.status === 'paid' && !['queued',
 export const minutesSincePaid = (order: Order) => (Date.now() - Date.parse(order.paidAt ?? order.createdAt)) / 60_000;
 export const money = (n: number) => `${n.toLocaleString('ru-RU')} so'm`;
 export const formatDate = (value: string) => new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-export function statusLabel(order: Pick<Order, 'status' | 'kind'> & { claimedAt: unknown }) {
-  if (order.status === 'awaiting_payment') return order.claimedAt ? 'To‘lov tekshirilmoqda' : 'To‘lov kutilmoqda';
+export function statusLabel(order: Pick<Order, 'status' | 'kind'> & { claimedAt: unknown; checkAt: unknown; rejectedAt: unknown }) {
+  if (order.checkAt && (order.status === 'awaiting_payment' || order.status === 'expired')) return 'Chek tekshirilmoqda';
+  if (order.status === 'awaiting_payment') return order.claimedAt ? 'Chek kutilmoqda' : 'To‘lov kutilmoqda';
+  if (order.status === 'cancelled' && order.rejectedAt) return 'To‘lov rad etildi';
   if (order.status === 'completed') return order.kind === 'balance' ? 'Balansga tushdi' : 'Yetkazildi';
   return { paid: 'Yetkazilmoqda', expired: 'Muddati tugadi', cancelled: 'Bekor qilindi', refunded: 'Balansga qaytarildi' }[order.status];
 }

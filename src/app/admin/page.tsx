@@ -27,7 +27,7 @@ type Entry = { id: number; type: string; amount: number; note: string | null; cr
 type Tab = 'orders' | 'customers' | 'settings';
 type Say = (text: string, bad?: boolean) => void;
 
-const labels = { confirm: 'Pul tushgan', complete: 'Yetkazildi', refund: 'Balansga qaytarish', deliver: 'Avtomatik yuborish' };
+const labels = { confirm: 'Pul tushgan', reject: 'Rad etish', complete: 'Yetkazildi', refund: 'Balansga qaytarish', deliver: 'Avtomatik yuborish' };
 const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbatda', preparing: 'Yuborilyapti…', sending: 'Yuborilyapti…', landed: 'Pul o‘tdi, Stars kutilmoqda…' };
 const noticeLabels = { matched: 'buyurtma tasdiqlandi', no_order: 'mos buyurtma yo‘q', unreadable: 'kirim xabari emas yoki o‘qilmadi' };
 const filters = [['all', 'Barchasi'], ['paid', 'Yetkazish kerak'], ['claimed', 'Mijoz to‘ladim degan'], ['awaiting_payment', 'To‘lov kutilmoqda'], ['completed', 'Bajarilgan'], ['expired', 'Muddati tugagan'], ['cancelled', 'Bekor qilingan'], ['refunded', 'Qaytarilgan']];
@@ -258,7 +258,7 @@ export default function AdminPage() {
           <div className="admin-order-meta"><span>{order.buyerUsername ? `@${order.buyerUsername}` : order.buyerName || order.userId}</span><span>{formatDate(order.createdAt)}</span><code>{order.id.slice(0, 8)}</code></div>
           {order.status === 'paid' && order.delivery && deliveryLabels[order.delivery] && <p className="delivery-note"><Bot size={15}/> {deliveryLabels[order.delivery]}</p>}
           {problems.has(order.id) && <p className={`delivery-note ${order.delivery === 'review' ? 'danger' : 'bad'}`}><ShieldAlert size={15}/> {order.delivery === 'review' && 'QAYTA YUBORMANG, avval tarixni tekshiring. '}{problems.get(order.id)}</p>}
-          <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? paidActions(order) : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? button(order, 'confirm') : null}</div></div></article>)}</div>}
+          <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? paidActions(order) : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? <>{order.claimedAt && order.status !== 'cancelled' && button(order, 'reject')}{button(order, 'confirm')}</> : null}</div></div></article>)}</div>}
       </section>}
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}
       {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>

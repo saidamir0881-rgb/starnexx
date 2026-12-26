@@ -1,15 +1,19 @@
 import { itemLabel, orderLabel } from '@/app/gifts';
+import { supportName } from '@/app/support';
 import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
-import { completeOrder, confirmByReceipt, confirmManually, recordNotice, UserError, type Order } from './store';
+import { attachCheck, completeOrder, confirmByReceipt, confirmManually, recordNotice, rejectOrder, UserError, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
+type TelegramFile = { file_id: string; file_unique_id: string; mime_type?: string };
 type TelegramMessage = {
   message_id: number;
   date: number;
   text?: string;
   caption?: string;
+  photo?: TelegramFile[];
+  document?: TelegramFile;
   chat: { id: number; type?: string };
   from?: TelegramUser;
   forward_origin?: { type: string; date: number; sender_user?: TelegramUser };
@@ -62,8 +66,10 @@ export async function ensureTelegramWebhook(config: AppConfig) {
 async function notify(chatId: number, text: string, buttons?: unknown[][]) {
   try {
     await telegramCall('sendMessage', { chat_id: chatId, text, ...(buttons ? { reply_markup: { inline_keyboard: buttons } } : {}) });
+    return true;
   } catch (error) {
     console.error('Could not send a Telegram message:', error instanceof Error ? error.message : 'unknown error');
+    return false;
   }
 }
 const notifyAdmins = (text: string, buttons?: unknown[][]) => Promise.all(getConfig().adminIds.map(id => notify(id, text, buttons)));
@@ -107,9 +113,29 @@ export async function announceConfirmedPayment(order: Order) {
   await Promise.all([announcePaidOrder(order), notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${itemLabel(order)} tez orada yuboriladi.`)]);
 }
 
-export async function announceClaim(order: Order) {
-  await notifyAdmins(`💳 Mijoz to‘ladim deyapti\n\nSumma: ${som(order.paymentAmount)}\n${orderLabel(order)}\nMijoz ID: ${order.userId}\n\nHUMO kirimlaringizda aynan shu summa borligini tekshiring.`,
-    [[{ text: '✅ Pul tushgan', callback_data: `paid:${order.id}` }]]);
+const decide = (order: Order) => [{ text: '✅ Qabul qilish', callback_data: `paid:${order.id}` }, { text: '❌ Rad etish', callback_data: `reject:${order.id}` }];
+const claimLines = (order: Order, username?: string) => `Summa: ${som(order.paymentAmount)}\n${order.kind === 'balance' ? `Balansga tushadi: ${som(order.total)}` : orderLabel(order)}\nMijoz: ${username ? `@${username}, ` : ''}ID ${order.userId}`;
+
+/** The buyer pressed "To‘ladim": the bot asks for a picture of the transfer. */
+export async function askForCheck(order: Order) {
+  const asked = await notify(order.userId, `🧾 ${som(order.paymentAmount)} to‘lov chekini shu yerga yuboring.\n\nSkrinshot yoki PDF bo‘lsin, unda summa va vaqt ko‘rinib tursin. Admin tekshirgach, natija shu yerga keladi.\n\nTo‘lov avtomatik tasdiqlansa, chek kerak bo‘lmaydi.`);
+  // The bot cannot write to somebody who never opened its chat, so the admin has to look without a picture.
+  if (!asked) await notifyAdmins(`💳 Mijoz to‘ladim deyapti, chek yo‘q\n\n${claimLines(order)}\n\nKirimlaringizda aynan shu summa borligini tekshiring.`, [decide(order)]);
+}
+
+export const announceRejection = (order: Order) =>
+  notify(order.userId, `❌ ${som(order.paymentAmount)} to‘lov tasdiqlanmadi: bunday kirim topilmadi.\n\nPul haqiqatan ketgan bo‘lsa, chek bilan @${supportName} ga yozing.`);
+
+/** A picture proves nothing by itself, so the admin compares it with the money that really came. */
+async function handleCheck(message: TelegramMessage, user: TelegramUser, file: TelegramFile, method: 'sendPhoto' | 'sendDocument') {
+  const result = await attachCheck(user.id, file.file_unique_id);
+  if (result === 'none') return notify(user.id, 'Hozir chek kutilayotgan to‘lov yo‘q.\n\nDo‘konda balansni to‘ldirib, “To‘ladim” tugmasini bosing, keyin chekni shu yerga yuboring.');
+  if (result === 'enough') return notify(user.id, `Cheklaringiz adminda, tekshirilyapti. Savol bo‘lsa: @${supportName}`);
+  const { order, repeated } = result;
+  const caption = `🧾 Mijoz chek yubordi\n\n${claimLines(order, user.username)}${repeated ? '\n\n⚠️ DIQQAT: aynan shu chek boshqa to‘lov uchun ham yuborilgan!' : ''}\n\nKartangizga aynan shu summa tushganini tekshiring: chekni soxtalashtirish mumkin.`;
+  await Promise.all(getConfig().adminIds.map(id => telegramCall(method, { chat_id: id, [method === 'sendPhoto' ? 'photo' : 'document']: file.file_id, caption, reply_markup: { inline_keyboard: [decide(order)] } })
+    .catch(() => notify(id, caption, [decide(order)]))));
+  await notify(user.id, `✅ Chek qabul qilindi. Admin ${som(order.paymentAmount)} to‘lovni tekshiryapti, natija shu yerga keladi.`);
 }
 
 export const announceDelivery = (order: Order, cashback: number) => Promise.all([order.kind === 'stars' && postSale(order), notify(order.userId, `🎉 ${itemLabel(order)} @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`)]);
@@ -169,7 +195,7 @@ async function handleForward(message: TelegramMessage) {
   const origin = message.forward_origin;
   if (!from || !origin || message.chat.id !== from.id) return;
   // A buyer's own notice only proves that some HUMO card was credited, not that ours was.
-  if (!getConfig().adminIds.includes(from.id)) return notify(from.id, 'To‘lovni tasdiqlash uchun xabar yuborish shart emas. Ilovada buyurtmani ochib “To‘lov qildim” tugmasini bosing.');
+  if (!getConfig().adminIds.includes(from.id)) return notify(from.id, 'To‘lovni tasdiqlash uchun chekning skrinshotini yoki PDF’ini yuboring. Avval do‘konda “To‘ladim” tugmasini bosing.');
   if (origin.type !== 'user' || !isHumoBot(origin.sender_user)) return notify(from.id, 'Bu xabar @HUMOcardbot’dan forward qilinmagan.');
   const amount = parseHumoCredit(message.text || message.caption || '');
   if (amount === null) return notify(from.id, 'Xabardan kirim summasini o‘qib bo‘lmadi. Buyurtmani admin panelda tasdiqlashingiz mumkin.');
@@ -200,15 +226,16 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
     await telegramCall('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
     return reply(screen, query.from.id, query.from);
   }
-  const [, action, id] = query.data?.match(/^(paid|done):([0-9a-f-]{36})$/) || [];
+  const [, action, id] = query.data?.match(/^(paid|reject|done):([0-9a-f-]{36})$/) || [];
   if (!action || !getConfig().adminIds.includes(query.from.id)) return answer('Ruxsat yo‘q');
   try {
     if (action === 'paid') await announceConfirmedPayment(await confirmManually(id, query.from.id));
+    else if (action === 'reject') await announceRejection(await rejectOrder(id, query.from.id));
     else {
       const { order, cashback } = await completeOrder(id, query.from.id);
       await announceDelivery(order, cashback);
     }
-    await answer('Saqlandi ✅');
+    await answer(action === 'reject' ? 'Rad etildi ❌' : action === 'paid' ? 'Qabul qilindi ✅' : 'Saqlandi ✅');
   } catch (error) {
     if (!(error instanceof UserError)) throw error;
     await answer(error.message);
@@ -224,7 +251,10 @@ export async function handleTelegramUpdate(update: TelegramUpdate) {
   if (businessMessage) return handleBusinessMessage(businessMessage);
   const message = update.message;
   if (!message) return;
-  if (message.forward_origin) return handleForward(message);
+  // An admin forwards bank notices; anything else with a picture or a PDF is a buyer's proof of payment.
+  const picture = message.photo?.at(-1), file = picture ?? (/^(image\/|application\/pdf$)/.test(message.document?.mime_type ?? '') ? message.document : undefined);
+  if (file && message.from && message.chat.type === 'private' && !(message.forward_origin && getConfig().adminIds.includes(message.from.id))) return void await handleCheck(message, message.from, file, picture ? 'sendPhoto' : 'sendDocument');
+  if (message.forward_origin) return void await handleForward(message);
   if (message.chat.type !== 'private' || !message.from || !message.text) return;
   const command = message.text.trim().match(/^\/(start|help|support|buy|balance|orders|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
   if (command === 'id') return notify(message.chat.id, `Telegram ID: ${message.chat.id}`);

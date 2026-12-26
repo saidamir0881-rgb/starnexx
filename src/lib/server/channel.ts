@@ -101,7 +101,7 @@ export async function channelToJoin(userId: number): Promise<{ title: string; ur
 }
 
 let botName = '';
-const getBotName = async () => botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
+export const getBotName = async () => botName ||= (await telegramCall<{ username: string }>('getMe', {})).username;
 export async function buyButton() {
   return { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${await getBotName()}?start=kanal` }]] };
 }

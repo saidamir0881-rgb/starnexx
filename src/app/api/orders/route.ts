@@ -19,13 +19,15 @@ export function POST(request: Request) {
       z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }),
     ]).safeParse(await request.json().catch(() => null));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
+    // Stars and gifts are bought from the balance only; a card just fills the balance.
+    if (input.data.kind !== 'balance' && input.data.method === 'card') throw new UserError('Avval balansingizni to‘ldiring, keyin balansdan xarid qiling');
     if (await channelToJoin(user.id)) throw new UserError('Avval kanalimizga obuna bo‘ling', 403);
     if (input.data.kind !== 'balance' && (await findRecipient(input.data.recipient, user.id)).status === 'missing') throw new UserError('Bunday username topilmadi. To‘g‘ri username kiriting.', 400);
     if (input.data.kind === 'gift') await refreshGifts(60_000);
     await ensureTelegramWebhook(config);
     const order = await createOrder(user, input.data);
     if (order.status === 'paid') await announcePaidOrder(order);
-    else if (order.kind === 'stars') prepareDelivery(order.recipient);
+    else prepareDelivery(); // A purchase usually follows a top-up.
     return { order };
   }, 201);
 }

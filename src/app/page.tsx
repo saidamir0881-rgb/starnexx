@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Check, ChevronRight, Clock3, Copy, CreditCard, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Snowflake, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Clock3, Copy, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Snowflake, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
@@ -54,7 +54,6 @@ export default function Home() {
   const [shelf, setShelf] = useState<Shelf>('stars');
   const [username, setUsername] = useState('');
   const [recipient, setRecipient] = useState<Recipient | null>(null);
-  const [method, setMethod] = useState<'card' | 'balance'>('card');
   const [topup, setTopup] = useState('10000');
   const [payOrderId, setPayOrderId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -162,13 +161,12 @@ export default function Home() {
   const topupAmount = Number(topup);
   const quantityOk = (n: number) => Number.isInteger(n) && n >= minStars && n <= maxStars;
   const customAmount = Number(custom);
-  // The balance may stop being enough while the amount is edited.
-  const payMethod = method === 'balance' && balance >= total ? 'balance' : 'card';
+  const short = Math.max(0, total - balance);
 
   const start = (next: 'buy' | 'topup', amount?: number, item: Gift | null = null) => {
     if (!ready) return flash(authError || (config && !config.paymentsReady ? 'Do‘kon hozircha buyurtma qabul qilmayapti.' : 'Yuklanmoqda, biroz kuting.'));
-    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setUsername(''); setMethod(balance >= (item ? item.price : n * price) ? 'balance' : 'card'); setEditing(false); }
-    else setTopup('10000');
+    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setUsername(''); setEditing(false); }
+    else setTopup(String(amount ?? 10000));
     setModal(next);
   };
   const run = async (work: () => Promise<void>) => {
@@ -183,10 +181,13 @@ export default function Home() {
     void refresh();
   });
   const act = (id: string, action: 'claim' | 'cancel') => run(async () => {
-    await api(`/api/orders/${id}`, { action });
+    const { chat } = await api<{ chat?: string | null }>(`/api/orders/${id}`, { action });
     await refresh();
     if (action === 'cancel') setModal(null);
-    flash(action === 'cancel' ? 'Buyurtma bekor qilindi.' : 'Xabar yuborildi. To‘lov tekshirilmoqda.');
+    if (action === 'cancel') return flash('Buyurtma bekor qilindi.');
+    if (!chat) return;
+    flash('Endi to‘lov chekini botga yuboring.');
+    window.setTimeout(() => openLink(chat), 900);
   });
   const copy = (text: string, message: string) => { navigator.clipboard.writeText(text).then(() => flash(message)).catch(() => flash('Nusxalab bo‘lmadi.')); };
   const openLink = (url: string) => {
@@ -259,19 +260,20 @@ export default function Home() {
         <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className={`username-input${usernameWrong ? ' wrong' : checked?.status === 'found' ? ' right' : ''}`}><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>
         <RecipientCheck username={username} complete={usernameOk} wrong={usernameWrong} checked={checked}/>
         {gift && <div className="service-note"><GiftIcon size={17}/><span>Sovg‘ani sizning o‘rningizga STARNEX yuboradi. Qabul qiluvchi yuborgan akkauntni ko‘radi, boshqalarga ismi ko‘rinmaydi.</span></div>}
-        <span className="field-label">To‘lov usuli</span><div className="preset-grid pay-methods"><button className={payMethod === 'balance' ? 'selected' : ''} disabled={balance < total} onClick={() => setMethod('balance')}><Wallet size={16}/> Balans<small>{money(balance)}</small></button><button className={payMethod === 'card' ? 'selected' : ''} onClick={() => setMethod('card')}><CreditCard size={16}/> Karta orqali<small>Istalgan kartadan</small></button></div>
-        <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
-        <button className="primary-button shine" disabled={busy || (!gift && !quantityOk(quantity)) || !checked || checked.status === 'missing'} onClick={() => submit(gift ? { kind: 'gift', gift: gift.id, method: payMethod, recipient: username, unitPrice: total } : { kind: 'stars', method: payMethod, recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : payMethod === 'balance' ? 'Balansdan to‘lash' : 'Buyurtma berish'} <ArrowRight size={18}/></button>
+        <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div><span>Balansingiz</span><strong>{money(balance)}</strong></div><div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
+        {short > 0 ? <><div className="service-note warning"><Wallet size={17}/><span>Balansingizda {money(short)} yetmaydi. Avval balansni to‘ldiring, keyin xarid qilasiz.</span></div><button className="primary-button shine" onClick={() => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))}><Plus size={18}/> Balansni to‘ldirish</button></>
+        : <button className="primary-button shine" disabled={busy || (!gift && !quantityOk(quantity)) || !checked || checked.status === 'missing'} onClick={() => submit(gift ? { kind: 'gift', gift: gift.id, method: 'balance', recipient: username, unitPrice: total } : { kind: 'stars', method: 'balance', recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : 'Balansdan to‘lash'} <ArrowRight size={18}/></button>}
         {!gift && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so'm)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so'm</span></div><div className="form-hint">10 000 dan 10 000 000 so'mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
-      {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="payment-card-number"><span>HUMO karta{account?.cardName ? ` · ${account.cardName}` : ''}</span><strong>{account?.card}</strong><button className="copy-button" aria-label="Karta raqamini nusxalash" onClick={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}><Copy size={16}/></button></div>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>To‘lovingiz tekshirilmoqda. Natija bot orqali keladi.</span></div>}</div>{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘lov qildim <Check size={18}/></button></div>}</>
+      {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="payment-card-number"><span>HUMO karta{account?.cardName ? ` · ${account.cardName}` : ''}</span><strong>{account?.card}</strong><button className="copy-button" aria-label="Karta raqamini nusxalash" onClick={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}><Copy size={16}/></button></div>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>{payOrder.checkAt ? 'Chekingiz adminda, tekshirilyapti. Natija bot orqali keladi.' : 'To‘lov chekini botga yuboring: admin tekshirib, tasdiqlaydi.'}</span></div>}</div>{payOrder.claimedAt && !payOrder.checkAt && <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Chekni botga yuborish <ArrowRight size={18}/></button>}{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘ladim <Check size={18}/></button></div>}</>
         : <>{payOrder.kind !== 'balance' && (payOrder.status === 'paid' || payOrder.status === 'completed') && <DeliveryTrack order={payOrder} star={<Stars size={30}/>}/>}<div className="review-list"><div><span>Buyurtma</span><strong>{orderLabel(payOrder)}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>
           {payOrder.kind === 'balance' && payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>Balansingizga {money(payOrder.total)} qo‘shildi.</span></div>}
-          {payOrder.status === 'expired' && <div className="service-note warning"><Info size={17}/><span>To‘lov vaqti tugadi, endi pul o‘tkazmang. {payOrder.claimedAt ? 'Yuborgan to‘lovingiz tekshirilmoqda.' : 'Agar pul o‘tkazgan bo‘lsangiz, xabar bering.'}</span></div>}
-          {payOrder.status === 'expired' && !payOrder.claimedAt ? <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Pul o‘tkazganman</button> : <button className="primary-button" onClick={() => setModal(null)}>Yopish</button>}</>)}
+          {payOrder.status === 'expired' && <div className="service-note warning"><Info size={17}/><span>To‘lov vaqti tugadi, endi pul o‘tkazmang. {payOrder.checkAt ? 'Chekingiz tekshirilmoqda.' : 'Agar pul o‘tkazgan bo‘lsangiz, chekni botga yuboring.'}</span></div>}
+          {payOrder.rejectedAt && payOrder.status === 'cancelled' && <div className="service-note warning"><Info size={17}/><span>Admin bunday kirimni topmadi. Pul haqiqatan ketgan bo‘lsa, chek bilan yordamga yozing.</span></div>}
+          {payOrder.status === 'expired' && !payOrder.checkAt ? <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Pul o‘tkazganman, chek yuboraman</button> : <button className="primary-button" onClick={() => setModal(null)}>Yopish</button>}</>)}
       {modal === 'pay' && payOrder && <button className="support-link" onClick={() => openSupport(payOrder.id)}><Headphones size={15}/> Muammo bormi? Yordamga yozing</button>}
       {modal === 'profile' && <><div className="profile-panel"><UserAvatar identity={identity} large/><div><span>Telegram akkaunt</span><strong>{profileName}</strong><small>{account ? 'Telegram orqali tasdiqlandi' : authError || 'Telegram tasdiqlanmoqda…'}</small></div></div><div className="profile-menu"><button onClick={() => { setModal(null); setTab('Tarix'); }}><History/>Buyurtmalar tarixi<ChevronRight/></button><button onClick={() => openSupport()}><Headphones/>Yordam xizmati<ChevronRight/></button></div></>}
-      {modal === 'help' && <><div className="help-box"><span className="help-star">⭐</span><div><strong>Telegram Stars nima?</strong><p>Stars — Telegram ichidagi raqamli mahsulotlar, bot va mini applarda ishlatiladigan virtual valyuta.</p></div></div><div className="help-box"><Zap/><div><strong>Qanday buyurtma beraman?</strong><p>Miqdor va username’ni kiriting, ko‘rsatilgan summani aynan o‘tkazing va “To‘lov qildim”ni bosing. Natija bot orqali keladi.</p></div></div><div className="help-box"><Headphones/><div><strong>Muammo bo‘ldimi?</strong><p>Qanday savol bo‘lsa ham @{supportName} ga yozing. To‘lov chekini ham yuborsangiz, tezroq hal bo‘ladi.</p></div></div><button className="primary-button" onClick={() => openSupport()}>Yordam xizmatiga yozish <Headphones size={18}/></button></>}
+      {modal === 'help' && <><div className="help-box"><span className="help-star">⭐</span><div><strong>Telegram Stars nima?</strong><p>Stars — Telegram ichidagi raqamli mahsulotlar, bot va mini applarda ishlatiladigan virtual valyuta.</p></div></div><div className="help-box"><Zap/><div><strong>Qanday buyurtma beraman?</strong><p>Avval balansni to‘ldiring: ko‘rsatilgan summani aynan o‘tkazing, u avtomatik tushadi. Tushmasa, “To‘ladim”ni bosib, chekni botga yuboring. Keyin miqdor va username’ni kiritib, balansdan to‘laysiz.</p></div></div><div className="help-box"><Headphones/><div><strong>Muammo bo‘ldimi?</strong><p>Qanday savol bo‘lsa ham @{supportName} ga yozing. To‘lov chekini ham yuborsangiz, tezroq hal bo‘ladi.</p></div></div><button className="primary-button" onClick={() => openSupport()}>Yordam xizmatiga yozish <Headphones size={18}/></button></>}
     </section></div>}
   </main>;
 }

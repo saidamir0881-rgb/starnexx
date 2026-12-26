@@ -28,7 +28,7 @@ async function welcome(user: User) {
     `Salom, ${(user.first_name || 'do‘stim').slice(0, 64)}! 👋`, '',
     'STARNEX — Telegram Stars do‘koni.', '',
     `⭐ 1 Star — ${som(pricePerStar)}, eng kami ${minStars} ta`,
-    '💳 To‘lov istalgan kartadan yoki balansdan',
+    '💳 Balansni istalgan kartadan to‘ldirasiz',
     '👥 O‘zingizga yoki do‘stingizga, faqat username kerak',
     ...(cashbackPercent ? [`🎁 Har xariddan ${cashbackPercent}% keshbek`] : []),
     ...(prizes.some(Boolean) ? [`🏆 Haftalik reyting: ${prizes.map((prize, i) => prize && `${['🥇', '🥈', '🥉'][i]} ${som(prize)}`).filter(Boolean).join(', ')}`] : []),
@@ -39,8 +39,8 @@ async function welcome(user: User) {
 async function text(screen: Exclude<Screen, 'start'>, user: User) {
   if (screen === 'help') return [
     '❓ Stars qanday olinadi', '',
-    '1️⃣ “Do‘konni ochish” tugmasini bosing', '2️⃣ Miqdorni tanlab, kimga yuborilishini yozing',
-    '3️⃣ Ko‘rsatilgan summani tiyinigacha aynan o‘tkazing', '4️⃣ “To‘lov qildim” tugmasini bosing', '',
+    '1️⃣ “Do‘konni ochish” tugmasini bosing', '2️⃣ Balansni to‘ldiring: ko‘rsatilgan summani aynan o‘tkazing',
+    '3️⃣ Pul avtomatik tushmasa, “To‘ladim”ni bosib, chekni shu botga yuboring', '4️⃣ Miqdorni tanlab, kimga yuborilishini yozing va balansdan to‘lang', '',
     'Stars yuborilgach, shu yerga xabar keladi.', '',
     '🔒 Parol, SMS kod yoki karta kodini hech qachon so‘ramaymiz.', `Savol bo‘lsa: @${supportName}`,
   ].join('\n');

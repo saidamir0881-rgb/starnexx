@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { requireUser, respond } from '@/lib/server/http';
 import { cancelOrder, claimOrder, UserError } from '@/lib/server/store';
-import { announceClaim } from '@/lib/server/telegram';
+import { getBotName } from '@/lib/server/channel';
+import { askForCheck } from '@/lib/server/telegram';
 
 export function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   return respond(async () => {
@@ -11,8 +12,10 @@ export function POST(request: Request, { params }: { params: Promise<{ id: strin
     if (!input.success) throw new UserError('So‘rov noto‘g‘ri', 400);
     if (input.data.action === 'cancel') await cancelOrder(user.id, input.data.id);
     else {
-      const order = await claimOrder(user.id, input.data.id);
-      if (order) await announceClaim(order);
+      const claim = await claimOrder(user.id, input.data.id);
+      if (claim?.first) await askForCheck(claim.order);
+      // Where the buyer sends the picture; null when the money has already been counted.
+      return { ok: true, chat: claim && await getBotName().then(name => `https://t.me/${name}`, () => null) };
     }
     return { ok: true };
   });

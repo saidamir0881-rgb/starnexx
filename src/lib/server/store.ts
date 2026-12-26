@@ -9,7 +9,7 @@ export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' 
 export type Order = {
   id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   unitPrice: number; total: number; paymentAmount: number; status: OrderStatus; cashbackPercent: number;
-  createdAt: Date; expiresAt: Date; claimedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
+  createdAt: Date; expiresAt: Date; claimedAt: Date | null; checkAt: Date | null; rejectedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
   /** Where the automatic delivery stands; null when the order is delivered by hand. */
   delivery: DeliveryState | null;
   /** The shop's wallet was too empty to deliver it automatically. */
@@ -25,7 +25,7 @@ export class UserError extends Error {
 
 const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.gift_label as "giftLabel", o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
   o.payment_amount as "paymentAmount", o.status, o.cashback_percent as "cashbackPercent", o.created_at as "createdAt",
-  o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
+  o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.check_at as "checkAt", o.rejected_at as "rejectedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
   (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery,
   exists(select 1 from starnex.deliveries d where d.order_id = o.id and d.state = 'failed' and d.error like 'Hamyonda pul yetmaydi%') as "outOfStock"`;
 const weekStart = `(date_trunc('week', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
@@ -170,14 +170,38 @@ export async function cancelOrder(userId: number, id: string) {
   });
 }
 
-/** The buyer says the money was sent. Returns null when the admins were already told. */
-export async function claimOrder(userId: number, id: string): Promise<Order | null> {
+/** The buyer says the money was sent. Null when the order is already settled; `first` is false when it was said before. */
+export async function claimOrder(userId: number, id: string): Promise<{ order: Order; first: boolean } | null> {
   return transaction(async q => {
     const order = await lockOrder(q, id);
     if (order.userId !== userId) throw new UserError('Buyurtma topilmadi', 404);
     if (order.status !== 'awaiting_payment' && order.status !== 'expired') return null;
     const claimed = await q(`update starnex.orders set claimed_at = now() where id = $1 and claimed_at is null returning id`, [id]);
-    return claimed.length ? order : null;
+    return { order, first: claimed.length > 0 };
+  });
+}
+
+/** Ties a picture of the transfer to the payment it is most likely for. `repeated`: the same picture came with another order. */
+export async function attachCheck(userId: number, key: string): Promise<{ order: Order; repeated: boolean } | 'none' | 'enough'> {
+  return transaction(async q => {
+    const [open] = await q<{ id: string; count: number }>(`select id, check_count as count from starnex.orders where user_id = $1 and method = 'card' and created_at > now() - interval '2 days'
+      and (status = 'awaiting_payment' or (status = 'expired' and claimed_at is not null))
+      order by (claimed_at is not null and check_at is null) desc, claimed_at desc nulls last, created_at desc limit 1 for update`, [userId]);
+    if (!open) return 'none';
+    if (open.count >= 3) return 'enough'; // Every picture reaches the admin's chat.
+    const repeated = (await q('select 1 from starnex.orders where check_key = $1 and id <> $2 limit 1', [key, open.id])).length > 0;
+    const [order] = await q<Order>(`update starnex.orders o set claimed_at = coalesce(claimed_at, now()), check_at = now(), check_key = $2, check_count = check_count + 1 where o.id = $1 returning ${columns}`, [open.id, key]);
+    return { order, repeated };
+  });
+}
+
+/** The admin found no such money. A bank notice that comes later still counts. */
+export async function rejectOrder(id: string, adminId: number): Promise<Order> {
+  return transaction(async q => {
+    const order = await lockOrder(q, id);
+    if (order.status !== 'awaiting_payment' && order.status !== 'expired') throw new UserError('Bu to‘lov allaqachon ko‘rib chiqilgan');
+    const [updated] = await q<Order>(`update starnex.orders o set status = 'cancelled', rejected_at = now(), closed_by = $2 where o.id = $1 returning ${columns}`, [id, adminId]);
+    return updated;
   });
 }
 

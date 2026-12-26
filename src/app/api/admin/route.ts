@@ -6,8 +6,8 @@ import { missingDeliverySettings, runDeliveries, testDelivery, testGiftAccount }
 import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
 import { requireAdmin, respond } from '@/lib/server/http';
-import { adjustBalance, completeOrder, confirmManually, getAdminOverview, getShopConfig, payWeeklyBonus, refundOrder, requestDelivery, saveSettings, UserError } from '@/lib/server/store';
-import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, telegramCall } from '@/lib/server/telegram';
+import { adjustBalance, completeOrder, confirmManually, getAdminOverview, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, UserError } from '@/lib/server/store';
+import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, announceRejection, telegramCall } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +42,7 @@ export function POST(request: Request) {
   return respond(async () => {
     const admin = requireAdmin(request);
     const input = z.discriminatedUnion('action', [
-      z.object({ action: z.enum(['confirm', 'complete', 'refund', 'deliver']), id: z.string().uuid() }),
+      z.object({ action: z.enum(['confirm', 'reject', 'complete', 'refund', 'deliver']), id: z.string().uuid() }),
       z.object({ action: z.literal('weekly_bonus') }),
       z.object({ action: z.literal('test_delivery') }),
       z.object({ action: z.literal('test_gift') }),
@@ -72,6 +72,8 @@ export function POST(request: Request) {
       await saveSettings(command.values, admin.id);
     } else if (command.action === 'confirm') {
       await announceConfirmedPayment(await confirmManually(command.id, admin.id));
+    } else if (command.action === 'reject') {
+      await announceRejection(await rejectOrder(command.id, admin.id));
     } else if (command.action === 'complete') {
       const { order, cashback } = await completeOrder(command.id, admin.id);
       await announceDelivery(order, cashback);

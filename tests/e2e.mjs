@@ -25,6 +25,7 @@ const telegram = createServer((request, response) => {
     const method = request.url.split('/').pop(), body = request.headers['content-type']?.startsWith('multipart/') ? { form: raw } : JSON.parse(raw || '{}');
     if (body.chat_id === 32 && (dropped += 1) <= 2) return request.socket.destroy();
     sent.push({ method, body });
+    if (method === 'sendMessage' && body.chat_id === 33) return response.end('{"ok":false,"description":"bot was blocked by the user"}');
     if (method === 'sendPhoto' && body.chat_id === 31) return response.end('{"ok":false,"description":"no picture"}');
     if (method === 'getChatMember' && channel.down) return response.end('{"ok":false,"description":"Internal Server Error"}');
     if (method === 'setChatPhoto' && channel.locked) return response.end('{"ok":false,"description":"not enough rights"}');
@@ -90,7 +91,7 @@ const admin = body => call(ADMIN, '/api/admin', body);
 const shop = async values => assert.equal((await admin({ action: 'settings', values })).status, 200);
 const fund = (userId, amount) => admin({ action: 'adjust', userId, amount, note: '', requestId: crypto.randomUUID() });
 const buy = async (quantity = 50, recipient = 'receiver') => { const { order } = await call(20, '/api/orders', { kind: 'stars', method: 'balance', recipient, quantity }); assert.equal(order?.status, 'paid'); return order; };
-const told = (id, ...texts) => sent.some(m => m.body.chat_id === id && texts.every(text => m.body.text.includes(text)));
+const told = (id, ...texts) => sent.some(m => m.body.chat_id === id && texts.every(text => m.body.text?.includes(text)));
 // A message leaves just after the state it reports is saved.
 const heard = async (...what) => { for (let i = 0; i < 40 && !told(...what); i += 1) await new Promise(resolve => setTimeout(resolve, 50)); return told(...what); };
 const setChannel = (from, status = 'administrator', more = {}) => hook({ my_chat_member: { chat: { id: channel.id, type: 'channel', title: 'Sotuvlar' }, from: { id: from }, date: now(), new_chat_member: { status, can_post_messages: status === 'administrator', ...more } } });
@@ -125,7 +126,7 @@ const tests = {
     const order = await topup(30, 10000);
     await press(30, 'show:orders'); assert.match(last(30).body.text, /Balans to‘ldirish[^]*To‘lov kutilmoqda/);
     await call(30, `/api/orders/${order.id}`, { action: 'cancel' });
-    await press(30, 'show:help'); assert.match(last(30).body.text, /To‘lov qildim/);
+    await press(30, 'show:help'); assert.match(last(30).body.text, /To‘ladim/);
     await press(30, 'show:support'); assert.match(last(30).body.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/\w+$/);
     for (const file of ['avatar', 'welcome', 'channel']) assert.equal((await fetch(`${base}/bot/${file}.jpg`)).headers.get('content-type'), 'image/jpeg');
     if (databaseUrl) for (const method of ['setChatMenuButton', 'setMyCommands', 'setMyDescription', 'setMyShortDescription', 'setMyProfilePhoto']) assert.ok(sent.some(m => m.method === method), method);
@@ -143,12 +144,17 @@ const tests = {
     assert.equal((await me(1)).balance, 20000);
     assert.equal(await statusOf(1, order), 'completed');
   },
-  async 'automatic Stars payment reaches buyer and admin'() {
-    const { order } = await stars(7, 'card');
-    await business(order.paymentAmount, now() + 60);
+  async 'Stars and gifts are bought from the balance only'() {
+    const refused = await stars(7, 'card');
+    assert.equal(refused.status, 409); assert.match(refused.error, /balansingizni to‘ldiring/);
+    assert.equal((await me(7)).orders.length, 0);
+    const first = await topup(7, 10000);
+    await business(first.paymentAmount, now() + 60);
+    assert.ok(sent.some(m => m.body.chat_id === ADMIN && m.body.text?.includes('avtomatik tasdiqlandi')));
+    const { order } = await stars(7, 'balance');
     assert.equal(await statusOf(7, order), 'paid');
-    assert.ok(sent.some(m => m.body.chat_id === 7 && m.body.text.includes('tasdiqlandi')));
-    assert.ok(sent.some(m => m.body.chat_id === ADMIN && m.body.text.includes(order.id)));
+    assert.ok(sent.some(m => m.body.chat_id === 7 && m.body.text?.includes('tasdiqlandi')));
+    assert.ok(sent.some(m => m.body.chat_id === ADMIN && m.body.text?.includes(order.id)));
     assert.equal(await hook({ business_connection: { id: 'owner', user: { id: ADMIN }, is_enabled: true } }), 200);
     assert.ok((await call(ADMIN, '/api/admin')).notice);
   },
@@ -163,7 +169,7 @@ const tests = {
     const { order } = await stars(1, 'balance');
     assert.equal(order.status, 'paid');
     assert.equal((await me(1)).balance, 10000);
-    assert.ok(sent.some(m => m.method === 'sendMessage' && m.body.chat_id === ADMIN && m.body.text.includes(order.id)));
+    assert.ok(sent.some(m => m.method === 'sendMessage' && m.body.chat_id === ADMIN && m.body.text?.includes(order.id)));
     await Promise.all([press(ADMIN, `done:${order.id}`), press(ADMIN, `done:${order.id}`)]);
     assert.equal((await me(1)).balance, 10100);
     assert.equal(await statusOf(1, order), 'completed');
@@ -179,13 +185,46 @@ const tests = {
     assert.equal((await call(ADMIN, '/api/admin', { action: 'refund', id: order.id })).status, 409);
     assert.equal((await me(1)).balance, 10100);
   },
-  async 'card purchase through the I-paid button'() {
-    const { order } = await stars(3, 'card');
+  async 'a payment without a bank notice is settled by the admin from its picture'() {
+    const picture = (id, key, more = {}) => hook({ message: { message_id: 1, date: now(), chat: { id, type: 'private' }, from: { id, username: `user${id}` }, photo: [{ file_id: 'small', file_unique_id: 's' }, { file_id: `file-${key}`, file_unique_id: key }], ...more } });
+    const claim = (id, order) => call(id, `/api/orders/${order.id}`, { action: 'claim' });
+    const checks = order => sent.filter(m => m.body.chat_id === ADMIN && JSON.stringify(m.body.reply_markup ?? '').includes(`paid:${order.id}`));
+    await picture(3, 'early'); assert.ok(told(3, 'chek kutilayotgan to‘lov yo‘q'));
+    const order = await topup(3, 20000);
     assert.equal((await call(1, `/api/orders/${order.id}`, { action: 'cancel' })).status, 404);
-    assert.equal((await call(3, `/api/orders/${order.id}`, { action: 'claim' })).status, 200);
-    assert.ok(sent.some(m => JSON.stringify(m.body).includes(`paid:${order.id}`)));
-    await press(ADMIN, `paid:${order.id}`);
-    assert.equal(await statusOf(3, order), 'paid');
+    assert.equal((await claim(1, order)).status, 404);
+    assert.equal((await claim(3, order)).chat, 'https://t.me/shop_bot');
+    assert.ok(told(3, 'chekini shu yerga yuboring')); assert.equal(checks(order).length, 0);
+    await picture(3, 'one', { forward_origin: { type: 'user', date: now(), sender_user: { id: 77 } } });
+    const [check] = checks(order);
+    assert.deepEqual([check.method, check.body.photo], ['sendPhoto', 'file-one']);
+    assert.match(check.body.caption, /@user3/); assert.ok(!check.body.caption.includes('DIQQAT'));
+    assert.ok(JSON.stringify(check.body.reply_markup).includes(`reject:${order.id}`));
+    assert.ok((await me(3)).orders[0].checkAt);
+    // Only the admin decides, and only once.
+    await press(3, `paid:${order.id}`); await press(3, `reject:${order.id}`);
+    assert.equal(await statusOf(3, order), 'awaiting_payment');
+    await Promise.all([press(ADMIN, `paid:${order.id}`), press(ADMIN, `paid:${order.id}`)]); await press(ADMIN, `reject:${order.id}`);
+    assert.equal(await statusOf(3, order), 'completed'); assert.equal((await me(3)).balance, 20000);
+    // The same picture again is pointed out; a refused payment adds nothing, unless the bank's own notice comes after all.
+    const second = await topup(3, 30000);
+    await claim(3, second); await picture(3, 'one');
+    assert.match(checks(second)[0].body.caption, /DIQQAT/);
+    await hook({ message: { message_id: 1, date: now(), chat: { id: 3, type: 'private' }, from: { id: 3 }, document: { file_id: 'pdf', file_unique_id: 'p', mime_type: 'application/pdf' } } });
+    assert.equal(checks(second)[1].method, 'sendDocument');
+    await picture(3, 'three'); await picture(3, 'four'); assert.equal(checks(second).length, 3);
+    await press(ADMIN, `reject:${second.id}`);
+    assert.ok(told(3, 'tasdiqlanmadi')); assert.equal((await me(3)).balance, 20000);
+    assert.deepEqual((({ status, rejectedAt }) => [status, Boolean(rejectedAt)])((await me(3)).orders[0]), ['cancelled', true]);
+    await business(second.paymentAmount, now() + 60);
+    assert.equal((await me(3)).balance, 50000);
+    // The panel can refuse too, but not twice.
+    const third = await topup(3, 40000); await claim(3, third);
+    assert.equal((await call(3, '/api/admin', { action: 'reject', id: third.id })).status, 403);
+    assert.deepEqual([(await admin({ action: 'reject', id: third.id })).status, (await admin({ action: 'reject', id: third.id })).status], [200, 409]);
+    // A buyer the bot cannot write to is still seen by the admin.
+    const silent = await topup(33, 10000); await claim(33, silent);
+    assert.match(checks(silent)[0].body.text, /chek yo‘q/);
   },
   async 'limits open orders and keeps amounts unique'() {
     const results = await Promise.all([1, 2, 3, 4].map(() => call(4, '/api/orders', { kind: 'balance', amount: 50000 })));
@@ -193,8 +232,8 @@ const tests = {
     assert.equal(new Set(results.filter(r => r.order).map(r => r.order.paymentAmount)).size, 3);
   },
   async 'validates input'() {
-    assert.equal((await stars(5, 'card', 49)).status, 400);
-    assert.equal((await stars(5, 'card', 50.5)).status, 400);
+    assert.equal((await stars(5, 'balance', 49)).status, 400);
+    assert.equal((await stars(5, 'balance', 50.5)).status, 400);
     assert.equal((await call(5, '/api/orders', { kind: 'balance', amount: -1 })).status, 400);
     assert.equal((await stars(5, 'balance')).status, 409);
   },
@@ -216,7 +255,7 @@ const tests = {
     const account = await me(8);
     assert.equal(account.balance, 15000);
     assert.deepEqual(account.credits.map(c => c.amount), [15000]);
-    assert.equal(sent.filter(m => m.body.chat_id === 8 && m.body.text.includes('Sovg‘a')).length, 1);
+    assert.equal(sent.filter(m => m.body.chat_id === 8 && m.body.text?.includes('Sovg‘a')).length, 1);
     const change = amount => call(ADMIN, '/api/admin', { action: 'adjust', userId: 8, amount, note: '', requestId: crypto.randomUUID() });
     assert.equal((await change(-15001)).status, 409);
     assert.equal((await change(0)).status, 400);
@@ -259,7 +298,8 @@ const tests = {
     assert.equal(world.searches, searches);
     const state = async username => (await fetch(`${base}/api/recipient?username=${username}`, { headers: { 'x-telegram-init-data': initData(11) } })).json();
     for (const username of ['nobody', 'somechannel', 'ab', '7abcd', 'x%26method%3DlogOut']) assert.equal((await state(username)).status, 'missing');
-    const order = recipient => call(11, '/api/orders', { kind: 'stars', method: 'card', recipient, quantity: 50 });
+    await me(11); assert.equal((await fund(11, 100_000)).status, 200);
+    const order = recipient => call(11, '/api/orders', { kind: 'stars', method: 'balance', recipient, quantity: 50 });
     const refused = await order('nobody');
     assert.equal(refused.status, 400); assert.match(refused.error, /To‘g‘ri username/);
     world.down = true;
@@ -341,7 +381,7 @@ const tests = {
     assert.equal((await admin({ action: 'refund', id: order.id })).status, 200);
   },
   async 'a lost Fragment login is reported once, and so is its return'() {
-    const count = text => sent.filter(m => m.body.chat_id === ADMIN && m.body.text.includes(text)).length;
+    const count = text => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes(text)).length;
     world.down = true; await new Promise(resolve => setTimeout(resolve, 900));
     assert.equal(count('Fragment ulanishi uzildi'), 0); // An outage is not a logout.
     world.down = false; world.loggedIn = false;
@@ -426,7 +466,7 @@ const tests = {
     const { order: rose } = await order('rose', 5000);
     assert.equal((await admin({ action: 'refund', id: rose.id })).status, 200);
     assert.equal((await me(12390)).balance, 6535);
-    assert.equal((await order('heart', 3500, 'card')).order.status, 'awaiting_payment');
+    assert.equal((await order('heart', 3500, 'card')).status, 409); // Balance only.
     // Telegram takes the seasonal bear away, brings the ordinary one back and adds a gift nobody has seen before.
     const listed = async name => { for (let i = 0; i < 60; i += 1) { if ((await prices()).some(item => item.name === name)) return true; await new Promise(resolve => setTimeout(resolve, 100)); } return false; };
     assert.ok(!told(ADMIN, 'sotuvga chiqdi')); // The first list is no news.

@@ -48,6 +48,11 @@ create table if not exists starnex.ledger (
 );
 -- When the sale was posted to the Telegram channel.
 alter table starnex.orders add column if not exists posted_at timestamptz;
+-- The buyer's picture of the transfer, sent to the bot when no bank notice came. The picture itself stays with Telegram.
+alter table starnex.orders add column if not exists check_at timestamptz;
+alter table starnex.orders add column if not exists check_key text;
+alter table starnex.orders add column if not exists check_count integer not null default 0;
+alter table starnex.orders add column if not exists rejected_at timestamptz;
 alter table starnex.ledger add column if not exists note text;
 -- Which gift was ordered (src/app/gifts.ts); its quantity is what it costs in Stars.
 alter table starnex.orders add column if not exists gift text;
