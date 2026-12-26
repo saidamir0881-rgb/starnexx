@@ -10,7 +10,7 @@
 :root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;height:100vh;height:100dvh;overflow:hidden;display:grid;place-items:center;padding:24px;text-align:center;color:#f5f5f7;font:14px Manrope,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 50% 36%,#6c69d4,#3b3a90 60%)}
 main{position:relative;z-index:1;opacity:0;animation:show .4s .35s forwards}
-.star{width:104px;height:104px;margin:0 auto 26px;filter:drop-shadow(0 0 26px #ffb82e88);animation:pulse 2.2s ease-in-out infinite}
+.star{width:168px;height:168px;margin:0 auto 22px;filter:drop-shadow(0 0 26px #ffb82e88);animation:pulse 2.2s ease-in-out infinite}
 h1{margin:0 0 10px;font-size:30px;letter-spacing:5px;text-indent:5px}
 p{margin:0;min-height:42px;max-width:280px;line-height:1.5;color:#efeaff}
 .bar{width:180px;height:4px;margin:24px auto 26px;border-radius:4px;background:#ffffff40;overflow:hidden}
@@ -26,7 +26,7 @@ a{display:inline-block;padding:13px 24px;border-radius:16px;background:#ffb82e;c
 <body>
 <div class="snow" id="snow" aria-hidden="true"></div>
 <main>
-<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe0a0"/><stop offset=".5" stop-color="#ffb82e"/><stop offset="1" stop-color="#c97f12"/></linearGradient></defs><path fill="url(#g)" stroke="url(#g)" stroke-width="1.6" stroke-linejoin="round" d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>
+<svg class="star" viewBox="10 10 220 215" aria-hidden="true"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="50" y1="20" x2="190" y2="230"><stop offset="0" stop-color="#FFE98F"/><stop offset=".5" stop-color="#FFC53D"/><stop offset="1" stop-color="#FF8A1A"/></linearGradient></defs><g transform="rotate(-8 120 126)"><path d="M120 34L150.28 84.32L207.5 97.57L169 141.92L174.08 200.43L120 177.52L65.92 200.43L71 141.92L32.5 97.57L89.72 84.32Z" fill="url(#g)" stroke="url(#g)" stroke-width="28" stroke-linejoin="round"/><ellipse cx="96" cy="118" rx="12" ry="15" fill="#2A1A5E"/><circle cx="100" cy="112" r="5" fill="#fff"/><circle cx="92.500" cy="124" r="2.500" fill="#fff"/><path d="M133 121Q145 107 157 121" fill="none" stroke="#2A1A5E" stroke-width="7.500" stroke-linecap="round"/><path d="M104 139Q121 146 140 139Q138 163 121 163Q106 162 104 139Z" fill="#2A1A5E" stroke="#2A1A5E" stroke-width="4" stroke-linejoin="round"/><path d="M111 156Q121 147 132 156Q127 162 121 162Q115 162 111 156Z" fill="#FF5C8A"/><ellipse cx="79" cy="138" rx="9" ry="6" fill="#FF7A59" opacity=".6"/><ellipse cx="163" cy="138" rx="9" ry="6" fill="#FF6A3D" opacity=".6"/></g></svg>
 <h1>STARNEX</h1>
 <p id="text" role="status">Do‘kon ochilmoqda…</p>
 <div class="bar"><i></i></div>
@@ -52,8 +52,8 @@ for (let i = 0; i < 16; i += 1) {
 (async () => {
   for (;;) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
-    // The hosting's own waiting page has no permission to be read from here, so it never counts as ready.
-    const ready = await fetch(shop + '/health', { cache: 'no-store', signal: stop.signal }).then(answer => answer.ok, () => false);
+    // Only the shop itself answers this way: the hosting's own waiting page never counts as ready.
+    const ready = await fetch(shop + '/health', { cache: 'no-store', signal: stop.signal }).then(async answer => answer.ok && (await answer.json()).ok === true).catch(() => false);
     clearTimeout(timer);
     if (ready) return location.replace(target);
     const waited = Date.now() - started;

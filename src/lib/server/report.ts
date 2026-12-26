@@ -36,19 +36,25 @@ async function report() {
   checked = last;
 }
 
-/** The free server falls asleep after 15 minutes without a visitor; in the evening it visits itself until the report is out. */
+/**
+ * The free server falls asleep after 15 minutes without a visitor, and the next customer then meets the hosting's own
+ * loading page. From 06:00 to 02:00 it visits itself. It rests at night because a month has only 750 free hours, and it
+ * asks for a picture because a visit to the database would use up the database's free hours.
+ */
+const resting = (at: number) => { const hour = new Date(shopClock(at)).getUTCHours(); return hour >= 2 && hour < 6; };
 let visited = Date.now();
 async function stayAwake() {
   const { appUrl } = getConfig();
-  if (process.env.NODE_ENV !== 'production' || !appUrl || new Date(shopClock(Date.now())).getUTCHours() < 20 || Date.now() - visited < 10 * minute) return;
+  if (process.env.NODE_ENV !== 'production' || !appUrl || resting(Date.now()) || Date.now() - visited < 10 * minute) return;
   visited = Date.now();
-  await fetch(new URL('/health', appUrl), { signal: AbortSignal.timeout(20_000) });
+  const answer = await fetch(new URL('/bot/avatar.jpg', appUrl), { signal: AbortSignal.timeout(20_000), cache: 'no-store' });
+  await answer.arrayBuffer();
 }
 
 export function watchReports() {
   const look = async () => {
     await report().catch(failed('Could not post the daily report'));
-    await stayAwake().catch(failed('Could not stay awake for the daily report'));
+    await stayAwake().catch(failed('Could not stay awake'));
     setTimeout(look, 20_000);
   };
   void look();

@@ -12,14 +12,18 @@ const isSize = (stars: number): stars is GiftSize => (giftSizes as readonly numb
 const priceOf = (stars: GiftSize, config: AppConfig) => config[`gift${stars}`];
 
 let pictures = new Map<string, { still: string; moving: string }>();
-let checkedAt = 0, running: Promise<void> | undefined;
+let saved = '', checkedAt = 0, running: Promise<void> | undefined;
 async function check() {
   const { gifts } = await telegramCall<{ gifts: TelegramGift[] }>('getAvailableGifts', {});
   if (!gifts?.length) throw new Error('Telegram sent no gifts');
   pictures = new Map(gifts.map(({ id, sticker }) => [id, { still: (sticker.thumbnail ?? sticker).file_id, moving: sticker.file_id }]));
   // Limited gifts sell out within minutes, and some are only for Premium accounts.
   const ordinary = gifts.filter(gift => !gift.total_count && !gift.is_premium).map(gift => ({ id: gift.id, emoji: gift.sticker.emoji || '🎁', stars: gift.star_count }));
+  // An unchanged list leaves the database asleep.
+  const list = JSON.stringify(ordinary);
+  if (list === saved) { checkedAt = Date.now(); return; }
   const { first, added, removed } = await saveGiftList(ordinary);
+  saved = list;
   checkedAt = Date.now();
   if (first || !(added.length + removed.length)) return;
   const config = await getShopConfig();
