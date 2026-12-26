@@ -73,7 +73,7 @@ export async function show(screen: Screen, chatId: number, user: User) {
 }
 
 /** Raise this to publish a changed profile. Between versions the owner's own edits in BotFather are left alone. */
-const PROFILE = 5, TEXTS = 4, AVATAR = 5;
+const PROFILE = 6, TEXTS = 6, AVATAR = 5;
 export async function setUpBot() {
   // The address may change with a setting, so the button is set on every start.
   await telegramCall('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Do‘kon', web_app: { url: getConfig().openUrl } } });
@@ -91,11 +91,13 @@ export async function setUpBot() {
 }
 
 async function publishTexts() {
+  // If Telegram does not answer, nothing is saved and the next start tries again.
+  const channel = (await getChannel())?.url?.replace('https://t.me/', '@').replace('@+', 't.me/+');
   await telegramCall('setMyCommands', { commands: [
     { command: 'start', description: '⭐ Bosh menyu va do‘kon' }, { command: 'balance', description: '💰 Balansim' },
     { command: 'orders', description: '📦 Buyurtmalarim' }, { command: 'help', description: '❓ Qanday olinadi' },
     { command: 'support', description: '💬 Yordam xizmati' },
   ] });
-  await telegramCall('setMyDescription', { description: '⭐ STARNEX — Telegram Stars do‘koni\n\n💳 To‘lov so‘mda, istalgan kartadan\n👥 O‘zingizga yoki do‘stingizga: faqat username kerak\n🎁 Xaridlardan keshbek va haftalik bonuslar\n🔒 Parol va SMS kod so‘ralmaydi\n\nBoshlash uchun pastdagi tugmani bosing 👇' });
-  await telegramCall('setMyShortDescription', { short_description: `⭐ Telegram Stars so‘mda, istalgan kartadan. Keshbek va haftalik bonuslar. Yordam: @${supportName}` });
+  await telegramCall('setMyDescription', { description: `⭐ STARNEX — Telegram Stars do‘koni\n\n💳 To‘lov so‘mda, istalgan kartadan\n👥 O‘zingizga yoki do‘stingizga: faqat username kerak\n🎁 Xaridlardan keshbek va haftalik bonuslar\n🔒 Parol va SMS kod so‘ralmaydi${channel ? `\n📢 Kanalimiz: ${channel}` : ''}\n\nBoshlash uchun pastdagi tugmani bosing 👇` });
+  await telegramCall('setMyShortDescription', { short_description: `⭐ Telegram Stars so‘mda, istalgan kartadan.${channel ? ` Kanal: ${channel}.` : ' Keshbek va haftalik bonuslar.'} Yordam: @${supportName}` });
 }
