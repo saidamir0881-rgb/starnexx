@@ -136,7 +136,7 @@ async function payGift(delivery: Delivery, account: GiftAccount, peer: Awaited<R
   const result = await finishDelivery(delivery);
   step('gift given');
   console.info('Delivery steps:', steps.text.join(', '));
-  if (result) await announceDelivery(result.order, result.cashback);
+  if (result) await announceDelivery(result);
 }
 
 async function settleGift(delivery: Delivery) {
@@ -228,7 +228,7 @@ async function confirm(delivery: Delivery) {
     const result = await finishDelivery(delivery);
     step('Stars given');
     console.info('Delivery steps:', steps.text.join(', '));
-    if (result) await announceDelivery(result.order, result.cashback);
+    if (result) await announceDelivery(result);
   } else if (now() > delivery.landedAt + ticks(48)) {
     mode = 'new';
     await doubt(delivery, 'Pul yuborildi, lekin Fragment tasdiqlamadi');

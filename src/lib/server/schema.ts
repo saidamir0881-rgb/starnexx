@@ -73,7 +73,7 @@ do $$ begin
 end $$;
 alter table starnex.ledger add column if not exists admin_id bigint;
 do $$ begin
-  if not exists (select 1 from pg_constraint where conname = 'ledger_type_v2') then
+  if not exists (select 1 from pg_constraint where conname in ('ledger_type_v2', 'ledger_type_v3')) then
     alter table starnex.ledger drop constraint if exists ledger_type_check;
     alter table starnex.ledger add constraint ledger_type_v2 check (type in ('topup','purchase','refund','cashback','weekly_bonus','adjustment'));
   end if;
@@ -144,6 +144,42 @@ create table if not exists starnex.texts (
   updated_at timestamptz not null default now()
 );
 alter table starnex.users add column if not exists blocked boolean not null default false;
+-- Where a customer came from and who invited them, noted once, when the bot first sees them. 'silent': the bot may not write to them.
+alter table starnex.users add column if not exists source text;
+alter table starnex.users add column if not exists invited_by bigint references starnex.users(id);
+alter table starnex.users add column if not exists silent boolean not null default false;
+create index if not exists users_invited on starnex.users(invited_by) where invited_by is not null;
+create table if not exists starnex.sources (code text primary key, name text not null, created_at timestamptz not null default now());
+insert into starnex.sources(code, name) values ('kanal','Telegram kanal'), ('instagram','Instagram'), ('youtube','YouTube') on conflict do nothing;
+create table if not exists starnex.promos (
+  code text primary key,
+  amount bigint not null check (amount > 0),
+  max_uses integer not null check (max_uses > 0),
+  uses integer not null default 0,
+  new_only boolean not null default false,
+  active boolean not null default true,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists starnex.broadcasts (
+  id uuid primary key,
+  text text not null,
+  photo text,
+  button boolean not null default true,
+  state text not null check (state in ('draft','sending','done','stopped')),
+  cursor bigint not null default 0,
+  sent integer not null default 0,
+  failed integer not null default 0,
+  created_by bigint not null,
+  created_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'ledger_type_v3') then
+    alter table starnex.ledger drop constraint if exists ledger_type_v2;
+    alter table starnex.ledger add constraint ledger_type_v3 check (type in ('topup','purchase','refund','cashback','weekly_bonus','adjustment','promo','referral'));
+  end if;
+end $$;
 -- When the admin was told that this order has been waiting for too long.
 alter table starnex.orders add column if not exists alerted_at timestamptz;
 create index if not exists orders_completed on starnex.orders(completed_at) where status = 'completed';

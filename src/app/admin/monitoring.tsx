@@ -17,7 +17,7 @@ const icons = { topup: '💳', sold: '✅', refund: '↩️', rejected: '❌', p
 export const actLabels: Record<string, string> = {
   confirm: 'To‘lovni tasdiqladi', reject: 'To‘lovni rad etdi', complete: 'Yetkazildi deb belgiladi', refund: 'Pulni qaytardi', deliver: 'Avtomatik yubordi', weekly_bonus: 'Haftalik bonus berdi',
   adjust: 'Balansni o‘zgartirdi', settings: 'Sozlamani o‘zgartirdi',
-  card: 'Kartani almashtirdi', close: 'Do‘konni yopdi', open: 'Do‘konni ochdi', block: 'Mijozni blokladi', unblock: 'Mijozni blokdan chiqardi', write: 'Mijozga yozdi', backup: 'Zaxira nusxa oldi',
+  card: 'Kartani almashtirdi', close: 'Do‘konni yopdi', open: 'Do‘konni ochdi', block: 'Mijozni blokladi', unblock: 'Mijozni blokdan chiqardi', write: 'Mijozga yozdi', backup: 'Zaxira nusxa oldi', broadcast: 'Hammaga xabar yubordi', broadcast_stop: 'Xabar yuborishni to‘xtatdi', promo: 'Promokod yaratdi', promo_switch: 'Promokodni yoqdi yoki o‘chirdi', source: 'Reklama havolasi qo‘shdi',
 };
 const count = (n: number) => n.toLocaleString('ru-RU');
 const short = (day: string) => day.split('-').reverse().slice(0, 2).join('.');
@@ -58,7 +58,7 @@ export function Monitoring({ say }: { say: Say }) {
   }, [load, range]);
   const ranges = [['Bugun', shopDay(), shopDay()], ['Kecha', shopDay(1), shopDay(1)], ['7 kun', shopDay(6), shopDay()], ['30 kun', shopDay(29), shopDay()]];
   const single = range.from === range.to, now = data?.now, before = data?.before;
-  const steps = data ? [['Do‘konga kirdi', data.funnel.visited], ['Buyurtma berdi', data.funnel.tried], ['Pul to‘ladi', data.funnel.paid], ['Xarid oldi', data.funnel.bought]] as const : [];
+  const steps = data ? [['Do‘konga kirdi', data.funnel.visited], ['Buyurtma berdi', data.funnel.tried], ['Balans to‘ldirdi', data.funnel.paid], ['Xarid oldi', data.funnel.bought]] as const : [];
   return <section className="admin-section"><div className="admin-section-heading"><div><h2>Monitoring</h2><p>{single ? `${short(range.from)} kuni` : `${short(range.from)} – ${short(range.to)}`}</p></div></div>
     <div className="seg">{ranges.map(([label, from, to]) => <button key={label} className={range.from === from && range.to === to ? 'active' : ''} onClick={() => setRange({ from, to })}>{label}</button>)}
       <input type="date" aria-label="Kunni tanlash" value={single ? range.from : ''} max={shopDay()} min="2026-12-23" onChange={event => { const day = event.target.value; if (day) setRange({ from: day, to: day }); }}/></div>

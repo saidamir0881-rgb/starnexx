@@ -372,7 +372,7 @@ option{color:#fff;background:#3c3b8f}
 .clock path{transform-origin:12px 12px}.clock-minute{animation:clock 2s linear infinite}.clock-hour{animation:clock 16s linear infinite}@keyframes clock{to{transform:rotate(360deg)}}
 
 /* Admin: sections with a picture above the name, so that all of them fit on a phone. */
-@media(max-width:760px){.admin-tabs button{position:relative;flex-direction:column;gap:3px;min-height:50px;padding:5px 1px;font-size:10px}.admin-tabs button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.admin-tabs b{position:absolute;top:2px;right:8px;font-size:10px}.admin-shell{padding-left:14px;padding-right:14px}}
+@media(max-width:760px){.admin-tabs button{position:relative;flex-direction:column;gap:3px;min-height:50px;padding:5px 0;font-size:9.5px;letter-spacing:-.25px}.admin-tabs button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.admin-tabs b{position:absolute;top:2px;right:8px;font-size:10px}.admin-shell{padding-left:14px;padding-right:14px}}
 .seg{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px}.seg button,.seg input{min-height:40px;padding:0 14px;border:1px solid #ffffff2e;border-radius:13px;background:#ffffff14;color:var(--text);font-size:13px;font-weight:700;color-scheme:dark}.seg button.active{border-color:var(--gold);color:var(--gold)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px}.tile{display:grid;align-content:start;gap:4px;padding:13px 14px;border:1px solid #ffffff2e;border-radius:17px;background:#ffffff14}.tile>span{color:var(--muted);font-size:12px}.tile strong{font-size:19px;overflow-wrap:anywhere}.tile small{color:var(--muted);font-size:11px}
 .panel{margin-top:12px;padding:15px;border:1px solid #ffffff2e;border-radius:19px;background:#ffffff14}.panel h3{margin:0 0 3px;font-size:15px}.panel>p{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.5}
@@ -384,3 +384,7 @@ option{color:#fff;background:#3c3b8f}
 .note-input.tall{height:auto;min-height:88px;padding:12px 14px;resize:vertical;font-family:inherit;line-height:1.45}.tool-row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .guide{display:grid;gap:8px}.guide details{border:1px solid #ffffff2e;border-radius:16px;background:#ffffff14}.guide summary{padding:14px;font-size:14px;font-weight:700;cursor:pointer}.guide ol{margin:0;padding:0 16px 14px 34px;color:#dfe0f6;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 .closed-note{font-size:14px}
+.pick{position:relative;cursor:pointer}.config-row.pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.check-line{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13px}.check-line input{width:20px;height:20px;accent-color:var(--gold)}.one-line{display:block;max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bonus-box{display:grid;gap:10px;margin-top:12px;padding:16px}.bonus-box p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}.bonus-box p b{color:var(--text)}.promo-line{display:grid;grid-template-columns:1fr auto;gap:8px}.promo-line .primary-button{width:auto;min-height:46px;margin:0;padding:0 18px}
+.note-input::placeholder{color:#c3c6ea;opacity:.85}
+@media(max-width:389px){.admin-tabs{gap:1px;padding:4px 3px}.admin-tabs button{font-size:9px;letter-spacing:-.3px}}

@@ -30,7 +30,7 @@ const telegram = createServer((request, response) => {
     if (method === 'getChatMember' && channel.down) return response.end('{"ok":false,"description":"Internal Server Error"}');
     if (method === 'setChatPhoto' && channel.locked) return response.end('{"ok":false,"description":"not enough rights"}');
     if (method === 'getAvailableGifts' && !catalog) return response.end('{"ok":false,"description":"down"}');
-    const result = method === 'getAvailableGifts' ? { gifts: catalog } : method === 'getFile' ? { file_path: 'stickers/file_1.webp' } : method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
+    const result = method === 'sendPhoto' && body.form ? { photo: [{ file_id: 'small' }, { file_id: 'big' }] } : method === 'getAvailableGifts' ? { gifts: catalog } : method === 'getFile' ? { file_path: 'stickers/file_1.webp' } : method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
       : method === 'getChatMember' ? { status: channel.members.has(body.user_id) ? 'member' : 'left' } : method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({ ok: true, result }));
@@ -701,6 +701,56 @@ const tests = {
     const mornings = about('Xayrli tong');
     assert.equal(mornings.length, 3); // The first start and two days that were turned back.
     assert.match(mornings.at(-1).body.text, /Savdo: [\d\s]+ so‘m[^]*Stars: 150, 🎁 sovg‘a: 1[^]*Sizni kutyapti: \d+ ta buyurtma[^]*Hamyonda [\d.]+ TON/);
+  },
+  async 'promo codes, invitations and links bring customers, each reward once'() {
+    const grow = (body, id = ADMIN) => call(id, '/api/admin/growth', body), redeem = (id, code) => call(id, '/api/promo', { code });
+    const begin = (id, link) => hook({ message: { message_id: 1, date: now(), chat: { id, type: 'private' }, from: { id, first_name: `U${id}`, username: `user${id}` }, text: `/start${link ? ` ${link}` : ''}` } });
+    const promo = { action: 'promo', code: 'YANGI', amount: 2000, uses: 2, days: 7, newOnly: true };
+    assert.equal((await grow(promo, 1)).status, 403); assert.equal((await call(1, '/api/admin/growth')).status, 403);
+    assert.deepEqual([(await grow(promo)).status, (await grow(promo)).status, (await grow({ ...promo, code: 'A B' })).status, (await grow({ ...promo, code: 'KATTA', amount: 200_000 })).status], [200, 409, 400, 400]);
+    for (const id of [51, 52, 53, 54]) await me(id);
+    const both = await Promise.all([1, 2, 3].map(() => redeem(51, 'yangi'))); // At once, and written in small letters.
+    assert.deepEqual(both.map(r => r.status).sort(), [200, 409, 409]); assert.equal((await me(51)).balance, 2000);
+    assert.deepEqual((await me(51)).credits.map(c => c.amount), [2000]);
+    assert.match((await redeem(1, 'YANGI')).error, /yangi mijozlar/);
+    assert.equal((await redeem(52, 'YANGI')).status, 200); assert.match((await redeem(53, 'YANGI')).error, /tugab/);
+    await grow({ action: 'promo_switch', code: 'YANGI', active: false }); assert.equal((await redeem(53, 'YANGI')).status, 404);
+    for (let i = 0; i < 9; i += 1) await redeem(54, `WRONG${i}`);
+    assert.equal((await redeem(54, 'YANGI')).status, 429);
+
+    assert.equal((await me(51)).referral, null);
+    await shop({ referralBonus: 500 });
+    assert.equal((await me(51)).referral.link, 'https://t.me/shop_bot?start=r51');
+    await begin(61, 'r51'); await begin(62, 'r62'); await begin(63, 'r999999999'); await begin(64, 'instagram'); await begin(52, 'r51'); await begin(61, 'instagram');
+    const { sources } = await call(ADMIN, '/api/admin/growth'), from = code => sources.find(item => item.code === code).users;
+    assert.deepEqual([from('dost'), from('instagram')], [1, 1]); // Nobody invites themselves or a known customer, and the first link stays.
+    await fund(61, 50_000);
+    for (let i = 0; i < 2; i += 1) { const { order } = await stars(61, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); }
+    assert.equal((await me(51)).balance, 2500); assert.ok(await heard(51, 'birinchi xaridini'));
+    assert.deepEqual((({ invited, earned }) => [invited, earned])((await me(51)).referral), [1, 500]);
+    assert.deepEqual([(await grow({ action: 'source', code: 'aziza', name: 'Aziza blogi' })).status, (await grow({ action: 'source', code: 'aziza', name: 'Yana' })).status, (await grow({ action: 'source', code: 'r12', name: 'Soxta' })).status], [200, 409, 409]);
+    await shop({ referralBonus: 0 });
+  },
+  async 'a message reaches everybody once, also through a restart'() {
+    const send = async (fields, id = ADMIN) => { const form = new FormData(); for (const [name, value] of Object.entries(fields)) form.set(name, value); const response = await fetch(`${base}/api/admin/growth`, { method: 'POST', headers: { 'x-telegram-init-data': initData(id) }, body: form }); return { status: response.status, ...await response.json() }; };
+    const got = text => sent.filter(m => m.body.text === text);
+    assert.equal((await send({ text: 'x' }, 1)).status, 403); assert.equal((await send({ text: ' ' })).status, 400);
+    assert.equal((await send({ text: 'x', photo: new Blob(['<html>'], { type: 'image/png' }) })).status, 400);
+    const { id } = await send({ text: 'Bayram muborak', button: '1' });
+    assert.deepEqual(got('Bayram muborak').map(m => m.body.chat_id), [ADMIN]);
+    assert.equal(got('Bayram muborak')[0].body.reply_markup.inline_keyboard[0][0].web_app.url, 'https://wait.example.test');
+    const { reach } = await call(ADMIN, '/api/admin/growth');
+    assert.equal((await call(ADMIN, '/api/admin/growth', { action: 'send', id })).status, 200);
+    assert.equal((await call(ADMIN, '/api/admin/growth', { action: 'send', id })).status, 409);
+    for (let i = 0; i < 100 && got('Bayram muborak').length < 6; i += 1) await new Promise(resolve => setTimeout(resolve, 20));
+    stopApp(); startApp(); await untilReady();
+    assert.ok(await heard(ADMIN, 'hammaga yuborildi'));
+    const readers = got('Bayram muborak').slice(1).map(m => m.body.chat_id);
+    assert.equal(new Set(readers).size, readers.length); assert.ok(readers.length >= reach - 1 && readers.length <= reach); // A restart may cost one message, never repeat one.
+    const after = await call(ADMIN, '/api/admin/growth');
+    assert.equal(after.broadcasts.find(item => item.id === id).state, 'done'); assert.equal(after.reach, reach - 1); // Customer 33 has blocked the bot.
+    const picture = await send({ text: 'Rasmli', button: '0', photo: new Blob([Buffer.from('ffd8ffe000104a46494600010100', 'hex')], { type: 'image/jpeg' }) });
+    assert.equal(picture.status, 200); assert.match(sent.filter(m => m.method === 'sendPhoto' && m.body.form).at(-1).body.form, /Rasmli/);
   },
   async 'monitoring adds up, for any day, and only for admins'() {
     const day = back => new Date(Date.now() + 5 * 3600_000 - back * 24 * 3600_000).toISOString().slice(0, 10);

@@ -3,9 +3,10 @@ import { supportName } from '@/app/support';
 import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
+import { noteStart } from './growth';
 import { audit } from './stats';
 import { watchWaiting } from './watch';
-import { attachCheck, completeOrder, confirmByReceipt, confirmManually, recordNotice, rejectOrder, UserError, type Order } from './store';
+import { attachCheck, completeOrder, confirmByReceipt, confirmManually, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
 type TelegramFile = { file_id: string; file_unique_id: string; mime_type?: string };
@@ -143,7 +144,7 @@ async function handleCheck(message: TelegramMessage, user: TelegramUser, file: T
   await notify(user.id, `✅ Chek qabul qilindi. Admin ${som(order.paymentAmount)} to‘lovni tekshiryapti, natija shu yerga keladi.`);
 }
 
-export const announceDelivery = (order: Order, cashback: number) => Promise.all([order.kind === 'stars' && postSale(order), notify(order.userId, `🎉 ${itemLabel(order)} @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`)]);
+export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz birinchi xaridini qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), order.kind === 'stars' && postSale(order), notify(order.userId, `🎉 ${itemLabel(order)} @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`)]);
 export const announceRefund = (order: Order) =>
   notify(order.userId, `↩️ ${itemLabel(order)} buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
 export const announceBonus = (userId: number, place: number, amount: number) =>
@@ -240,8 +241,7 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
     if (action === 'paid') await announceConfirmedPayment(await confirmManually(id, query.from.id, false));
     else if (action === 'reject') await announceRejection(await rejectOrder(id, query.from.id));
     else {
-      const { order, cashback } = await completeOrder(id, query.from.id);
-      await announceDelivery(order, cashback);
+      await announceDelivery(await completeOrder(id, query.from.id));
     }
     void audit(query.from.id, action === 'paid' ? 'confirm' : action === 'reject' ? 'reject' : 'complete', `${id.slice(0, 8)} · bot tugmasi`);
     await answer(action === 'reject' ? 'Rad etildi ❌' : action === 'paid' ? 'Qabul qilindi ✅' : 'Saqlandi ✅');
@@ -268,5 +268,6 @@ export async function handleTelegramUpdate(update: TelegramUpdate) {
   if (message.chat.type !== 'private' || !message.from || !message.text) return;
   const command = message.text.trim().match(/^\/(start|help|support|buy|balance|orders|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
   if (command === 'id') return notify(message.chat.id, `Telegram ID: ${message.chat.id}`);
+  await noteStart(message.from, message.text.match(/^\/start(?:@\w+)?\s+([\w-]{1,64})$/i)?.[1] ?? '').catch(error => console.error('Could not note a new customer:', error instanceof Error ? error.message : error));
   await reply(command === 'balance' || command === 'orders' || command === 'help' || command === 'support' ? command : 'start', message.chat.id, message.from);
 }

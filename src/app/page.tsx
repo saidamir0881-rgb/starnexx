@@ -28,7 +28,7 @@ function RecipientCheck({ username, complete, wrong, checked }: { username: stri
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
-type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; card: string | null; cardName: string; isAdmin: boolean };
+type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
 type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
@@ -64,6 +64,7 @@ export default function Home() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [authError, setAuthError] = useState('');
 
+  const [promo, setPromo] = useState('');
   const { party, next } = useParties(account?.orders, account?.credits, identity?.telegramId);
   const [greet, setGreet] = useState(1);
   const [gain, setGain] = useState(0);
@@ -200,6 +201,11 @@ export default function Home() {
     flash('Endi to‘lov chekini botga yuboring.');
     window.setTimeout(() => openLink(chat), 900);
   });
+  const redeem = () => run(async () => {
+    await api('/api/promo', { code: promo });
+    setPromo('');
+    await refresh(); // The new money announces itself.
+  });
   const copy = (text: string, message: string) => { navigator.clipboard.writeText(text).then(() => flash(message)).catch(() => flash('Nusxalab bo‘lmadi.')); };
   const openLink = (url: string) => {
     const webApp = window.Telegram?.WebApp;
@@ -258,7 +264,9 @@ export default function Home() {
     {tab === 'Bonuslar' && <section className="page-content"><PageTitle title="Bonuslar" subtitle="Xaridlaringiz uchun qo'shimcha imkoniyatlar"/>
       {config?.cashbackPercent ? <div className="hero-panel bonus-hero"><GiftIcon size={43}/><strong>Har bir xariddan {config.cashbackPercent}% keshbek</strong><span>Stars yetkazilgach balansingizga tushadi</span></div> : null}
       {hasPrizes ? <div className="list-card bonus-detail"><div className="bonus-icon"><TicketPercent/></div><div><strong>Haftalik top-3</strong><p>Hafta yakunida eng ko‘p Stars olganlarga: {prizes.map((prize, i) => prize && `${i + 1}-o‘rin ${money(prize)}`).filter(Boolean).join(', ')}.</p></div><span className="green-label">Faol</span></div> : null}
-      {!config?.cashbackPercent && !hasPrizes && <div className="empty-state"><strong>Hozircha bonuslar yo‘q</strong></div>}</section>}
+      {account?.referral && <div className="list-card bonus-box"><strong>👥 Do‘stingizni taklif qiling</strong><p>Do‘stingiz havolangiz orqali kirib, birinchi xaridini olsa, sizga <b>{money(account.referral.bonus)}</b> tushadi.</p>{account.referral.invited > 0 && <p>Taklif qilganlar: <b>{account.referral.invited}</b>, olgan bonusingiz: <b>{money(account.referral.earned)}</b></p>}
+        <div className="modal-actions"><button className="back-button" onClick={() => copy(account.referral!.link, 'Havola nusxalandi')}><Copy size={16}/> Nusxalash</button><button className="primary-button" onClick={() => openLink(`https://t.me/share/url?${new URLSearchParams({ url: account.referral!.link, text: 'Telegram Stars’ni so‘mda, arzon va tez oling ⭐' })}`)}>Ulashish <ArrowRight size={17}/></button></div></div>}
+      <form className="list-card bonus-box" onSubmit={event => { event.preventDefault(); if (promo.trim()) void redeem(); }}><strong>🎟 Promokod</strong><p>Kod bo‘lsa, yozing: puli darhol balansingizga tushadi.</p><div className="promo-line"><input className="note-input" aria-label="Promokod" autoCapitalize="characters" autoCorrect="off" autoComplete="off" maxLength={20} placeholder="Promokod" value={promo} onChange={event => setPromo(event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))}/><button className="primary-button" disabled={busy || !promo}>{busy ? 'Kuting…' : 'Olish'}</button></div></form></section>}
 
     {tab === 'Tarix' && <section className="page-content"><PageTitle title="Buyurtmalar tarixi" subtitle="Oxirgi 50 ta buyurtmangiz"/><div className="history-filter"><span>Barcha buyurtmalar</span><span className="count-pill">{orders.length}</span></div>
       {orders.length === 0 ? <div className="empty-state"><div className="empty-icon"><History size={30}/></div><strong>{authError || 'Hozircha buyurtmalar yo‘q'}</strong><p>Telegram Stars xarid qilganingizdan so'ng buyurtmalar shu yerda ko'rinadi.</p><button className="primary-button" onClick={() => setTab('Do\'kon')}>Do'konga o'tish <ArrowRight size={17}/></button></div>

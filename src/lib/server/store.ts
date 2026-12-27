@@ -39,7 +39,7 @@ async function upsertUser(q: Query, user: TelegramWebAppUser) {
 }
 
 /** Returns false when this change was already made. */
-async function changeBalance(q: Query, entry: { key: string; userId: number; orderId: string | null; type: string; amount: number; note?: string; adminId?: number }) {
+export async function changeBalance(q: Query, entry: { key: string; userId: number; orderId: string | null; type: string; amount: number; note?: string; adminId?: number }) {
   if (entry.amount === 0) return false;
   const added = await q(`insert into starnex.ledger(key, user_id, order_id, type, amount, note, admin_id) values ($1,$2,$3,$4,$5,$6,$7) on conflict (key) do nothing returning id`,
     [entry.key, entry.userId, entry.orderId, entry.type, entry.amount, entry.note || null, entry.adminId ?? null]);
@@ -185,7 +185,7 @@ export async function getAccount(user: TelegramWebAppUser) {
     const orders = await q<Order>(`select ${columns} from starnex.orders o where o.user_id = $1 order by o.created_at desc limit 50`, [user.id]);
     // Money that arrived without an order, so that the app can announce it.
     const credits = await q<{ id: number; amount: number }>(`select id, amount from starnex.ledger
-      where user_id = $1 and amount > 0 and type in ('adjustment','weekly_bonus') order by id desc limit 10`, [user.id]);
+      where user_id = $1 and amount > 0 and type in ('adjustment','weekly_bonus','promo','referral') order by id desc limit 10`, [user.id]);
     return { balance: account.balance, orders, credits };
   });
 }
@@ -279,14 +279,24 @@ export async function confirmManually(id: string, adminId: number, evenRejected 
   });
 }
 
-async function finishOrder(q: Query, order: Order, adminId: number | null) {
+export type Finished = { order: Order; cashback: number; referral: { userId: number; amount: number } | null };
+/** Thanks the one who invited this customer, once for each customer. */
+async function rewardInviter(q: Query, userId: number) {
+  const { referralBonus } = await readShop(q);
+  if (!referralBonus) return null;
+  const [inviter] = await q<{ id: number }>('select i.id from starnex.users u join starnex.users i on i.id = u.invited_by where u.id = $1 and not i.blocked and not u.blocked', [userId]);
+  const paid = inviter && await changeBalance(q, { key: `referral:${userId}`, userId: inviter.id, orderId: null, type: 'referral', amount: referralBonus });
+  return paid ? { userId: inviter.id, amount: referralBonus } : null;
+}
+
+async function finishOrder(q: Query, order: Order, adminId: number | null): Promise<Finished> {
   const [updated] = await q<Order>(`update starnex.orders o set status = 'completed', completed_at = now(), closed_by = $2 where o.id = $1 returning ${columns}`, [order.id, adminId]);
   const cashback = Math.floor(order.total * order.cashbackPercent / 100);
   await changeBalance(q, { key: `cashback:${order.id}`, userId: order.userId, orderId: order.id, type: 'cashback', amount: cashback });
-  return { order: updated, cashback };
+  return { order: updated, cashback, referral: await rewardInviter(q, order.userId) };
 }
 
-export async function completeOrder(id: string, adminId: number): Promise<{ order: Order; cashback: number }> {
+export async function completeOrder(id: string, adminId: number): Promise<Finished> {
   return transaction(async q => {
     const order = await lockOrder(q, id);
     if (order.kind === 'balance' || order.status !== 'paid') throw new UserError('Bu buyurtma yetkazishni kutayotgani yo‘q');

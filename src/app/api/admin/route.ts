@@ -116,9 +116,9 @@ export function POST(request: Request) {
       void audit(admin.id, 'reject', `${command.id.slice(0, 8)} · ${order.paymentAmount}`);
       await announceRejection(order);
     } else if (command.action === 'complete') {
-      const { order, cashback } = await completeOrder(command.id, admin.id);
+      const finished = await completeOrder(command.id, admin.id);
       void audit(admin.id, 'complete', command.id.slice(0, 8));
-      await announceDelivery(order, cashback);
+      await announceDelivery(finished);
     } else {
       const order = await refundOrder(command.id, admin.id);
       void audit(admin.id, 'refund', `${command.id.slice(0, 8)} · ${order.total}`);

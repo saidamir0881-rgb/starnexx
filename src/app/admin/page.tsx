@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Bot, ChartColumn, ChevronRight, CircleDollarSign, Clock3, HeartPulse, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
+import { ArrowLeft, Bot, ChartColumn, ChevronRight, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, type Gift } from '../gifts';
+import { Growth } from './growth';
 import { Health } from './health';
 import { Monitoring } from './monitoring';
 import { CardForm, CloseShop, CustomerTools } from './tools';
@@ -28,7 +29,7 @@ type Overview = {
 };
 type Customer = { blocked: boolean; id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; orders: number; stars: number; spent: number };
 type Entry = { id: number; type: string; amount: number; note: string | null; createdAt: string };
-type Tab = 'orders' | 'customers' | 'stats' | 'health' | 'settings';
+type Tab = 'orders' | 'customers' | 'stats' | 'growth' | 'health' | 'settings';
 
 
 const labels = { confirm: 'Pul tushgan', reject: 'Rad etish', complete: 'Yetkazildi', refund: 'Balansga qaytarish', deliver: 'Avtomatik yuborish' };
@@ -36,8 +37,8 @@ const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbat
 const noticeLabels = { matched: 'buyurtma tasdiqlandi', no_order: 'mos buyurtma yo‘q', unreadable: 'kirim xabari emas yoki o‘qilmadi' };
 const filters = [['all', 'Barchasi'], ['paid', 'Yetkazish kerak'], ['claimed', 'Mijoz to‘ladim degan'], ['awaiting_payment', 'To‘lov kutilmoqda'], ['completed', 'Bajarilgan'], ['expired', 'Muddati tugagan'], ['cancelled', 'Bekor qilingan'], ['refunded', 'Qaytarilgan']];
 const sorts = [['recent', 'Oxirgi kirgan'], ['balance', 'Balansi ko‘p'], ['stars', 'Ko‘p Stars olgan']];
-const entryLabels: Record<string, string> = { topup: 'Karta orqali to‘ldirdi', purchase: 'Xarid qildi', refund: 'Buyurtma puli qaytdi', cashback: 'Keshbek', weekly_bonus: 'Haftalik bonus', adjustment: 'Admin o‘zgartirdi' };
-const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar', Users], ['stats', 'Monitoring', ChartColumn], ['health', 'Holat', HeartPulse], ['settings', 'Sozlamalar', SlidersHorizontal]] as const;
+const entryLabels: Record<string, string> = { topup: 'Karta orqali to‘ldirdi', purchase: 'Xarid qildi', refund: 'Buyurtma puli qaytdi', cashback: 'Keshbek', weekly_bonus: 'Haftalik bonus', adjustment: 'Admin o‘zgartirdi', promo: 'Promokod', referral: 'Do‘st taklifi' };
+const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar', Users], ['stats', 'Monitoring', ChartColumn], ['growth', 'Reklama', Megaphone], ['health', 'Holat', HeartPulse], ['settings', 'Sozlamalar', SlidersHorizontal]] as const;
 const settingFields = [
   ['pricePerStar', '1 Star narxi', 'so‘m, yangi buyurtmalar uchun'], ['minStars', 'Eng kam miqdor', 'Stars'], ['maxStars', 'Eng ko‘p miqdor', 'Stars'],
   ['cashbackPercent', 'Keshbek', 'foiz, 0 — o‘chirilgan'], ['weeklyBonus', 'Haftalik 1-o‘rin', 'so‘m, 0 — bonus yo‘q'],
@@ -242,6 +243,7 @@ export default function AdminPage() {
       </section>}
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}
       {tab === 'stats' && <Monitoring say={say}/>}
+      {tab === 'growth' && <Growth settings={data.settings} say={say} onChanged={load}/>}
       {tab === 'health' && <Health settings={data.settings} say={say} onChanged={load}/>}
       {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>
         <CardForm card={data.card} name={data.cardName} say={say} onChanged={load}/>

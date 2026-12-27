@@ -1,0 +1,86 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Copy } from 'lucide-react';
+import { api, formatDate, money } from '../client';
+import { Confirm, problem, SettingsForm, type Say, type Settings } from './parts';
+
+type Source = { code: string | null; name: string; users: number; buyers: number; sales: number };
+type Promo = { code: string; amount: number; maxUses: number; uses: number; newOnly: boolean; active: boolean; expiresAt: string };
+type Broadcast = { id: string; text: string; photo: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: string };
+type Data = { bot: string | null; sources: Source[]; promos: Promo[]; broadcasts: Broadcast[]; reach: number; invited: { people: number; paid: number } };
+const states = { draft: 'Yuborilmagan', sending: 'Yuborilyapti…', done: 'Yuborildi', stopped: 'To‘xtatildi' };
+const count = (n: number) => n.toLocaleString('ru-RU');
+
+function Send({ data, say, reload }: { data: Data; say: Say; reload: () => Promise<void> }) {
+  const [text, setText] = useState('');
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [button, setButton] = useState(true);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // What was tried is what gets sent: any change asks for a new trial.
+  const edit = (change: () => void) => { change(); setDraft(null); };
+  const limit = photo ? 1024 : 4096, sending = data.broadcasts.find(item => item.state === 'sending');
+  const run = async (work: () => Promise<void>) => { setBusy(true); try { await work(); } catch (error) { say(problem(error), true); } await reload(); setBusy(false); };
+  const attempt = () => run(async () => {
+    const form = new FormData();
+    form.set('text', text); form.set('button', button ? '1' : '0'); if (photo) form.set('photo', photo);
+    const response = await fetch('/api/admin/growth', { method: 'POST', headers: { 'x-telegram-init-data': window.Telegram?.WebApp?.initData || '' }, body: form }).catch(() => { throw new Error('Internet aloqasini tekshiring.'); });
+    const answer = await response.json().catch(() => null);
+    if (!response.ok || !answer?.id) throw new Error(answer?.error || 'Yuborib bo‘lmadi');
+    setDraft(answer.id); say('Sinov xabari botdagi chatingizga keldi. Ko‘rib chiqing.');
+  });
+  return <section className="admin-section"><div className="admin-section-heading"><div><h2>Hammaga xabar</h2><p>Botdan {count(data.reach)} kishiga yetadi</p></div></div>
+    {sending ? <div className="panel"><h3>Yuborilyapti…</h3><p>{count(sending.sent + sending.failed)} / {count(sending.sent + sending.failed + data.reach)} atrofida. Bu sahifani yopsangiz ham davom etadi.</p><Confirm label="To‘xtatish" disabled={busy} onConfirm={() => run(async () => { await api('/api/admin/growth', { action: 'stop', id: sending.id }); say('To‘xtatildi.'); })}/></div>
+      : <div className="adjust-box"><textarea className="note-input tall" aria-label="Xabar matni" placeholder="Masalan: 🎄 Yangi yil chegirmasi! Bugun…" value={text} onChange={event => edit(() => setText(event.target.value))}/>
+        <small className={text.length > limit ? 'adjust-error' : 'muted'}>{count(text.length)} / {count(limit)} belgi</small>
+        <label className="config-row pick"><div><strong>{photo ? photo.name : 'Rasm qo‘shish'}</strong><span>JPG yoki PNG, shart emas</span></div><span className="admin-action">{photo ? 'Almashtirish' : 'Tanlash'}</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { const file = event.target.files?.[0] ?? null; edit(() => setPhoto(file)); }}/></label>
+        {photo && <button className="admin-action" onClick={() => edit(() => setPhoto(null))}>Rasmni olib tashlash</button>}
+        <label className="check-line"><input type="checkbox" checked={button} onChange={event => { const on = event.target.checked; edit(() => setButton(on)); }}/> Ostida “Do‘konni ochish” tugmasi</label>
+        <button className="admin-action" disabled={busy || !text.trim() || text.length > limit} onClick={attempt}>{busy ? 'Kuting…' : '1. Avval o‘zimga yuborish'}</button>
+        <Confirm key={draft ?? 'none'} className="primary-button" disabled={busy || !draft} label={`2. ${count(data.reach)} kishiga yuborish`} onConfirm={() => run(async () => { await api('/api/admin/growth', { action: 'send', id: draft }); setDraft(null); setText(''); setPhoto(null); say('Yuborish boshlandi. Tugasa, bot sizga yozadi.'); })}/>
+        <p className="muted" style={{ margin: 0, fontSize: 12 }}>Haftasiga 1–2 martadan ko‘p yozmang: odamlar botni bloklab qo‘yadi.</p></div>}
+    {data.broadcasts.some(item => item.state !== 'draft') && <div className="panel"><h3>Oxirgi xabarlar</h3><div className="ledger">{data.broadcasts.filter(item => item.state !== 'draft').map(item => <div key={item.id}><div><strong className="one-line">{item.photo && '🖼 '}{item.text}</strong><small>{formatDate(item.createdAt)} · {states[item.state]}</small></div><b>✅ {count(item.sent)}{item.failed > 0 && ` · 🚫 ${count(item.failed)}`}</b></div>)}</div></div>}
+  </section>;
+}
+
+function Links({ data, say, reload }: { data: Data; say: Say; reload: () => Promise<void> }) {
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const link = (item: Source) => `https://t.me/${data.bot}?start=${item.code}`;
+  const copy = (text: string) => navigator.clipboard.writeText(text).then(() => say('Havola nusxalandi.')).catch(() => say(text));
+  const add = async () => { try { await api('/api/admin/growth', { action: 'source', code, name }); say('Havola tayyor.'); setName(''); setCode(''); } catch (error) { say(problem(error), true); } await reload(); };
+  return <section className="admin-section"><div className="admin-section-heading"><div><h2>Reklama havolalari</h2><p>Har joyga o‘z havolasini qo‘ying, qaysi biri xaridor keltirgani ko‘rinadi</p></div></div>
+    <div className="ledger">{data.sources.map(item => <div key={item.code ?? 'none'}><div><strong>{item.name}</strong><small>{count(item.users)} kishi keldi · {count(item.buyers)} xaridor · {money(item.sales)}</small></div>{item.code && item.code !== 'dost' && data.bot && <button className="admin-action" onClick={() => copy(link(item))}><Copy size={14}/> Havola</button>}</div>)}</div>
+    <div className="adjust-box" style={{ marginTop: 12 }}><input className="note-input" aria-label="Havola nomi" maxLength={40} placeholder="Nomi, masalan: Aziza blogi" value={name} onChange={event => setName(event.target.value)}/><input className="note-input" aria-label="Havola kodi" maxLength={20} autoCapitalize="none" placeholder="Kodi lotincha, masalan: aziza" value={code} onChange={event => setCode(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}/><button className="admin-action" disabled={name.trim().length < 2 || !/^[a-z][a-z0-9_]+$/.test(code)} onClick={add}>Yangi havola qo‘shish</button></div>
+    <p className="muted" style={{ fontSize: 12 }}>Faqat botga birinchi marta kirganlar hisoblanadi.</p></section>;
+}
+
+function Promos({ data, say, reload }: { data: Data; say: Say; reload: () => Promise<void> }) {
+  const [draft, setDraft] = useState({ code: '', amount: '2000', uses: '50', days: '7' });
+  const [newOnly, setNewOnly] = useState(true);
+  const amount = Number(draft.amount), uses = Number(draft.uses), days = Number(draft.days);
+  const whole = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
+  const ok = /^[A-Z0-9_]{3,20}$/.test(draft.code) && whole(amount, 100, 100_000) && whole(uses, 1, 10_000) && whole(days, 1, 365);
+  const run = async (body: object, done: string) => { try { await api('/api/admin/growth', body); say(done); } catch (error) { say(problem(error), true); } await reload(); };
+  const field = (name: 'amount' | 'uses' | 'days', label: string, hint: string) => <label className="config-row"><div><strong>{label}</strong><span>{hint}</span></div><input type="number" inputMode="numeric" value={draft[name]} onChange={event => setDraft({ ...draft, [name]: event.target.value })}/></label>;
+  return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Promokod</h2><p>Mijoz uni do‘kondagi Bonuslar bo‘limiga yozadi</p></div></div>
+    <input className="note-input" aria-label="Promokod" maxLength={20} placeholder="Kod, masalan: YANGI2027" value={draft.code} onChange={event => setDraft({ ...draft, code: event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '') })}/>
+    {field('amount', 'Bir kishiga', 'so‘m, balansiga tushadi')}{field('uses', 'Necha kishiga', 'har kim bir marta')}{field('days', 'Muddati', 'kun')}
+    <label className="check-line"><input type="checkbox" checked={newOnly} onChange={event => setNewOnly(event.target.checked)}/> Faqat hali xarid qilmaganlarga</label>
+    <div className="settings-save"><Confirm key={JSON.stringify(draft)} className="primary-button" disabled={!ok} label={ok ? `Yaratish, ko‘pi bilan ${money(amount * uses)} ketadi` : 'Kod va sonlarni to‘ldiring'} onConfirm={() => run({ action: 'promo', code: draft.code, amount, uses, days, newOnly }, `${draft.code} promokodi tayyor.`)}/></div>
+    {data.promos.length > 0 && <div className="ledger">{data.promos.map(promo => { const over = Date.parse(promo.expiresAt) < Date.now(); return <div key={promo.code}><div><strong>{promo.code} · {money(promo.amount)}</strong><small>{promo.uses} / {promo.maxUses} ishlatildi · {over ? 'muddati tugagan' : `${formatDate(promo.expiresAt)} gacha`}{promo.newOnly && ' · yangilarga'}</small></div>{!over && <Confirm key={String(promo.active)} className={`admin-action${promo.active ? '' : ' complete'}`} label={promo.active ? 'O‘chirish' : 'Yoqish'} onConfirm={() => run({ action: 'promo_switch', code: promo.code, active: !promo.active }, 'Saqlandi.')}/>}</div>; })}</div>}
+  </section>;
+}
+
+export function Growth({ settings, say, onChanged }: { settings: Settings; say: Say; onChanged: () => void }) {
+  const [data, setData] = useState<Data | null>(null);
+  const reload = useCallback(() => api<Data>('/api/admin/growth').then(setData).catch(error => say(problem(error), true)), [say]);
+  useEffect(() => { void reload(); }, [reload]);
+  const sending = data?.broadcasts.some(item => item.state === 'sending');
+  useEffect(() => { if (!sending) return; const timer = window.setInterval(() => void reload(), 3000); return () => window.clearInterval(timer); }, [sending, reload]);
+  if (!data) return <div className="admin-empty">Yuklanmoqda…</div>;
+  return <><Send data={data} say={say} reload={reload}/><Links data={data} say={say} reload={reload}/><Promos data={data} say={say} reload={reload}/>
+    <SettingsForm title="Do‘st taklif qilish" hint={settings.referralBonus ? `${count(data.invited.people)} kishi taklif bilan keldi, ${money(data.invited.paid)} bonus berildi` : 'Hozir o‘chiq. Bonus summasini yozsangiz, do‘konda chiqadi'} fields={[['referralBonus', 'Taklif uchun bonus', 'so‘m, do‘sti birinchi xaridini olgach. 0 — o‘chirilgan']]} settings={settings} say={say} onChanged={onChanged}>
+      <p className="muted" style={{ margin: 0, fontSize: 12 }}>Bonus 50 ⭐ dan qoladigan foydadan kichik bo‘lsin, aks holda soxta takliflar zarar keltiradi.</p></SettingsForm></>;
+}

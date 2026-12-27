@@ -12,5 +12,6 @@ export async function register() {
     (await import('./lib/server/report')).watchReports();
     (await import('./lib/server/watch')).watchWaiting(0);
     (await import('./lib/server/gift-list')).watchGifts();
+    (await import('./lib/server/growth')).runBroadcasts(); // Goes on with a message that a restart interrupted.
   }
 }
