@@ -6,7 +6,7 @@ function int(name: string, fallback: number, min: number, max: number) {
   return value;
 }
 
-const cardIsValid = (card: string) => /^[\d\s-]{16,23}$/.test(card) && /^\d{16,19}$/.test(card.replace(/\D/g, ''));
+export const cardIsValid = (card: string) => /^[\d\s-]{16,23}$/.test(card) && /^\d{16,19}$/.test(card.replace(/\D/g, ''));
 
 /** Shop settings an admin may change in the panel; the env value is only the starting one. */
 export const settingLimits = {
@@ -19,6 +19,8 @@ export const settingLimits = {
   channelPosts: [0, 1], channelReport: [0, 1], channelRequired: [0, 1],
   /** The admin's own report at 09:00, and minutes after which a waiting order is pointed out (0: never). */
   morningReport: [0, 1], alertMinutes: [0, 1440],
+  /** The shop takes no orders, and a copy of the data goes to the admin every Monday. */
+  closed: [0, 1], weeklyBackup: [0, 1],
   /** Gifts are given automatically from the shop's Telegram account. */
   autoGift: [0, 1],
   /** Gifts: on sale or not, and the price in so'm of a gift that costs 15, 25, 50 or 100 Stars. */
@@ -55,6 +57,10 @@ export function getConfig() {
     channelReport: 1,
     channelRequired: 1,
     morningReport: 1,
+    closed: 0,
+    /** What customers read while the shop is closed. */
+    closedText: '',
+    weeklyBackup: 1,
     alertMinutes: 10,
     autoGift: 0,
     giftsOn: 0,

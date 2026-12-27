@@ -152,6 +152,9 @@ export const announceBonus = (userId: number, place: number, amount: number) =>
 export const announceAdjustment = (userId: number, amount: number, note: string) =>
   notify(userId, `${amount > 0 ? `💰 Balansingizga ${som(amount)} qo‘shildi.` : `Balansingizdan ${som(-amount)} ayirildi.`}${note ? `\nIzoh: ${note}` : ''}`);
 
+/** A word from the shop to one customer. False when the bot may not write to them. */
+export const writeTo = (userId: number, text: string) => notify(userId, `💬 STARNEX’dan xabar\n\n${text}`, [[{ text: '✍️ Javob yozish', url: `https://t.me/${supportName}` }]]);
+
 export function parseHumoCredit(text: string): number | null {
   if (!/to['’‘ʻ`]?ldirish/i.test(text) || !/HUMOCARD\b/i.test(text)) return null;
   const match = text.match(/[➕+]\s*(?:\\?\*{1,2}\s*)?([\d\s.,]+?)\s*UZS\b/iu);

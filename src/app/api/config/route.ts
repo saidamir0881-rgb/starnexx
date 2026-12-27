@@ -1,3 +1,4 @@
+import { closedNote } from '@/app/support';
 import { getConfig, missingSettings, weeklyPrizes } from '@/lib/server/config';
 import { shopGifts } from '@/lib/server/gift-list';
 import { respond } from '@/lib/server/http';
@@ -13,6 +14,7 @@ export function GET() {
       pricePerStar: config.pricePerStar, minStars: config.minStars, maxStars: config.maxStars,
       cashbackPercent: config.cashbackPercent, weeklyPrizes: weeklyPrizes(config), gifts: config.giftsOn ? await shopGifts(config) : [],
       waitingPage: openUrl && openUrl !== appUrl ? openUrl : null,
+      closed: config.closed ? config.closedText || closedNote : null,
       paymentsReady: missingSettings(config).length === 0,
     };
   });

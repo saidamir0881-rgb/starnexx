@@ -136,6 +136,14 @@ create table if not exists starnex.audit (
   action text not null,
   detail text not null default ''
 );
+-- Settings that are words, not numbers: the payment card and the note on a closed shop.
+create table if not exists starnex.texts (
+  name text primary key,
+  value text not null,
+  updated_by bigint not null,
+  updated_at timestamptz not null default now()
+);
+alter table starnex.users add column if not exists blocked boolean not null default false;
 -- When the admin was told that this order has been waiting for too long.
 alter table starnex.orders add column if not exists alerted_at timestamptz;
 create index if not exists orders_completed on starnex.orders(completed_at) where status = 'completed';

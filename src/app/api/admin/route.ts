@@ -1,16 +1,20 @@
 import { z } from 'zod';
 import { getChannel } from '@/lib/server/channel';
-import { missingSettings, settingLimits } from '@/lib/server/config';
+import { sendBackup } from '@/lib/server/backup';
+import { cardIsValid, getConfig, missingSettings, settingLimits } from '@/lib/server/config';
 import { DeliveryError } from '@/lib/server/delivery-error';
 import { missingDeliverySettings, runDeliveries, testDelivery, testGiftAccount } from '@/lib/server/delivery';
 import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
 import { audit } from '@/lib/server/stats';
 import { requireAdmin, respond } from '@/lib/server/http';
-import { adjustBalance, completeOrder, confirmManually, getAdminOverview, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, UserError } from '@/lib/server/store';
-import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, announceRejection, telegramCall } from '@/lib/server/telegram';
+import { adjustBalance, blockCustomer, completeOrder, confirmManually, getAdminOverview, getCustomer, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, saveTexts, UserError } from '@/lib/server/store';
+import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, announceRejection, notifyAdmins, telegramCall, writeTo } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
+
+/** Catches a mistyped digit. */
+const passesLuhn = (card: string) => [...card.replace(/\D/g, '')].reverse().reduce((sum, digit, i) => { const n = Number(digit) * (i % 2 ? 2 : 1); return sum + (n > 9 ? n - 9 : n); }, 0) % 10 === 0;
 
 const setting = z.number().int();
 const settingsInput = z.object(Object.fromEntries(Object.keys(settingLimits).map(name => [name, setting.optional()])) as Record<keyof typeof settingLimits, z.ZodOptional<typeof setting>>).strict();
@@ -29,6 +33,7 @@ export function GET(request: Request) {
     return {
       ...overview,
       channel,
+      card: config.card, cardName: config.cardName, closedText: config.closedText,
       gifts: await shopGifts(config),
       settings: Object.fromEntries(Object.keys(settingLimits).map(name => [name, config[name as keyof typeof settingLimits]])),
       missingDelivery: missingDeliverySettings(),
@@ -48,6 +53,11 @@ export function POST(request: Request) {
       z.object({ action: z.literal('test_delivery') }),
       z.object({ action: z.literal('test_gift') }),
       z.object({ action: z.literal('adjust'), userId: z.number().int().positive(), amount: z.number().int().min(-10_000_000).max(10_000_000).refine(n => n !== 0), note: z.string().trim().max(200), requestId: z.string().uuid() }),
+      z.object({ action: z.literal('card'), card: z.string().trim().max(23), name: z.string().trim().max(60) }),
+      z.object({ action: z.literal('close'), closed: z.boolean(), text: z.string().trim().max(300) }),
+      z.object({ action: z.literal('block'), userId: z.number().int().positive(), blocked: z.boolean() }),
+      z.object({ action: z.literal('write'), userId: z.number().int().positive(), text: z.string().trim().min(1).max(2000) }),
+      z.object({ action: z.literal('backup') }),
       z.object({ action: z.literal('settings'), values: settingsInput }),
     ]).safeParse(await request.json().catch(() => null));
     if (!input.success) throw new UserError('So‘rov noto‘g‘ri', 400);
@@ -70,6 +80,28 @@ export function POST(request: Request) {
       if (changed) void audit(admin.id, 'adjust', `ID ${command.userId}: ${command.amount > 0 ? '+' : ''}${command.amount}${command.note && ` (${command.note})`}`);
       if (changed) await announceAdjustment(command.userId, command.amount, command.note);
       return { ok: true, balance };
+    } else if (command.action === 'card') {
+      if (!cardIsValid(command.card) || !passesLuhn(command.card)) throw new UserError('Karta raqami xato. Kartadagi 16 raqamni tekshirib yozing.', 400);
+      const digits = command.card.replace(/\D/g, ''), card = digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+      const before = await saveTexts({ card, cardName: command.name }, admin.id);
+      void audit(admin.id, 'card', `${before.card ? `*${before.card.slice(-4)}` : 'yo‘q'} → *${digits.slice(-4)}`);
+      // Money goes to this card, so every admin hears about a change.
+      await notifyAdmins(`💳 To‘lov kartasi almashtirildi: *${digits.slice(-4)}${command.name && `, ${command.name}`}\n\nMijozlar endi shu kartaga to‘laydi. Buni siz qilmagan bo‘lsangiz, darhol admin panelda to‘g‘rilang.`);
+    } else if (command.action === 'close') {
+      await saveTexts({ closedText: command.text }, admin.id);
+      await saveSettings({ closed: command.closed ? 1 : 0 }, admin.id);
+      void audit(admin.id, command.closed ? 'close' : 'open', command.closed ? command.text : '');
+    } else if (command.action === 'block') {
+      if (getConfig().adminIds.includes(command.userId)) throw new UserError('Adminni bloklab bo‘lmaydi', 400);
+      await blockCustomer(command.userId, command.blocked);
+      void audit(admin.id, command.blocked ? 'block' : 'unblock', `ID ${command.userId}`);
+    } else if (command.action === 'write') {
+      await getCustomer(command.userId);
+      if (!await writeTo(command.userId, command.text)) throw new UserError('Yuborilmadi: mijoz botni bloklagan yoki hali ochmagan');
+      void audit(admin.id, 'write', `ID ${command.userId}: ${command.text}`);
+    } else if (command.action === 'backup') {
+      await sendBackup([admin.id]);
+      void audit(admin.id, 'backup');
     } else if (command.action === 'settings') {
       const missing = [...(command.values.autoDelivery ? missingDeliverySettings() : []), ...(command.values.autoGift ? missingGiftSettings() : [])];
       if (missing.length) throw new UserError(`Avval Render’ga kiriting: ${missing.join(', ')}`, 400);

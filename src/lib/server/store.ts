@@ -1,4 +1,5 @@
 import { giftName, giftSizes, type GiftSize } from '@/app/gifts';
+import { closedNote, supportName } from '@/app/support';
 import { randomInt, randomUUID } from 'node:crypto';
 import { DeliveryError } from './delivery-error';
 import { getConfig, weeklyPrizes, settingLimits, type AppConfig, type SettingName } from './config';
@@ -49,7 +50,8 @@ async function changeBalance(q: Query, entry: { key: string; userId: number; ord
 /** Env settings with the admin's changes on top. */
 async function readShop(q: Query): Promise<AppConfig> {
   const rows = await q<{ name: string; value: number }>('select name, value from starnex.settings');
-  return { ...getConfig(), ...Object.fromEntries(rows.filter(row => row.name in settingLimits).map(row => [row.name, row.value])) };
+  const words = await q<{ name: string; value: string }>("select name, value from starnex.texts where name in ('card','cardName','closedText')");
+  return { ...getConfig(), ...Object.fromEntries([...rows.filter(row => row.name in settingLimits), ...words].map(row => [row.name, row.value])) };
 }
 export const getShopConfig = () => transaction(readShop);
 
@@ -67,6 +69,21 @@ export async function saveSettings(changes: Partial<Record<SettingName, number>>
     const shop = await readShop(q);
     if (shop.minStars > shop.maxStars) throw new UserError('Eng kam miqdor eng ko‘pidan katta bo‘lmasligi kerak', 400);
     return (Object.keys(changes) as SettingName[]).filter(name => before[name] !== shop[name]).map(name => `${name}: ${before[name]} → ${shop[name]}`);
+  });
+}
+
+export async function saveTexts(texts: Partial<Record<'card' | 'cardName' | 'closedText', string>>, adminId: number) {
+  return transaction(async q => {
+    const before = await readShop(q);
+    for (const [name, value] of Object.entries(texts)) await q(`insert into starnex.texts(name, value, updated_by) values ($1,$2,$3)
+      on conflict (name) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`, [name, value, adminId]);
+    return before;
+  });
+}
+
+export async function blockCustomer(id: number, blocked: boolean) {
+  return transaction(async q => {
+    if (!(await q('update starnex.users set blocked = $2 where id = $1 returning 1', [id, blocked])).length) throw new UserError('Mijoz topilmadi', 404);
   });
 }
 
@@ -117,13 +134,16 @@ type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; 
 export async function createOrder(user: TelegramWebAppUser, input: NewOrder, requestId?: string): Promise<{ order: Order; repeated: boolean }> {
   return transaction(async q => {
     await upsertUser(q, user);
-    const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1 for update', [user.id]);
+    const [account] = await q<{ balance: number; blocked: boolean }>('select balance, blocked from starnex.users where id = $1 for update', [user.id]);
     if (requestId) {
       const [made] = await q<Order>(`select ${columns} from starnex.orders o where o.id = $1`, [requestId]);
       if (made?.userId === user.id) return { order: made, repeated: true };
       if (made) throw new UserError('Buyurtma topilmadi', 404);
     }
+    if (account.blocked) throw new UserError(`Akkauntingiz uchun xaridlar to‘xtatilgan. Yordam: @${supportName}`, 403);
     const config = await readShop(q);
+    // The owner may still try the shop out.
+    if (config.closed && !config.adminIds.includes(user.id)) throw new UserError(config.closedText || closedNote, 503);
     const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
     if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
     const unitPrice = gift ? config[`gift${gift.stars}`] : config.pricePerStar;
@@ -543,8 +563,8 @@ export async function adjustBalance(input: { userId: number; amount: number; not
   });
 }
 
-export type Customer = { id: number; username: string | null; name: string | null; balance: number; createdAt: Date; seenAt: Date; orders: number; stars: number; spent: number };
-const customerColumns = `u.id, u.username, u.first_name as name, u.balance, u.created_at as "createdAt", u.updated_at as "seenAt",
+export type Customer = { blocked: boolean; id: number; username: string | null; name: string | null; balance: number; createdAt: Date; seenAt: Date; orders: number; stars: number; spent: number };
+const customerColumns = `u.blocked, u.id, u.username, u.first_name as name, u.balance, u.created_at as "createdAt", u.updated_at as "seenAt",
   coalesce(s.orders, 0)::int as orders, coalesce(s.stars, 0)::int as stars, coalesce(s.spent, 0)::bigint as spent
   from starnex.users u left join (select user_id, count(*) as orders, sum(quantity) as stars, sum(total) as spent
     from starnex.orders where kind = 'stars' and status in ('paid','completed') group by user_id) s on s.user_id = u.id`;

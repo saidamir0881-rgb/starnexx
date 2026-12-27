@@ -1,4 +1,5 @@
 import { orderLabel } from '@/app/gifts';
+import { sendBackup } from './backup';
 import { getChannel } from './channel';
 import { getConfig, missingSettings } from './config';
 import { transaction } from './db';
@@ -67,6 +68,8 @@ export async function morning() {
     }
     if (!(await notifyAdmins(lines.join('\n'))).some(Boolean)) throw new Error('nobody could be told');
     told = today;
+    // Monday's copy of the shop's data.
+    if (config.weeklyBackup && new Date(`${today}T12:00:00Z`).getUTCDay() === 1) await sendBackup(config.adminIds).catch(error => console.error('Could not send the backup:', message(error)));
   } catch (error) { retryAt = Date.now() + 15 * minute; await returnMorning(number); throw error; }
 }
 

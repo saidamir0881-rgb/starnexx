@@ -1,17 +1,17 @@
 import { z } from 'zod';
 import { channelToJoin } from '@/lib/server/channel';
-import { getConfig, missingSettings } from '@/lib/server/config';
+import { missingSettings } from '@/lib/server/config';
 import { prepareDelivery } from '@/lib/server/delivery';
 import { refreshGifts } from '@/lib/server/gift-list';
 import { requireUser, respond } from '@/lib/server/http';
 import { findRecipient } from '@/lib/server/recipient';
-import { createOrder, UserError } from '@/lib/server/store';
+import { createOrder, getShopConfig, UserError } from '@/lib/server/store';
 import { announcePaidOrder, ensureTelegramWebhook } from '@/lib/server/telegram';
 
 export function POST(request: Request) {
   return respond(async () => {
     const user = requireUser(request);
-    const config = getConfig();
+    const config = await getShopConfig();
     if (missingSettings(config).length) throw new UserError('Do‘kon hozircha buyurtma qabul qilmayapti', 503);
     const requestId = z.object({ requestId: z.string().uuid().optional() });
     const input = z.discriminatedUnion('kind', [

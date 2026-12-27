@@ -6,6 +6,7 @@ import { api, formatDate, money, statusLabel, type DeliveryState, type Order } f
 import { giftSizes, orderLabel, type Gift } from '../gifts';
 import { Health } from './health';
 import { Monitoring } from './monitoring';
+import { CardForm, CloseShop, CustomerTools } from './tools';
 import { Confirm, problem, SettingsForm, type Say, type Settings } from './parts';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
@@ -14,6 +15,7 @@ type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
   orders: AdminOrder[];
   settings: Settings;
+  card: string | null; cardName: string; closedText: string;
   channel: { title: string; url: string | null } | null;
   gifts: Gift[];
   missing: string[];
@@ -24,7 +26,7 @@ type Overview = {
   notice: { receivedAt: string; result: 'matched' | 'no_order' | 'unreadable' } | null;
   webhook: { registered: boolean; pending: number; lastError: string | null } | null;
 };
-type Customer = { id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; orders: number; stars: number; spent: number };
+type Customer = { blocked: boolean; id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; orders: number; stars: number; spent: number };
 type Entry = { id: number; type: string; amount: number; note: string | null; createdAt: string };
 type Tab = 'orders' | 'customers' | 'stats' | 'health' | 'settings';
 
@@ -77,7 +79,7 @@ function CustomerSheet({ id, say, onChanged, onClose }: { id: number; say: Say; 
 
   return <div className="modal-backdrop" onClick={onClose}><section className="modal customer-sheet" role="dialog" aria-modal="true" aria-label="Mijoz" onClick={event => event.stopPropagation()}><div className="modal-handle"/>
     {!data ? <div className="admin-empty">Yuklanmoqda…</div> : <>
-      <div className="modal-header"><div className="customer-head"><span className="customer-avatar">{who(data.customer).replace('@', '').slice(0, 1).toUpperCase()}</span><div><h2>{who(data.customer)}</h2><small>{data.customer.username && `@${data.customer.username} · `}ID {data.customer.id}</small></div></div><button className="icon-button" onClick={onClose} aria-label="Yopish"><X size={20}/></button></div>
+      <div className="modal-header"><div className="customer-head"><span className="customer-avatar">{who(data.customer).replace('@', '').slice(0, 1).toUpperCase()}</span><div><h2>{data.customer.blocked && '⛔ '}{who(data.customer)}</h2><small>{data.customer.username && `@${data.customer.username} · `}ID {data.customer.id}</small></div></div><button className="icon-button" onClick={onClose} aria-label="Yopish"><X size={20}/></button></div>
       <div className="customer-balance"><span>Balans</span><strong>{money(data.customer.balance)}</strong></div>
       <div className="customer-facts"><div><b>{data.customer.stars.toLocaleString('ru-RU')}</b>Stars oldi</div><div><b>{data.customer.orders}</b>xarid</div><div><b>{data.customer.spent.toLocaleString('ru-RU')}</b>so‘m sarfladi</div></div>
       <div className="adjust-box">
@@ -88,6 +90,7 @@ function CustomerSheet({ id, say, onChanged, onClose }: { id: number; say: Say; 
         {short && <p className="adjust-error">Mijoz balansida buncha mablag‘ yo‘q</p>}
         <Confirm key={requestId} className={`primary-button${sign < 0 ? ' danger' : ''}`} disabled={busy || !valid || short} label={busy ? 'Kuting…' : valid ? `${money(value)} ${sign > 0 ? 'qo‘shish' : 'ayirish'}` : 'Summani kiriting'} onConfirm={save}/>
       </div>
+      <CustomerTools id={id} blocked={data.customer.blocked} say={say} onChanged={() => { void load(); onChanged(); }}/>
       <h3>Balans tarixi</h3>
       {data.history.length === 0 ? <p className="muted">Hali harakat yo‘q</p> : <div className="ledger">{data.history.map(entry => <div key={entry.id}><div><strong>{entryLabels[entry.type] ?? entry.type}</strong><small>{formatDate(entry.createdAt)}{entry.note && ` · ${entry.note}`}</small></div><b className={entry.amount > 0 ? 'in' : ''}>{entry.amount > 0 ? '+' : '−'}{Math.abs(entry.amount).toLocaleString('ru-RU')}</b></div>)}</div>}
     </>}
@@ -104,7 +107,7 @@ function Customers({ say, onChanged }: { say: Say; onChanged: () => void }) {
   return <section className="admin-section"><div className="admin-section-heading"><div><h2>Mijozlar</h2><p>Pul qo‘shish uchun mijozni bosing</p></div>{customers && <span className="count-pill">{customers.length}{customers.length === 100 && '+'}</span>}</div>
     <div className="admin-filters"><SearchBox value={search} placeholder="Ism, username yoki ID" onChange={setSearch}/><select aria-label="Tartib" value={sort} onChange={event => setSort(event.target.value)}>{sorts.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
     {!customers ? <div className="admin-empty">Yuklanmoqda…</div> : customers.length === 0 ? <div className="admin-empty"><UserRound size={26}/><strong>Mijoz topilmadi</strong><span>Mijoz ro‘yxatda chiqishi uchun ilovani bir marta ochishi kerak</span></div>
-      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{who(customer).replace('@', '').slice(0, 1).toUpperCase()}</span><div><strong>{who(customer)}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}
+      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{who(customer).replace('@', '').slice(0, 1).toUpperCase()}</span><div><strong>{customer.blocked && '⛔ '}{who(customer)}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}
     {openId !== null && <CustomerSheet id={openId} say={say} onChanged={() => { void load(); onChanged(); }} onClose={() => setOpenId(null)}/>}
   </section>;
 }
@@ -218,6 +221,7 @@ export default function AdminPage() {
     { label: 'Mijozlar', value: String(data.stats.users), icon: Users, note: `Balanslarida: ${money(data.stats.balances)}` },
   ] : [];
   const warnings = data ? [
+    data.settings.closed ? 'Do‘kon yopiq: mijozlar buyurtma bera olmaydi. Ochish: Sozlamalar.' : '',
     data.missing.length ? `Sozlanmagan: ${data.missing.join(', ')}. Buyurtma qabul qilinmaydi.` : '',
     data.webhook === null ? 'Telegram bilan aloqa yo‘q.' : !data.webhook.registered ? 'Bot webhook’i hali ulanmagan. Serverni qayta ishga tushiring.' : data.webhook.pending > 0 && data.webhook.lastError ? `Webhook xatosi: ${data.webhook.lastError}` : '',
   ].filter(Boolean) : [];
@@ -240,6 +244,8 @@ export default function AdminPage() {
       {tab === 'stats' && <Monitoring say={say}/>}
       {tab === 'health' && <Health settings={data.settings} say={say} onChanged={load}/>}
       {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>
+        <CardForm card={data.card} name={data.cardName} say={say} onChanged={load}/>
+        <CloseShop key={data.closedText} settings={data.settings} text={data.closedText} say={say} onChanged={load}/>
         <AutoDelivery data={data} say={say} onChanged={load}/>
         <GiftSettings data={data} say={say} onChanged={load}/>
         <ChannelSettings data={data} say={say} onChanged={load}/>

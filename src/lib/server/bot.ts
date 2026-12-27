@@ -1,6 +1,6 @@
 import { orderLabel } from '@/app/gifts';
 import { statusLabel } from '@/app/client';
-import { supportName, supportUrl } from '@/app/support';
+import { closedNote, supportName, supportUrl } from '@/app/support';
 import { getChannel, picture, setChannelPhoto } from './channel';
 import { getConfig, weeklyPrizes } from './config';
 import { getAccount, getBotProfile, getShopConfig, saveBotProfile } from './store';
@@ -27,6 +27,7 @@ async function welcome(user: User) {
   return [
     `Salom, ${(user.first_name || 'do‘stim').slice(0, 64)}! 👋`, '',
     'STARNEX — Telegram Stars do‘koni.', '',
+    ...(config.closed ? [`⛔ ${config.closedText || closedNote}`, ''] : []),
     `⭐ 1 Star — ${som(pricePerStar)}, eng kami ${minStars} ta`,
     '💳 Balansni istalgan kartadan to‘ldirasiz',
     '👥 O‘zingizga yoki do‘stingizga, faqat username kerak',

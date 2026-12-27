@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CircleAlert, CircleCheck, CircleMinus, TriangleAlert } from 'lucide-react';
 import { api, formatDate } from '../client';
+import { Backup, Guide } from './tools';
 import { Confirm, problem, SettingsForm, type Say, type Settings } from './parts';
 
 type Check = { name: string; state: 'ok' | 'warn' | 'bad' | 'off'; text: string; fix?: string };
@@ -27,5 +28,7 @@ export function Health({ settings, say, onChanged }: { settings: Settings; say: 
     {data && <p className="muted" style={{ fontSize: 12 }}>Server {formatDate(data.startedAt)} dan beri ishlayapti</p>}</section>
     <SettingsForm title="Xabarlar" hint="Bot faqat adminlarga yozadi" fields={[['alertMinutes', 'Kutayotgan buyurtma', 'daqiqadan keyin eslatadi, 0 — eslatmaydi']]} settings={settings} say={say} onChanged={onChanged}>
       <div className="config-row"><div><strong className={settings.morningReport ? 'auto-on' : ''}>Ertalabki hisobot</strong><span>Har kuni 09:00 da kechagi savdo va hamyon</span></div><Confirm key={settings.morningReport} className={`admin-action${settings.morningReport ? '' : ' complete'}`} label={settings.morningReport ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>
-    </SettingsForm></>;
+    </SettingsForm>
+    <Guide/>
+    <Backup settings={settings} say={say} onChanged={onChanged}/></>;
 }

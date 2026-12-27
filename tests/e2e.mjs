@@ -313,6 +313,34 @@ const tests = {
     const config = await call(8, '/api/config');
     assert.deepEqual([config.pricePerStar, config.cashbackPercent, config.minStars], [100, 2, 50]);
   },
+  async 'the admin closes the shop, changes the card, blocks and writes to a customer, and gets a copy of the data'() {
+    const card = '9860 1234 5678 9015', original = (await me(8)).card;
+    for (const body of [{ action: 'card', card, name: '' }, { action: 'close', closed: true, text: '' }, { action: 'block', userId: 9, blocked: true }, { action: 'write', userId: 9, text: 'x' }, { action: 'backup' }]) assert.equal((await call(8, '/api/admin', body)).status, 403);
+    await admin({ action: 'close', closed: true, text: 'Ertaga ochamiz' });
+    const refused = await topup(8, 10000).then(() => call(8, '/api/orders', { kind: 'balance', amount: 10000 }));
+    assert.deepEqual([refused.status, refused.error], [503, 'Ertaga ochamiz']);
+    assert.equal((await call(8, '/api/config')).closed, 'Ertaga ochamiz');
+    const own = await topup(ADMIN, 10000); assert.ok(own); await call(ADMIN, `/api/orders/${own.id}`, { action: 'cancel' }); // The owner may still try it out.
+    await admin({ action: 'close', closed: false, text: '' });
+    assert.equal((await call(8, '/api/config')).closed, null);
+    for (const wrong of ['9860 1234 5678 9010', '1234', 'abcd']) assert.equal((await admin({ action: 'card', card: wrong, name: '' })).status, 400);
+    assert.equal((await admin({ action: 'card', card, name: 'ALI VALIYEV' })).status, 200);
+    assert.deepEqual((({ card, cardName }) => [card, cardName])(await me(8)), [card, 'ALI VALIYEV']); assert.notEqual(card, original);
+    assert.ok(told(ADMIN, 'kartasi almashtirildi', '*9015')); assert.ok(!told(ADMIN, card));
+    await me(9); await fund(9, 20000);
+    assert.equal((await admin({ action: 'block', userId: 9, blocked: true })).status, 200);
+    assert.equal((await stars(9, 'balance')).status, 403); assert.equal((await me(9)).balance, 20000);
+    assert.equal((await admin({ action: 'block', userId: ADMIN, blocked: true })).status, 400);
+    await admin({ action: 'block', userId: 9, blocked: false });
+    const bought = await stars(9, 'balance'); assert.equal(bought.status, 201); await admin({ action: 'refund', id: bought.order.id });
+    assert.equal((await admin({ action: 'write', userId: 9, text: 'Rahmat!' })).status, 200); assert.ok(told(9, 'Rahmat!'));
+    await me(33);
+    assert.deepEqual([(await admin({ action: 'write', userId: 33, text: 'x' })).status, (await admin({ action: 'write', userId: 987654, text: 'x' })).status], [409, 404]);
+    assert.equal((await admin({ action: 'backup' })).status, 200);
+    const files = sent.filter(m => m.method === 'sendDocument' && m.body.form);
+    assert.equal(files.length, 2); assert.match(files[0].body.form, /starnex-mijozlar-[^]*"user8"/); assert.match(files[1].body.form, /starnex-zaxira-[\d-]+\.json\.gz/);
+    for (const file of files) assert.match(file.body.form, new RegExp(`name="chat_id"\\r\\n\\r\\n${ADMIN}\\r`));
+  },
   async 'the recipient is checked before an order'() {
     const look = username => call(11, `/api/recipient?username=${username}`);
     assert.equal((await call(11, '/api/recipient?username=dilnoza', undefined, '')).status, 401);

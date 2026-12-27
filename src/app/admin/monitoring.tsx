@@ -17,6 +17,7 @@ const icons = { topup: '💳', sold: '✅', refund: '↩️', rejected: '❌', p
 export const actLabels: Record<string, string> = {
   confirm: 'To‘lovni tasdiqladi', reject: 'To‘lovni rad etdi', complete: 'Yetkazildi deb belgiladi', refund: 'Pulni qaytardi', deliver: 'Avtomatik yubordi', weekly_bonus: 'Haftalik bonus berdi',
   adjust: 'Balansni o‘zgartirdi', settings: 'Sozlamani o‘zgartirdi',
+  card: 'Kartani almashtirdi', close: 'Do‘konni yopdi', open: 'Do‘konni ochdi', block: 'Mijozni blokladi', unblock: 'Mijozni blokdan chiqardi', write: 'Mijozga yozdi', backup: 'Zaxira nusxa oldi',
 };
 const count = (n: number) => n.toLocaleString('ru-RU');
 const short = (day: string) => day.split('-').reverse().slice(0, 2).join('.');

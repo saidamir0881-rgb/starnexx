@@ -2,3 +2,6 @@
 export const supportName = 'Saidagzamov_7';
 /** With an order, the message field already holds its number. */
 export const supportUrl = (orderId?: string) => `https://t.me/${supportName}${orderId ? `?text=${encodeURIComponent(`Salom! Buyurtma ${orderId.slice(0, 8)} bo‘yicha yordam kerak.`)}` : ''}`;
+
+/** What customers read while the shop is closed and the admin wrote nothing else. */
+export const closedNote = 'Do‘kon vaqtincha yopiq. Tez orada ochiladi.';
