@@ -1,14 +1,16 @@
 import { closedNote } from '@/app/support';
 import { getConfig, missingSettings, premiumPlans, weeklyPrizes } from '@/lib/server/config';
 import { shopGifts } from '@/lib/server/gift-list';
+import { limitVisitor } from '@/lib/server/guard';
 import { respond } from '@/lib/server/http';
 import { shopReviews } from '@/lib/server/reviews';
 import { getShopConfig } from '@/lib/server/store';
 
 export const dynamic = 'force-dynamic';
 
-export function GET() {
+export function GET(request: Request) {
   return respond(async () => {
+    limitVisitor(request);
     const { appUrl, openUrl } = getConfig();
     const config = await getShopConfig();
     return {

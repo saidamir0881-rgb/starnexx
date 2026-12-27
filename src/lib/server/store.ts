@@ -31,7 +31,7 @@ const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.gift_label as "g
   (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery,
   exists(select 1 from starnex.deliveries d where d.order_id = o.id and d.state = 'failed' and d.error like 'Hamyonda pul yetmaydi%') as "outOfStock"`;
 const weekStart = `(date_trunc('week', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
-const MAX_OPEN_ORDERS = 3;
+const MAX_OPEN_ORDERS = 3, MAX_UNPAID = 12;
 
 async function upsertUser(q: Query, user: TelegramWebAppUser) {
   await q(`insert into starnex.users(id, username, first_name) values ($1,$2,$3)
@@ -174,6 +174,9 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
     } else {
       const [open] = await q<{ count: number }>(`select count(*)::int as count from starnex.orders where user_id = $1 and status = 'awaiting_payment'`, [user.id]);
       if (open.count >= MAX_OPEN_ORDERS) throw new UserError(`Sizda ${MAX_OPEN_ORDERS} ta to‘lanmagan buyurtma bor. Avval ularni to‘lang yoki bekor qiling.`);
+      // Every order keeps its amount reserved for hours, and a sum has only 99 of them: one person must not take them all.
+      const [idle] = await q<{ count: number }>(`select count(*)::int as count from starnex.orders where user_id = $1 and method = 'card' and paid_at is null and created_at > now() - interval '2 hours'`, [user.id]);
+      if (idle.count >= MAX_UNPAID) throw new UserError(`Ko‘p to‘lov ochib, to‘lamadingiz. Birozdan keyin urinib ko‘ring yoki @${supportName} ga yozing.`, 429);
       paymentAmount = await reserveAmount(q, total);
     }
     const [order] = await q<Order>(`insert into starnex.orders as o
@@ -254,17 +257,24 @@ async function markPaid(q: Query, order: Order, adminId: number | null): Promise
   return queueDelivery(q, updated);
 }
 
+const receiptKey = (amount: number, paidAt: Date) => `humo:${Math.floor(paidAt.getTime() / 1000)}:${amount}`;
+const orderOfReceipt = async (q: Query, amount: number, paidAt: Date) => (await q<Order>(`select ${columns} from starnex.orders o
+      where o.method = 'card' and o.payment_amount = $1 and o.status in ('awaiting_payment','expired','cancelled')
+        and o.created_at <= $2::timestamptz + interval '1 minute' and o.expires_at >= $2::timestamptz - interval '2 minutes'
+      order by (o.status = 'awaiting_payment') desc, o.created_at desc limit 1 for update`, [amount, paidAt.toISOString()]))[0];
+
+/** The order that a notice seems to belong to. Nothing is confirmed. */
+export const findByReceipt = (amount: number, paidAt: Date) => transaction(async q =>
+  (await q('select 1 from starnex.receipts where key = $1', [receiptKey(amount, paidAt)])).length ? null : await orderOfReceipt(q, amount, paidAt) ?? null);
+
 /** Matches a bank notice to the order that was open when the money arrived. */
 export async function confirmByReceipt(amount: number, paidAt: Date): Promise<Order | null> {
-  const key = `humo:${Math.floor(paidAt.getTime() / 1000)}:${amount}`;
+  const key = receiptKey(amount, paidAt);
   return transaction(async q => {
     // One notice may arrive twice (webhook retry, or business message plus forward).
     await q('select pg_advisory_xact_lock(746102)');
     if ((await q('select 1 from starnex.receipts where key = $1', [key])).length) return null;
-    const [order] = await q<Order>(`select ${columns} from starnex.orders o
-      where o.method = 'card' and o.payment_amount = $1 and o.status in ('awaiting_payment','expired','cancelled')
-        and o.created_at <= $2::timestamptz + interval '1 minute' and o.expires_at >= $2::timestamptz - interval '2 minutes'
-      order by (o.status = 'awaiting_payment') desc, o.created_at desc limit 1 for update`, [amount, paidAt.toISOString()]);
+    const order = await orderOfReceipt(q, amount, paidAt);
     if (!order) return null;
     await q('insert into starnex.receipts(key, order_id, amount, paid_at) values ($1,$2,$3,$4)', [key, order.id, amount, paidAt.toISOString()]);
     return markPaid(q, order, null);

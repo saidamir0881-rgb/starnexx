@@ -3,6 +3,7 @@ import { channelToJoin } from '@/lib/server/channel';
 import { missingSettings } from '@/lib/server/config';
 import { prepareDelivery } from '@/lib/server/delivery';
 import { refreshGifts } from '@/lib/server/gift-list';
+import { readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
 import { findRecipient, premiumCosts } from '@/lib/server/recipient';
 import { tonPrice } from '@/lib/server/ton';
@@ -23,7 +24,7 @@ export function POST(request: Request) {
       z.object({ kind: z.literal('gift'), gift: z.string().max(30), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
       z.object({ kind: z.literal('premium'), months: z.union([z.literal(3), z.literal(6), z.literal(12)]), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
       z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }).extend(requestId.shape),
-    ]).safeParse(await request.json().catch(() => null));
+    ]).safeParse(await readJson(request));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
     // Stars and gifts are bought from the balance only; a card just fills the balance.
     if (input.data.kind !== 'balance' && input.data.method === 'card') throw new UserError('Avval balansingizni to‘ldiring, keyin balansdan xarid qiling');

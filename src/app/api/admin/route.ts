@@ -9,6 +9,7 @@ import { missingDeliverySettings, runDeliveries, testDelivery, testGiftAccount }
 import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
 import { audit } from '@/lib/server/stats';
+import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
 import { adjustBalance, blockCustomer, completeOrder, confirmManually, getAdminOverview, getCustomer, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, saveTexts, UserError } from '@/lib/server/store';
 import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, announceRejection, notifyAdmins, telegramCall, writeTo } from '@/lib/server/telegram';
@@ -62,7 +63,7 @@ export function POST(request: Request) {
       z.object({ action: z.literal('write'), userId: z.number().int().positive(), text: z.string().trim().min(1).max(2000) }),
       z.object({ action: z.literal('backup') }),
       z.object({ action: z.literal('settings'), values: settingsInput }),
-    ]).safeParse(await request.json().catch(() => null));
+    ]).safeParse(await readJson(request));
     if (!input.success) throw new UserError('So‘rov noto‘g‘ri', 400);
     const command = input.data;
     if (command.action === 'weekly_bonus') {
@@ -85,6 +86,8 @@ export function POST(request: Request) {
     } else if (command.action === 'adjust') {
       const { changed, balance } = await adjustBalance(command, admin.id);
       if (changed) void audit(admin.id, 'adjust', `ID ${command.userId}: ${command.amount > 0 ? '+' : ''}${command.amount}${command.note && ` (${command.note})`}`);
+      // Money given by hand is where a stolen admin login would hurt, so every admin hears about it.
+      if (changed && command.amount >= 100_000) void notifyAdmins(`👤 Admin @${admin.username ?? admin.id} mijoz ID ${command.userId} balansiga ${command.amount.toLocaleString('ru-RU')} so‘m qo‘shdi. Buni siz qilmagan bo‘lsangiz, darhol tekshiring.`);
       if (changed) await announceAdjustment(command.userId, command.amount, command.note);
       return { ok: true, balance };
     } else if (command.action === 'card') {
@@ -114,6 +117,8 @@ export function POST(request: Request) {
       if (missing.length) throw new UserError(`Avval Render’ga kiriting: ${missing.join(', ')}`, 400);
       const changed = await saveSettings(command.values, admin.id);
       if (changed.length) void audit(admin.id, 'settings', changed.join(', '));
+      const money = changed.filter(line => /^(pricePerStar|dailyStars|dailyPremium|premium\d+|gift\d+):/.test(line));
+      if (money.length) void notifyAdmins(`⚙️ Admin @${admin.username ?? admin.id} sozlamani o‘zgartirdi\n\n${money.join('\n').replace('pricePerStar', '1 Star narxi').replace('dailyStars', 'Kunlik Stars limiti').replace('dailyPremium', 'Kunlik Premium limiti').replace(/^premium(\d+)/gm, 'Premium $1 oy').replace(/^gift(\d+)/gm, '$1 ⭐ sovg‘a narxi')}\n\nBuni siz qilmagan bo‘lsangiz, darhol tekshiring.`);
     } else if (command.action === 'confirm') {
       const order = await confirmManually(command.id, admin.id);
       void audit(admin.id, 'confirm', `${command.id.slice(0, 8)} · ${order.paymentAmount}`);

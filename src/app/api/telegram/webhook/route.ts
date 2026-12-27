@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { readJson } from '@/lib/server/guard';
 import { getConfig } from '@/lib/server/config';
 import { handleTelegramUpdate, type TelegramUpdate } from '@/lib/server/telegram';
 
@@ -10,7 +11,9 @@ export async function POST(request: Request) {
   const supplied = Buffer.from(request.headers.get('x-telegram-bot-api-secret-token') || '');
   if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return NextResponse.json({ error: 'Invalid webhook secret' }, { status: 401 });
   try {
-    await handleTelegramUpdate(await request.json() as TelegramUpdate);
+    const update = await readJson(request, 1024 * 1024) as TelegramUpdate | null;
+    if (!update || typeof update !== 'object') throw new Error('unreadable update'); // Telegram sends it again.
+    await handleTelegramUpdate(update);
     return NextResponse.json({ ok: true });
   } catch (error) {
     // A non-200 answer makes Telegram send the update again.

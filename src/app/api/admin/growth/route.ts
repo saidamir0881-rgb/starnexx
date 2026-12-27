@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { addSource, createPromo, draftBroadcast, getGrowth, startBroadcast, stopBroadcast, switchPromo } from '@/lib/server/growth';
+import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
 import { allReviews, showReview } from '@/lib/server/reviews';
 import { audit } from '@/lib/server/stats';
@@ -25,6 +26,7 @@ export function POST(request: Request) {
   return respond(async () => {
     const admin = requireAdmin(request);
     if (request.headers.get('content-type')?.startsWith('multipart/')) {
+      if (!(Number(request.headers.get('content-length')) <= 9_000_000)) throw new UserError('Rasm 8 MB dan kichik bo‘lsin', 400);
       const form = await request.formData().catch(() => { throw new UserError('So‘rov noto‘g‘ri', 400); });
       const text = String(form.get('text') ?? '').trim(), picture = await readPicture(form.get('photo'));
       if (!text) throw new UserError('Xabar matnini yozing', 400);
@@ -37,7 +39,7 @@ export function POST(request: Request) {
       z.object({ action: z.literal('review'), id: z.string().uuid(), shown: z.boolean() }),
       z.object({ action: z.literal('promo_switch'), code: z.string().max(20), active: z.boolean() }),
       z.object({ action: z.literal('source'), code: z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,19}$/), name: z.string().trim().min(2).max(40) }),
-    ]).safeParse(await request.json().catch(() => null));
+    ]).safeParse(await readJson(request));
     if (!input.success) throw new UserError('Ma’lumotlar noto‘g‘ri. Nomlarda faqat lotin harfi va raqam bo‘lsin.', 400);
     const command = input.data;
     if (command.action === 'send') { await startBroadcast(command.id); void audit(admin.id, 'broadcast', command.id.slice(0, 8)); }

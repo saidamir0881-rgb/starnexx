@@ -9,7 +9,9 @@ export type TelegramWebAppUser = {
 
 export type TelegramInitDataCheck = { user: TelegramWebAppUser | null; reason: 'ok' | 'missing_hash' | 'invalid_hash' | 'missing_or_invalid_auth_date' | 'auth_date_expired' | 'auth_date_in_future' | 'hash_mismatch' | 'invalid_user' };
 
-export function checkTelegramInitData(initData: string, botToken: string): TelegramInitDataCheck {
+/** How long a login counts: a day for customers, less for the admin panel. */
+export const adminLoginSeconds = 8 * 3600;
+export function checkTelegramInitData(initData: string, botToken: string, seconds = 86400): TelegramInitDataCheck {
   try {
     const params = new URLSearchParams(initData);
     const receivedHash = params.get('hash');
@@ -18,7 +20,7 @@ export function checkTelegramInitData(initData: string, botToken: string): Teleg
     if (!receivedHash) return { user: null, reason: 'missing_hash' };
     if (!/^[a-f0-9]{64}$/i.test(receivedHash)) return { user: null, reason: 'invalid_hash' };
     if (!params.has('auth_date') || !Number.isFinite(authDate) || authDate <= 0) return { user: null, reason: 'missing_or_invalid_auth_date' };
-    if (nowSeconds - authDate > 86400) return { user: null, reason: 'auth_date_expired' };
+    if (nowSeconds - authDate > seconds) return { user: null, reason: 'auth_date_expired' };
     if (authDate > nowSeconds + 30) return { user: null, reason: 'auth_date_in_future' };
     params.delete('hash');
     const checkString = [...params.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, value]) => `${key}=${value}`).join('\n');
@@ -28,7 +30,7 @@ export function checkTelegramInitData(initData: string, botToken: string): Teleg
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return { user: null, reason: 'hash_mismatch' };
     const rawUser = params.get('user');
     const user = rawUser ? JSON.parse(rawUser) as TelegramWebAppUser : null;
-    return user && Number.isSafeInteger(user.id) ? { user, reason: 'ok' } : { user: null, reason: 'invalid_user' };
+    return user && Number.isSafeInteger(user.id) && user.id > 0 ? { user, reason: 'ok' } : { user: null, reason: 'invalid_user' };
   } catch {
     return { user: null, reason: 'invalid_user' };
   }

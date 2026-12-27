@@ -3,11 +3,12 @@ import { supportName } from '@/app/support';
 import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
+import { allow } from './guard';
 import { noteStart } from './growth';
 import { addWords, mayAsk, rate, showReview } from './reviews';
 import { audit } from './stats';
 import { watchWaiting } from './watch';
-import { attachCheck, completeOrder, confirmByReceipt, confirmManually, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
+import { attachCheck, completeOrder, confirmByReceipt, confirmManually, findByReceipt, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
 type TelegramFile = { file_id: string; file_unique_id: string; mime_type?: string };
@@ -242,10 +243,10 @@ async function handleForward(message: TelegramMessage) {
   if (origin.type !== 'user' || !isHumoBot(origin.sender_user)) return notify(from.id, 'Bu xabar @HUMOcardbot’dan forward qilinmagan.');
   const amount = parseHumoCredit(message.text || message.caption || '');
   if (amount === null) return notify(from.id, 'Xabardan kirim summasini o‘qib bo‘lmadi. Buyurtmani admin panelda tasdiqlashingiz mumkin.');
-  const order = await confirmByReceipt(amount, new Date(origin.date * 1000));
+  // A forwarded notice looks the same whoever's card it tells about: a buyer may have sent the admin one about their own.
+  const order = await findByReceipt(amount, new Date(origin.date * 1000));
   if (!order) return notify(from.id, `${som(amount)} uchun kutilayotgan buyurtma topilmadi yoki bu xabar oldin ishlatilgan.`);
-  await announceConfirmedPayment(order);
-  await notify(from.id, `✅ ${som(amount)} to‘lov tasdiqlandi.`);
+  await notify(from.id, `💳 Shu summaga mos to‘lov topildi\n\n${claimLines(order)}\n\n⚠️ Bu xabar o‘zingizning @HUMOcardbot chatingizdan bo‘lsagina qabul qiling. Uni sizga mijoz yuborgan bo‘lsa, pul uning o‘z kartasiga tushgan bo‘lishi mumkin: avval kartangizni tekshiring.`, [decide(order)]);
 }
 
 /** A customer may have blocked the bot, which must not make Telegram send the update again. */
@@ -293,7 +294,11 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
   if (query.message) await telegramCall('editMessageReplyMarkup', { chat_id: query.message.chat.id, message_id: query.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
 }
 
+/** Somebody who floods the bot is not answered. Bank notices and admins are never held back. */
+const floods = ({ message, callback_query: query }: TelegramUpdate) => { const id = message?.from?.id ?? query?.from.id; return Boolean(id && !getConfig().adminIds.includes(id) && !allow(`bot:${id}`, 40)); };
+
 export async function handleTelegramUpdate(update: TelegramUpdate) {
+  if (floods(update)) return;
   if (update.my_chat_member) return handleChannelMember(update.my_chat_member);
   if (update.callback_query) return handleButton(update.callback_query);
   if (update.business_connection) return handleConnection(update.business_connection);

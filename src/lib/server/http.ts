@@ -1,18 +1,23 @@
 import { NextResponse } from 'next/server';
 import { getConfig } from './config';
+import { limitUser } from './guard';
 import { UserError } from './store';
-import { checkTelegramInitData, type TelegramWebAppUser } from './telegram-auth';
+import { adminLoginSeconds, checkTelegramInitData, type TelegramWebAppUser } from './telegram-auth';
 
-export function requireUser(request: Request): TelegramWebAppUser {
+function login(request: Request, seconds?: number) {
   const { botToken } = getConfig();
   if (!botToken) throw new UserError('Bot tokeni serverda sozlanmagan', 503);
-  const { user } = checkTelegramInitData(request.headers.get('x-telegram-init-data') || '', botToken);
+  const { user } = checkTelegramInitData(request.headers.get('x-telegram-init-data') || '', botToken, seconds);
   if (!user) throw new UserError('Telegram orqali kirish tasdiqlanmadi. Ilovani botdan qayta oching.', 401);
+  limitUser(user.id, 600); // The shop itself asks about 80 times a minute at most.
   return user;
 }
 
+export const requireUser = (request: Request): TelegramWebAppUser => login(request);
+
+/** A login that was copied from somewhere opens the panel for a few hours at most. */
 export function requireAdmin(request: Request): TelegramWebAppUser {
-  const user = requireUser(request);
+  const user = login(request, adminLoginSeconds);
   if (!getConfig().adminIds.includes(user.id)) throw new UserError('Bu bo‘lim faqat adminlar uchun', 403);
   return user;
 }

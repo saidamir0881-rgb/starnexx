@@ -896,6 +896,36 @@ const tests = {
     await shop({ reviewsOn: 0 }); assert.equal(await reviews(), null); await deliver(95); await new Promise(resolve => setTimeout(resolve, 500)); assert.equal(asked(95), undefined);
     await shop({ reviewsOn: 1 });
   },
+  async 'a flood, a huge body, an old login or a foreign notice does no harm'() {
+    const old = (id, hours) => { const params = new URLSearchParams({ auth_date: String(now() - hours * 3600), user: JSON.stringify({ id, first_name: 'Old' }) });
+      params.set('hash', createHmac('sha256', createHmac('sha256', 'WebAppData').update(TOKEN).digest()).update([...params].map(([k, v]) => `${k}=${v}`).join('\n')).digest('hex')); return params.toString(); };
+    assert.deepEqual([(await call(ADMIN, '/api/admin/audit', undefined, old(ADMIN, 7))).status, (await call(ADMIN, '/api/admin/audit', undefined, old(ADMIN, 9))).status], [200, 401]);
+    assert.deepEqual([(await call(96, '/api/me', undefined, old(96, 9))).status, (await call(96, '/api/me', undefined, old(96, 25))).status], [200, 401]);
+    // Nobody can take all the sums that a top-up may get.
+    let made = 0, last;
+    for (let i = 0; i < 14; i += 1) { last = await call(96, '/api/orders', { kind: 'balance', amount: 10000 }); if (last.status === 201) { made += 1; await call(96, `/api/orders/${last.order.id}`, { action: 'cancel' }); } }
+    assert.equal(made, 12); assert.equal(last.status, 429); assert.ok((await topup(97, 10000)).id);
+    // A body without an end, or one that claims to be small.
+    const huge = await fetch(`${base}/api/telegram/auth`, { method: 'POST', duplex: 'half', body: new ReadableStream({ pull(stream) { if ((this.sent = (this.sent ?? 0) + 1) > 200) stream.close(); else stream.enqueue(new Uint8Array(65536).fill(32)); } }) }).then(r => r.status, () => 'cut');
+    assert.ok([400, 'cut'].includes(huge)); assert.equal((await fetch(`${base}/health`)).status, 200);
+    // The admin forwards what a buyer sent: a true notice, but about the buyer's own card.
+    const order = await topup(98, 40000); await forward(ADMIN, order.paymentAmount);
+    assert.equal((await me(98)).balance, 0); assert.ok(await heard(ADMIN, 'Shu summaga mos', 'o‘zingizning @HUMOcardbot'));
+    await press(98, `paid:${order.id}`); assert.equal((await me(98)).balance, 0);
+    await press(ADMIN, `paid:${order.id}`); await press(ADMIN, `paid:${order.id}`); assert.equal((await me(98)).balance, 40000);
+    await business(order.paymentAmount); assert.equal((await me(98)).balance, 40000);
+    // A flood is left without an answer, a bank notice in the middle of it is not.
+    const answers = () => sent.filter(m => m.body.chat_id === 99).length, slow = await topup(99, 50000), before = answers();
+    await Promise.all(Array.from({ length: 60 }, () => hook({ message: { message_id: 1, date: now(), chat: { id: 99, type: 'private' }, from: { id: 99 }, text: '/id' } })));
+    assert.equal(answers() - before, 40); await business(slow.paymentAmount); assert.equal((await me(99)).balance, 50000);
+    // Money given by hand and prices never change silently.
+    await fund(97, 150_000); assert.ok(await heard(ADMIN, '150', 'qo‘shdi', 'ID 97'));
+    const { settings } = await call(ADMIN, '/api/admin'); await shop({ pricePerStar: settings.pricePerStar + 1 }); assert.ok(await heard(ADMIN, '1 Star narxi')); await shop({ pricePerStar: settings.pricePerStar });
+    const page = await fetch(`${base}/`); assert.equal(page.headers.get('x-content-type-options'), 'nosniff'); assert.equal(page.headers.get('x-powered-by'), null);
+    if (databaseUrl) assert.match(page.headers.get('content-security-policy'), /frame-ancestors https:\/\/web\.telegram\.org/);
+    let status = 200; for (let i = 0; i < 700 && status === 200; i += 20) status = Math.max(...await Promise.all(Array.from({ length: 20 }, () => call(100, '/api/leaderboard').then(r => r.status))));
+    assert.equal(status, 429); assert.equal((await me(97)).status, 200);
+  },
 };
 
 let failed = 0;
