@@ -270,6 +270,9 @@ export function prepareDelivery(username?: string) {
   })().catch(error => console.error('Could not prepare a delivery:', error instanceof Error ? error.message : error));
 }
 
+/** While true, the gift account and the wallet are in use and should not be opened a second time. */
+export const isDelivering = () => Boolean(shared.starnexDelivery);
+
 async function checkFragment() {
   if (shared.starnexDelivery || missingDeliverySettings().length || !(await getShopConfig()).autoDelivery) return;
   const problem = await checkLogin().then(() => null, error => {

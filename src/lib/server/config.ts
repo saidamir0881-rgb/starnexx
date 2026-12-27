@@ -17,6 +17,8 @@ export const settingLimits = {
   autoDelivery: [0, 1], dailyStars: [0, 1_000_000], tonRate: [0, 10_000_000], lowTon: [0, 10_000],
   /** Telegram channel: post every sale, post the day's total at 23:59, ask customers to join before they buy. */
   channelPosts: [0, 1], channelReport: [0, 1], channelRequired: [0, 1],
+  /** The admin's own report at 09:00, and minutes after which a waiting order is pointed out (0: never). */
+  morningReport: [0, 1], alertMinutes: [0, 1440],
   /** Gifts are given automatically from the shop's Telegram account. */
   autoGift: [0, 1],
   /** Gifts: on sale or not, and the price in so'm of a gift that costs 15, 25, 50 or 100 Stars. */
@@ -52,6 +54,8 @@ export function getConfig() {
     channelPosts: 1,
     channelReport: 1,
     channelRequired: 1,
+    morningReport: 1,
+    alertMinutes: 10,
     autoGift: 0,
     giftsOn: 0,
     gift15: 3_000,

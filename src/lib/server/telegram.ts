@@ -3,6 +3,8 @@ import { supportName } from '@/app/support';
 import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
+import { audit } from './stats';
+import { watchWaiting } from './watch';
 import { attachCheck, completeOrder, confirmByReceipt, confirmManually, recordNotice, rejectOrder, UserError, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
@@ -73,10 +75,11 @@ async function notify(chatId: number, text: string, buttons?: unknown[][]) {
     return false;
   }
 }
-const notifyAdmins = (text: string, buttons?: unknown[][]) => Promise.all(getConfig().adminIds.map(id => notify(id, text, buttons)));
+export const notifyAdmins = (text: string, buttons?: unknown[][]) => Promise.all(getConfig().adminIds.map(id => notify(id, text, buttons)));
 
 /** New Stars order with the money already in: someone has to deliver it. */
 export async function announcePaidOrder(order: Order) {
+  watchWaiting();
   // The queue delivers it and speaks up only when it cannot.
   if (order.delivery === 'queued') return void import('./delivery').then(({ runDeliveries }) => runDeliveries());
   if (order.kind === 'gift') return void await notifyAdmins(`🎁 Sovg‘a yuborish kerak\n${promise}\n\nKimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\n1. Profilni oching va “Sovg‘a yuborish”ni (Send a Gift) bosing.\n2. ${itemLabel(order)}ni tanlab, “Ismimni yashirish”ni (Hide My Name) yoqing.\n3. Yuborgandan keyingina “Yetkazildi”ni bosing.`,
@@ -133,6 +136,7 @@ async function handleCheck(message: TelegramMessage, user: TelegramUser, file: T
   if (result === 'none') return notify(user.id, `Hozir chek kutilayotgan to‘lov yo‘q.\n\nPul o‘tkazgan bo‘lsangiz, qayta to‘lamang: chekni @${supportName} ga yuboring.\nHali o‘tkazmagan bo‘lsangiz, do‘konda “To‘ldirish”ni bosing.`);
   if (result === 'enough') return notify(user.id, `Cheklaringiz adminda, tekshirilyapti. Savol bo‘lsa: @${supportName}`);
   const { order, repeated } = result;
+  watchWaiting();
   const caption = `🧾 Mijoz chek yubordi\n\n${claimLines(order, user.username)}${repeated ? '\n\n⚠️ DIQQAT: aynan shu chek boshqa to‘lov uchun ham yuborilgan!' : ''}\n\nKartangizga aynan shu summa tushganini tekshiring: chekni soxtalashtirish mumkin.`;
   await Promise.all(getConfig().adminIds.map(id => telegramCall(method, { chat_id: id, [method === 'sendPhoto' ? 'photo' : 'document']: file.file_id, caption, reply_markup: { inline_keyboard: [decide(order)] } })
     .catch(() => notify(id, caption, [decide(order)]))));
@@ -236,6 +240,7 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
       const { order, cashback } = await completeOrder(id, query.from.id);
       await announceDelivery(order, cashback);
     }
+    void audit(query.from.id, action === 'paid' ? 'confirm' : action === 'reject' ? 'reject' : 'complete', `${id.slice(0, 8)} · bot tugmasi`);
     await answer(action === 'reject' ? 'Rad etildi ❌' : action === 'paid' ? 'Qabul qilindi ✅' : 'Saqlandi ✅');
   } catch (error) {
     if (!(error instanceof UserError)) throw error;

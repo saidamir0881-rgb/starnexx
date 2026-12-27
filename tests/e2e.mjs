@@ -43,7 +43,7 @@ const launch = () => spawn(process.execPath, ['node_modules/next/dist/bin/next',
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, DATABASE_URL: databaseUrl, STARNEX_DATA_DIR: dataDir, TELEGRAM_API_URL: `http://localhost:${telegram.address().port}`, TELEGRAM_BOT_TOKEN: TOKEN,
     TELEGRAM_WEBHOOK_SECRET: SECRET, TELEGRAM_WEB_APP_URL: 'https://example.test', TELEGRAM_OPEN_URL: 'https://wait.example.test', ADMIN_TELEGRAM_IDS: String(ADMIN), HUMO_PAYMENT_CARD: '9860 0000 0000 0000',
-    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', GIFT_CHECK_MS: '400', ...worldEnv },
+    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', GIFT_CHECK_MS: '400', MORNING_HOUR: '0', ...worldEnv },
 });
 let log = '', app;
 function startApp() { app = launch(); app.stdout.on('data', d => { log += d; }); app.stderr.on('data', d => { log += d; }); }
@@ -636,7 +636,7 @@ const tests = {
     await new Promise(resolve => setTimeout(resolve, 15_500));
     await write('/start'); assert.match(last().body.text, /obuna bo‘ling/);
     // The day's total is posted once the day is over, also when the server slept through 23:59.
-    const total = async () => { stopApp(); await new Promise(resolve => setTimeout(resolve, 1000)); await sql("update starnex.settings set value = value - 1 where name = 'reportedDay'"); startApp(); await untilReady(); };
+    const total = async () => { stopApp(); await new Promise(resolve => setTimeout(resolve, 1000)); await sql("update starnex.settings set value = value - 1 where name in ('reportedDay', 'morningDay')"); await sql("update starnex.orders set paid_at = paid_at - interval '1 hour' where status = 'paid'"); startApp(); await untilReady(); };
     const reports = () => posts().filter(m => /Kun yakuni/.test(m.body.text));
     await total();
     await new Promise(resolve => setTimeout(resolve, 1500));
@@ -665,6 +665,38 @@ const tests = {
     assert.ok(described[0].body.description.length <= 255);
     await setChannel(OUTSIDER, 'left');
     assert.equal((await me(12382)).join, null);
+  },
+  async 'the owner hears about waiting orders and gets a morning report'() {
+    const about = text => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes(text));
+    assert.equal(about('sizni kutyapti\n').length, 1); // Each order once, also after another restart.
+    assert.match(about('sizni kutyapti\n')[0].body.text, /⏰ \d+ ta buyurtma/);
+    const mornings = about('Xayrli tong');
+    assert.equal(mornings.length, 3); // The first start and two days that were turned back.
+    assert.match(mornings.at(-1).body.text, /Savdo: [\d\s]+ so‘m[^]*Stars: 150, 🎁 sovg‘a: 1[^]*Sizni kutyapti: \d+ ta buyurtma[^]*Hamyonda [\d.]+ TON/);
+  },
+  async 'monitoring adds up, for any day, and only for admins'() {
+    const day = back => new Date(Date.now() + 5 * 3600_000 - back * 24 * 3600_000).toISOString().slice(0, 10);
+    const stats = (from, to = from) => call(ADMIN, `/api/admin/stats?from=${from}&to=${to}`);
+    for (const path of ['stats', 'health', 'audit']) assert.equal((await call(1, `/api/admin/${path}`)).status, 403);
+    for (const [from, to] of [['2026-13-40'], ['x'], [day(0), day(1)], ['2026-01-01', '2026-12-31']]) assert.equal((await stats(from, to)).status, 400);
+    const [today, yesterday, week] = await Promise.all([stats(day(0)), stats(day(1)), stats(day(6), day(0))]);
+    assert.deepEqual([yesterday.now.stars, yesterday.now.gifts, yesterday.now.buyers], [150, 1, 3]);
+    assert.equal(today.now.sales + yesterday.now.sales, week.now.sales);
+    assert.equal(week.days.length, 7); assert.equal(week.days.reduce((sum, item) => sum + item.sales, 0), week.now.sales);
+    assert.equal(week.days.reduce((sum, item) => sum + item.profit, 0), week.now.profit);
+    assert.equal(today.now.profit, today.now.sales - today.now.cost - today.now.cashback - today.now.bonuses);
+    assert.ok(today.now.cost > 0 && today.now.guessed > 0 && today.starPrice > 0);
+    assert.equal(today.happenings.filter(item => item.type === 'sold').length, today.now.orders);
+    assert.ok(today.happenings.some(item => item.type === 'topup') && today.happenings.some(item => item.type === 'problem'));
+    assert.equal(week.happenings.length, 0);
+    assert.ok(today.funnel.visited > 5 && today.funnel.visited >= today.funnel.tried && today.funnel.bought > 0);
+    assert.equal(today.now.visitors, today.funnel.visited);
+    const { acts } = await call(ADMIN, '/api/admin/audit');
+    assert.ok(acts.some(act => act.action === 'settings' && /autoDelivery: 0 → 1/.test(act.detail)));
+    assert.ok(acts.some(act => act.action === 'complete' && act.admin === `@user${ADMIN}`));
+    const { checks } = await call(ADMIN, '/api/admin/health?full=1'), state = name => checks.find(check => check.name === name).state;
+    assert.deepEqual([state('Baza'), state('To‘lov kartasi'), state('TON hamyon'), state('Kutayotgan ishlar')], ['ok', 'ok', 'ok', 'warn']);
+    assert.ok(['ok', 'warn'].includes(state('Sovg‘a akkaunti')));
   },
 };
 

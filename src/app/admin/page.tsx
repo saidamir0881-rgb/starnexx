@@ -1,12 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Bot, ChevronRight, CircleDollarSign, Clock3, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
+import { ArrowLeft, Bot, ChartColumn, ChevronRight, CircleDollarSign, Clock3, HeartPulse, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, type Gift } from '../gifts';
+import { Health } from './health';
+import { Monitoring } from './monitoring';
+import { Confirm, problem, SettingsForm, type Say, type Settings } from './parts';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
-type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; autoGift: number; giftsOn: number; gift15: number; gift25: number; gift50: number; gift100: number };
 type DeliveryTest = { address: string; balance: number; stars: number; rate: number; quantity: number; ton: number; cost: number; price: number };
 type Overview = {
   stats: { users: number; balances: number; waiting: number; completed: number; revenue: number; todayRevenue: number; todayStars: number };
@@ -24,8 +26,8 @@ type Overview = {
 };
 type Customer = { id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; orders: number; stars: number; spent: number };
 type Entry = { id: number; type: string; amount: number; note: string | null; createdAt: string };
-type Tab = 'orders' | 'customers' | 'settings';
-type Say = (text: string, bad?: boolean) => void;
+type Tab = 'orders' | 'customers' | 'stats' | 'health' | 'settings';
+
 
 const labels = { confirm: 'Pul tushgan', reject: 'Rad etish', complete: 'Yetkazildi', refund: 'Balansga qaytarish', deliver: 'Avtomatik yuborish' };
 const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbatda', preparing: 'Yuborilyapti…', sending: 'Yuborilyapti…', landed: 'Pul o‘tdi, Stars kutilmoqda…' };
@@ -33,7 +35,7 @@ const noticeLabels = { matched: 'buyurtma tasdiqlandi', no_order: 'mos buyurtma 
 const filters = [['all', 'Barchasi'], ['paid', 'Yetkazish kerak'], ['claimed', 'Mijoz to‘ladim degan'], ['awaiting_payment', 'To‘lov kutilmoqda'], ['completed', 'Bajarilgan'], ['expired', 'Muddati tugagan'], ['cancelled', 'Bekor qilingan'], ['refunded', 'Qaytarilgan']];
 const sorts = [['recent', 'Oxirgi kirgan'], ['balance', 'Balansi ko‘p'], ['stars', 'Ko‘p Stars olgan']];
 const entryLabels: Record<string, string> = { topup: 'Karta orqali to‘ldirdi', purchase: 'Xarid qildi', refund: 'Buyurtma puli qaytdi', cashback: 'Keshbek', weekly_bonus: 'Haftalik bonus', adjustment: 'Admin o‘zgartirdi' };
-const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar', Users], ['settings', 'Sozlamalar', SlidersHorizontal]] as const;
+const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar', Users], ['stats', 'Monitoring', ChartColumn], ['health', 'Holat', HeartPulse], ['settings', 'Sozlamalar', SlidersHorizontal]] as const;
 const settingFields = [
   ['pricePerStar', '1 Star narxi', 'so‘m, yangi buyurtmalar uchun'], ['minStars', 'Eng kam miqdor', 'Stars'], ['maxStars', 'Eng ko‘p miqdor', 'Stars'],
   ['cashbackPercent', 'Keshbek', 'foiz, 0 — o‘chirilgan'], ['weeklyBonus', 'Haftalik 1-o‘rin', 'so‘m, 0 — bonus yo‘q'],
@@ -42,19 +44,7 @@ const settingFields = [
 const deliveryFields = [
   ['dailyStars', 'Kunlik limit', 'Stars, bir kunda ko‘pi bilan'], ['tonRate', '1 TON narxi', 'so‘m, siz olgan narx. 0 — bozor kursi'], ['lowTon', 'Ogohlantirish', 'TON, shundan kam qolsa xabar keladi'],
 ] as const;
-const problem = (error: unknown) => error instanceof Error ? error.message : 'Xatolik';
 const who = (person: { username: string | null; name: string | null }) => person.name || (person.username ? `@${person.username}` : 'Ismsiz');
-
-/** The first press asks, the second press acts: these actions move money. */
-function Confirm({ label, className = 'admin-action', disabled, onConfirm }: { label: React.ReactNode; className?: string; disabled?: boolean; onConfirm: () => void }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const timer = window.setTimeout(() => setArmed(false), 4000);
-    return () => window.clearTimeout(timer);
-  }, [armed]);
-  return <button className={`${className}${armed ? ' armed' : ''}`} disabled={disabled} onClick={() => { setArmed(!armed); if (armed) onConfirm(); }}>{armed ? 'Tasdiqlaysizmi?' : label}</button>;
-}
 
 function SearchBox({ value, placeholder, onChange }: { value: string; placeholder: string; onChange: (value: string) => void }) {
   return <label><Search size={16}/><input placeholder={placeholder} value={value} onChange={event => onChange(event.target.value)}/>{value && <button onClick={() => onChange('')} aria-label="Tozalash"><XCircle size={15}/></button>}</label>;
@@ -116,20 +106,6 @@ function Customers({ say, onChanged }: { say: Say; onChanged: () => void }) {
     {!customers ? <div className="admin-empty">Yuklanmoqda…</div> : customers.length === 0 ? <div className="admin-empty"><UserRound size={26}/><strong>Mijoz topilmadi</strong><span>Mijoz ro‘yxatda chiqishi uchun ilovani bir marta ochishi kerak</span></div>
       : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{who(customer).replace('@', '').slice(0, 1).toUpperCase()}</span><div><strong>{who(customer)}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}
     {openId !== null && <CustomerSheet id={openId} say={say} onChanged={() => { void load(); onChanged(); }} onClose={() => setOpenId(null)}/>}
-  </section>;
-}
-
-function SettingsForm({ title, hint, fields, settings, say, onChanged, children }: { title: string; hint: string; fields: readonly (readonly [keyof Settings, string, string])[]; settings: Settings; say: Say; onChanged: () => void; children?: React.ReactNode }) {
-  const [draft, setDraft] = useState<Partial<Record<keyof Settings, string>>>({});
-  const changes = Object.fromEntries(Object.entries(draft).filter(([name, text]) => text !== '' && Number(text) !== settings[name as keyof Settings]).map(([name, text]) => [name, Number(text)]));
-  const count = Object.keys(changes).length;
-  const save = async () => {
-    try { await api('/api/admin', { action: 'settings', values: changes }); say('Sozlamalar saqlandi va darhol ishga tushdi.'); setDraft({}); onChanged(); }
-    catch (error) { say(problem(error), true); }
-  };
-  return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>{title}</h2><p>{hint}</p></div></div>{children}
-    {fields.map(([name, label, unit]) => <label className="config-row" key={name}><div><strong>{label}</strong><span>{unit}</span></div><input className={name in changes ? 'changed' : ''} type="number" inputMode="numeric" step="1" value={draft[name] ?? settings[name]} onChange={event => setDraft({ ...draft, [name]: event.target.value })}/></label>)}
-    {count > 0 && <div className="settings-save"><Confirm key={JSON.stringify(changes)} className="primary-button" label="O‘zgarishlarni saqlash" onConfirm={save}/></div>}
   </section>;
 }
 
@@ -250,7 +226,7 @@ export default function AdminPage() {
     {[error, ...warnings].filter(Boolean).map(text => <div className="admin-warning" key={text} role="status"><ShieldAlert size={19}/><span>{text}</span></div>)}
     {data && <>
       <section className="stats-grid">{stats.map(({ label, value, icon: Icon, note, hot }) => <article className={`stat-card${hot ? ' hot' : ''}`} key={label}><div className="stat-card-top"><span>{label}</span><Icon size={18}/></div><strong>{value}</strong><small>{note}</small></article>)}</section>
-      <nav className="admin-tabs">{tabs.map(([name, label, Icon]) => <button key={name} className={tab === name ? 'active' : ''} onClick={() => setTab(name)}><Icon size={17}/>{label}{name === 'orders' && data.stats.waiting > 0 && <b>{data.stats.waiting}</b>}</button>)}</nav>
+      <nav className="admin-tabs">{tabs.map(([name, label, Icon]) => <button key={name} className={tab === name ? 'active' : ''} onClick={() => setTab(name)}><Icon size={18}/><span>{label}</span>{name === 'orders' && data.stats.waiting > 0 && <b>{data.stats.waiting}</b>}</button>)}</nav>
       {tab === 'orders' && <section className="admin-section"><div className="admin-section-heading"><div><h2>Buyurtmalar</h2><p>Oxirgi 100 tasi</p></div><span className="count-pill">{data.orders.length}</span></div>
         <div className="admin-filters"><SearchBox value={query} placeholder="ID, username yoki summa" onChange={setQuery}/><select aria-label="Holati" value={status} onChange={event => setStatus(event.target.value)}>{filters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
         {data.orders.length === 0 ? <div className="admin-empty"><Clock3 size={26}/><strong>Buyurtma topilmadi</strong></div> : <div className="admin-cards order-grid">{data.orders.map(order => <article className={`admin-order ${order.status}`} key={order.id}>
@@ -261,6 +237,8 @@ export default function AdminPage() {
           <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? paidActions(order) : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? <>{order.claimedAt && order.status !== 'cancelled' && button(order, 'reject')}{button(order, 'confirm')}</> : null}</div></div></article>)}</div>}
       </section>}
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}
+      {tab === 'stats' && <Monitoring say={say}/>}
+      {tab === 'health' && <Health settings={data.settings} say={say} onChanged={load}/>}
       {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>
         <AutoDelivery data={data} say={say} onChanged={load}/>
         <GiftSettings data={data} say={say} onChanged={load}/>

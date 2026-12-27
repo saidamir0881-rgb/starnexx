@@ -53,9 +53,11 @@ async function readShop(q: Query): Promise<AppConfig> {
 }
 export const getShopConfig = () => transaction(readShop);
 
+/** Returns what really changed, as "name: old → new". */
 export async function saveSettings(changes: Partial<Record<SettingName, number>>, adminId: number) {
   return transaction(async q => {
     await q('select pg_advisory_xact_lock(746104)');
+    const before = await readShop(q);
     for (const [name, value] of Object.entries(changes)) {
       const [min, max] = settingLimits[name as SettingName];
       if (value < min || value > max) throw new UserError(`Qiymat ${min} dan ${max} gacha bo‘lishi kerak`, 400);
@@ -64,6 +66,7 @@ export async function saveSettings(changes: Partial<Record<SettingName, number>>
     }
     const shop = await readShop(q);
     if (shop.minStars > shop.maxStars) throw new UserError('Eng kam miqdor eng ko‘pidan katta bo‘lmasligi kerak', 400);
+    return (Object.keys(changes) as SettingName[]).filter(name => before[name] !== shop[name]).map(name => `${name}: ${before[name]} → ${shop[name]}`);
   });
 }
 
@@ -432,6 +435,26 @@ export const takeReports = (day: number) => transaction(async q => {
 export const returnReports = (day: number) => transaction(async q => { await q("update starnex.settings set value = $1, updated_at = now() where name = 'reportedDay'", [day]); });
 export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; gifts: number; buyers: number }>(`select coalesce(sum(quantity) filter (where kind = 'stars'), 0)::int as stars, count(*) filter (where kind = 'gift')::int as gifts, count(distinct user_id)::int as buyers
   from starnex.orders where kind <> 'balance' and status = 'completed' and completed_at >= $1 and completed_at < $2`, [from.toISOString(), to.toISOString()]))[0]);
+
+/** Paid orders and pictures of transfers that wait for the admin. Each is handed out once; `next` is when the following one is due. */
+export const takeLateOrders = () => transaction(async q => {
+  const { alertMinutes } = await readShop(q);
+  if (!alertMinutes) return { late: [], next: null };
+  const waiting = `from starnex.orders o where o.alerted_at is null and ((o.kind <> 'balance' and o.status = 'paid') or (o.check_at is not null and o.status in ('awaiting_payment','expired')))`;
+  const since = `(case when o.status = 'paid' then o.paid_at else o.check_at end)`;
+  const late = await q<Order>(`update starnex.orders o set alerted_at = now() where o.id in (select o.id ${waiting} and ${since} <= now() - make_interval(mins => $1) for update skip locked) returning ${columns}`, [alertMinutes]);
+  const [{ seconds }] = await q<{ seconds: number | null }>(`select extract(epoch from min(${since}) + make_interval(mins => $1) - now())::float8 as seconds ${waiting}`, [alertMinutes]);
+  return { late, next: seconds };
+});
+/** Everything that waits for the admin's hand. */
+export const countWaiting = () => transaction(async q => (await q<{ orders: number; checks: number }>(`select count(*) filter (where kind <> 'balance' and status = 'paid')::int as orders,
+  count(*) filter (where claimed_at is not null and status in ('awaiting_payment','expired') and created_at > now() - interval '3 days')::int as checks from starnex.orders`))[0]);
+/** True for one caller a day: the admin's morning report goes out once, also while two servers overlap. */
+export const takeMorning = (day: number) => transaction(async q => (await q(`insert into starnex.settings as s (name, value, updated_by) values ('morningDay', $1, 0)
+  on conflict (name) do update set value = excluded.value, updated_at = now() where s.value < excluded.value returning 1`, [day])).length > 0);
+export const returnMorning = (day: number) => transaction(async q => { await q("update starnex.settings set value = $1 where name = 'morningDay'", [day - 1]); });
+export const saveWalletDay = (day: string, ton: number, stars: number) => transaction(async q => { await q('insert into starnex.wallet_days(day, ton, stars) values ($1::date, $2, $3) on conflict (day) do nothing', [day, ton, stars]); });
+export const usernameOf = (id: number) => transaction(async q => (await q<{ username: string | null }>('select username from starnex.users where id = $1', [id]))[0]?.username ?? null);
 
 export type ListedGift = { id: string; emoji: string; stars: number };
 export const giftsOnSale = () => transaction(q => q<ListedGift>('select id, emoji, stars from starnex.gifts where on_sale'));

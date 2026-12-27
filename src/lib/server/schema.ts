@@ -120,6 +120,27 @@ alter table starnex.deliveries add column if not exists form_id text;
 -- One wallet, one payment at a time, even while two servers overlap during a deploy.
 create unique index if not exists deliveries_active on starnex.deliveries((true)) where state in ('preparing','sending','landed');
 
+-- Who opened the shop on which day (Tashkent).
+create table if not exists starnex.visits (
+  day date not null,
+  user_id bigint not null references starnex.users(id),
+  primary key (day, user_id)
+);
+-- What the shop's wallet held in the morning.
+create table if not exists starnex.wallet_days (day date primary key, ton numeric not null, stars integer not null);
+-- What admins did in the panel and with the bot's buttons.
+create table if not exists starnex.audit (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  admin_id bigint not null,
+  action text not null,
+  detail text not null default ''
+);
+-- When the admin was told that this order has been waiting for too long.
+alter table starnex.orders add column if not exists alerted_at timestamptz;
+create index if not exists orders_completed on starnex.orders(completed_at) where status = 'completed';
+create index if not exists ledger_created on starnex.ledger(created_at);
+
 create table if not exists starnex.last_notice (
   id boolean primary key default true check (id),
   received_at timestamptz not null,

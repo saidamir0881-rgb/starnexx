@@ -10,6 +10,7 @@ export async function register() {
     runDeliveries();
     watchFragment();
     (await import('./lib/server/report')).watchReports();
+    (await import('./lib/server/watch')).watchWaiting(0);
     (await import('./lib/server/gift-list')).watchGifts();
   }
 }

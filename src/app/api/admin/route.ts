@@ -5,6 +5,7 @@ import { DeliveryError } from '@/lib/server/delivery-error';
 import { missingDeliverySettings, runDeliveries, testDelivery, testGiftAccount } from '@/lib/server/delivery';
 import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
+import { audit } from '@/lib/server/stats';
 import { requireAdmin, respond } from '@/lib/server/http';
 import { adjustBalance, completeOrder, confirmManually, getAdminOverview, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, UserError } from '@/lib/server/store';
 import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, announceRejection, telegramCall } from '@/lib/server/telegram';
@@ -53,6 +54,7 @@ export function POST(request: Request) {
     const command = input.data;
     if (command.action === 'weekly_bonus') {
       const winners = await payWeeklyBonus();
+      void audit(admin.id, 'weekly_bonus', winners.map(winner => `${winner.place}-o‘rin ${winner.userId}: ${winner.amount}`).join(', '));
       await Promise.all(winners.map(winner => announceBonus(winner.userId, winner.place, winner.amount)));
     } else if (command.action === 'test_delivery') {
       if (!admin.username) throw new UserError('Tekshirish uchun Telegram username’ingiz bo‘lishi kerak', 400);
@@ -62,23 +64,33 @@ export function POST(request: Request) {
     } else if (command.action === 'deliver') {
       await requestDelivery(command.id);
       runDeliveries();
+      void audit(admin.id, 'deliver', command.id.slice(0, 8));
     } else if (command.action === 'adjust') {
       const { changed, balance } = await adjustBalance(command, admin.id);
+      if (changed) void audit(admin.id, 'adjust', `ID ${command.userId}: ${command.amount > 0 ? '+' : ''}${command.amount}${command.note && ` (${command.note})`}`);
       if (changed) await announceAdjustment(command.userId, command.amount, command.note);
       return { ok: true, balance };
     } else if (command.action === 'settings') {
       const missing = [...(command.values.autoDelivery ? missingDeliverySettings() : []), ...(command.values.autoGift ? missingGiftSettings() : [])];
       if (missing.length) throw new UserError(`Avval Render’ga kiriting: ${missing.join(', ')}`, 400);
-      await saveSettings(command.values, admin.id);
+      const changed = await saveSettings(command.values, admin.id);
+      if (changed.length) void audit(admin.id, 'settings', changed.join(', '));
     } else if (command.action === 'confirm') {
-      await announceConfirmedPayment(await confirmManually(command.id, admin.id));
+      const order = await confirmManually(command.id, admin.id);
+      void audit(admin.id, 'confirm', `${command.id.slice(0, 8)} · ${order.paymentAmount}`);
+      await announceConfirmedPayment(order);
     } else if (command.action === 'reject') {
-      await announceRejection(await rejectOrder(command.id, admin.id));
+      const order = await rejectOrder(command.id, admin.id);
+      void audit(admin.id, 'reject', `${command.id.slice(0, 8)} · ${order.paymentAmount}`);
+      await announceRejection(order);
     } else if (command.action === 'complete') {
       const { order, cashback } = await completeOrder(command.id, admin.id);
+      void audit(admin.id, 'complete', command.id.slice(0, 8));
       await announceDelivery(order, cashback);
     } else {
-      await announceRefund(await refundOrder(command.id, admin.id));
+      const order = await refundOrder(command.id, admin.id);
+      void audit(admin.id, 'refund', `${command.id.slice(0, 8)} · ${order.total}`);
+      await announceRefund(order);
     }
     return { ok: true };
   });

@@ -2,6 +2,7 @@ import { buyButton, failed, getChannel } from './channel';
 import { getConfig } from './config';
 import { getShopConfig, returnReports, salesOfDay, takeReports } from './store';
 import { telegramCall } from './telegram';
+import { morning } from './watch';
 
 const minute = 60_000, day = 24 * 60 * minute;
 /** Tashkent's clock (UTC+5, no summer time), one minute ahead: a day is closed and reported at 23:59. */
@@ -54,6 +55,7 @@ async function stayAwake() {
 export function watchReports() {
   const look = async () => {
     await report().catch(failed('Could not post the daily report'));
+    await morning().catch(failed('Could not send the morning report'));
     await stayAwake().catch(failed('Could not stay awake'));
     setTimeout(look, 20_000);
   };
