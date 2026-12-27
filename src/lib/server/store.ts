@@ -578,7 +578,7 @@ const customerColumns = `u.blocked, u.id, u.username, u.first_name as name, u.ba
   coalesce(s.orders, 0)::int as orders, coalesce(s.stars, 0)::int as stars, coalesce(s.spent, 0)::bigint as spent
   from starnex.users u left join (select user_id, count(*) as orders, sum(quantity) as stars, sum(total) as spent
     from starnex.orders where kind = 'stars' and status in ('paid','completed') group by user_id) s on s.user_id = u.id`;
-const customerSorts = { recent: 'u.updated_at desc', balance: 'u.balance desc, u.id', stars: 'stars desc, u.id' };
+const customerSorts = { recent: 'u.updated_at desc', balance: 'u.balance desc, u.updated_at desc', stars: 'stars desc, u.id' };
 export type CustomerSort = keyof typeof customerSorts;
 
 export async function getCustomers(search: string, sort: CustomerSort) {

@@ -36,7 +36,9 @@ const labels = { confirm: 'Pul tushgan', reject: 'Rad etish', complete: 'Yetkazi
 const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbatda', preparing: 'Yuborilyapti…', sending: 'Yuborilyapti…', landed: 'Pul o‘tdi, Stars kutilmoqda…' };
 const noticeLabels = { matched: 'buyurtma tasdiqlandi', no_order: 'mos buyurtma yo‘q', unreadable: 'kirim xabari emas yoki o‘qilmadi' };
 const filters = [['all', 'Barchasi'], ['paid', 'Yetkazish kerak'], ['claimed', 'Mijoz to‘ladim degan'], ['awaiting_payment', 'To‘lov kutilmoqda'], ['completed', 'Bajarilgan'], ['expired', 'Muddati tugagan'], ['cancelled', 'Bekor qilingan'], ['refunded', 'Qaytarilgan']];
-const sorts = [['recent', 'Oxirgi kirgan'], ['balance', 'Balansi ko‘p'], ['stars', 'Ko‘p Stars olgan']];
+const sorts = [['balance', 'Balansi ko‘p'], ['recent', 'Oxirgi kirgan'], ['stars', 'Ko‘p Stars olgan']];
+/** Fancy letters and emoji take two places, so a plain cut would break them. */
+const initial = (name: string) => (name.normalize('NFKC').match(/[\p{L}\p{N}]/u)?.[0] ?? '★').toUpperCase();
 const entryLabels: Record<string, string> = { topup: 'Karta orqali to‘ldirdi', purchase: 'Xarid qildi', refund: 'Buyurtma puli qaytdi', cashback: 'Keshbek', weekly_bonus: 'Haftalik bonus', adjustment: 'Admin o‘zgartirdi', promo: 'Promokod', referral: 'Do‘st taklifi' };
 const tabs = [['orders', 'Buyurtmalar', PackageCheck], ['customers', 'Mijozlar', Users], ['stats', 'Monitoring', ChartColumn], ['growth', 'Reklama', Megaphone], ['health', 'Holat', HeartPulse], ['settings', 'Sozlamalar', SlidersHorizontal]] as const;
 const settingFields = [
@@ -80,7 +82,7 @@ function CustomerSheet({ id, say, onChanged, onClose }: { id: number; say: Say; 
 
   return <div className="modal-backdrop" onClick={onClose}><section className="modal customer-sheet" role="dialog" aria-modal="true" aria-label="Mijoz" onClick={event => event.stopPropagation()}><div className="modal-handle"/>
     {!data ? <div className="admin-empty">Yuklanmoqda…</div> : <>
-      <div className="modal-header"><div className="customer-head"><span className="customer-avatar">{who(data.customer).replace('@', '').slice(0, 1).toUpperCase()}</span><div><h2>{data.customer.blocked && '⛔ '}{who(data.customer)}</h2><small>{data.customer.username && `@${data.customer.username} · `}ID {data.customer.id}</small></div></div><button className="icon-button" onClick={onClose} aria-label="Yopish"><X size={20}/></button></div>
+      <div className="modal-header"><div className="customer-head"><span className="customer-avatar">{initial(who(data.customer))}</span><div><h2>{data.customer.blocked && '⛔ '}{who(data.customer)}</h2><small>{data.customer.username && `@${data.customer.username} · `}ID {data.customer.id}</small></div></div><button className="icon-button" onClick={onClose} aria-label="Yopish"><X size={20}/></button></div>
       <div className="customer-balance"><span>Balans</span><strong>{money(data.customer.balance)}</strong></div>
       <div className="customer-facts"><div><b>{data.customer.stars.toLocaleString('ru-RU')}</b>Stars oldi</div><div><b>{data.customer.orders}</b>xarid</div><div><b>{data.customer.spent.toLocaleString('ru-RU')}</b>so‘m sarfladi</div></div>
       <div className="adjust-box">
@@ -101,14 +103,14 @@ function CustomerSheet({ id, say, onChanged, onClose }: { id: number; say: Say; 
 function Customers({ say, onChanged }: { say: Say; onChanged: () => void }) {
   const [customers, setCustomers] = useState<Customer[] | null>(null);
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState('recent');
+  const [sort, setSort] = useState('balance');
   const [openId, setOpenId] = useState<number | null>(null);
   const load = useCallback(() => api<{ customers: Customer[] }>(`/api/admin/customers?${new URLSearchParams({ search, sort })}`).then(data => setCustomers(data.customers)).catch(error => say(problem(error), true)), [search, sort, say]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 250); return () => window.clearTimeout(timer); }, [load]);
   return <section className="admin-section"><div className="admin-section-heading"><div><h2>Mijozlar</h2><p>Pul qo‘shish uchun mijozni bosing</p></div>{customers && <span className="count-pill">{customers.length}{customers.length === 100 && '+'}</span>}</div>
     <div className="admin-filters"><SearchBox value={search} placeholder="Ism, username yoki ID" onChange={setSearch}/><select aria-label="Tartib" value={sort} onChange={event => setSort(event.target.value)}>{sorts.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
     {!customers ? <div className="admin-empty">Yuklanmoqda…</div> : customers.length === 0 ? <div className="admin-empty"><UserRound size={26}/><strong>Mijoz topilmadi</strong><span>Mijoz ro‘yxatda chiqishi uchun ilovani bir marta ochishi kerak</span></div>
-      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{who(customer).replace('@', '').slice(0, 1).toUpperCase()}</span><div><strong>{customer.blocked && '⛔ '}{who(customer)}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}
+      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{initial(who(customer))}</span><div><strong>{customer.blocked && '⛔ '}{who(customer)}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}
     {openId !== null && <CustomerSheet id={openId} say={say} onChanged={() => { void load(); onChanged(); }} onClose={() => setOpenId(null)}/>}
   </section>;
 }
