@@ -41,7 +41,7 @@ query.set('waited', '1'); // Tells the shop to give Telegram's commands through 
 const target = shop + '/?' + query + location.hash;
 // The same seasons as in the shop, by the date in Uzbekistan.
 const season = Math.floor((new Date(Date.now() + 5 * 3600000).getUTCMonth() + 1) % 12 / 3);
-const [piece, light, dark, bar] = [['❄', '#6c69d4', '#3b3a90', '#33337f'], ['🌸', '#4aa086', '#22685c', '#246a5e'], ['○', '#2c94cc', '#165e96', '#17649c'], ['🍂', '#be683e', '#703a2e', '#77402f']][season];
+const [piece, light, dark, bar] = [['❄', '#6c69d4', '#3b3a90', '#33337f'], ['🍃', '#4aa086', '#22685c', '#246a5e'], ['•', '#2c94cc', '#165e96', '#17649c'], ['🍂', '#be683e', '#703a2e', '#77402f']][season];
 document.body.style.setProperty('--light', light); document.body.style.setProperty('--dark', dark);
 document.querySelector('meta[name=theme-color]').content = bar;
 if (season === 2) document.getElementById('snow').className = 'snow up';

@@ -2,7 +2,7 @@ export const seasons = ['winter', 'spring', 'summer', 'autumn'] as const;
 export type Season = typeof seasons[number];
 export const seasonInfo: Record<Season, { name: string; emoji: string; months: string }> = {
   winter: { name: 'Qish', emoji: '❄️', months: 'dekabr – fevral' },
-  spring: { name: 'Bahor', emoji: '🌸', months: 'mart – may' },
+  spring: { name: 'Bahor', emoji: '🌿', months: 'mart – may' },
   summer: { name: 'Yoz', emoji: '☀️', months: 'iyun – avgust' },
   autumn: { name: 'Kuz', emoji: '🍂', months: 'sentabr – noyabr' },
 };

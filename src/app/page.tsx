@@ -12,7 +12,7 @@ import { supportName, supportUrl } from './support';
 import { Celebration, CountUp, DeliveryTrack, PayTimer, useParties, type Credit } from './celebrate';
 import { Garland, NewYearCountdown, NewYearGreeting, useFestive } from './festive';
 import { seasonInfo } from './season';
-import { Falling, Scene, SeasonIcon } from './seasons';
+import { Falling, Scene, SeasonGreeting, SeasonIcon } from './seasons';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
 type Recipient = { username: string; status: 'found' | 'missing' | 'unknown' | 'premium'; premium: boolean; name?: string; photo?: string | null };
@@ -260,6 +260,7 @@ export default function Home() {
     {season && snow && <Falling season={season} paused={modal !== null || party !== null}/>}
     {party && <Celebration key={party.id} party={party} star={<Stars size={64}/>} onClose={closeParty}/>}
     {season && <Scene key={season} season={season}/>}
+    {season && !year && greet > 0 && <SeasonGreeting season={season} name={identity?.firstName ?? null}/>}
     {year && greet > 0 && <NewYearGreeting key={greet} year={year} name={identity?.firstName ?? null}/>}
     <header className="home-header"><button className="home-user" onClick={() => setModal('profile')} aria-label="Profil"><UserAvatar identity={identity}/><span className="welcome-copy"><span>{year ? '🎄 Yangi yilingiz bilan' : `${season ? `${seasonInfo[season].emoji} ` : ''}Xush kelibsiz`}</span><strong>{identity?.firstName || profileName}</strong></span></button><div className="top-actions">{account?.isAdmin && <a className="icon-button admin-shortcut" href="/admin" aria-label="Admin panel"><Menu size={18}/></a>}<button className={`icon-button snow-toggle${snow ? ' on' : ''}`} onClick={toggleSnow} aria-label="Fasl bezagi" aria-pressed={snow}><SeasonIcon season={season ?? 'winter'}/></button><button className="icon-button" onClick={() => setModal('help')} aria-label="Yordam"><Headphones size={19}/></button></div></header>
     {year && <Garland/>}
