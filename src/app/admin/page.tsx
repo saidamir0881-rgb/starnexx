@@ -5,6 +5,7 @@ import { ArrowLeft, Bot, ChartColumn, ChevronRight, CircleDollarSign, Clock3, He
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, type Gift } from '../gifts';
 import { PremiumSettings } from './premium';
+import { SeasonSettings } from './season';
 import { Growth } from './growth';
 import { Health } from './health';
 import { Monitoring } from './monitoring';
@@ -251,6 +252,7 @@ export default function AdminPage() {
       {tab === 'settings' && <><SettingsForm title="Do‘kon sozlamalari" hint="Saqlangach darhol ishlaydi, serverni yangilash shart emas" fields={settingFields} settings={data.settings} say={say} onChanged={load}/>
         <CardForm card={data.card} name={data.cardName} say={say} onChanged={load}/>
         <CloseShop key={data.closedText} settings={data.settings} text={data.closedText} say={say} onChanged={load}/>
+        <SeasonSettings settings={data.settings} say={say} onChanged={load}/>
         <AutoDelivery data={data} say={say} onChanged={load}/>
         <PremiumSettings settings={data.settings} missing={data.missingDelivery} say={say} onChanged={load}/>
         <GiftSettings data={data} say={say} onChanged={load}/>

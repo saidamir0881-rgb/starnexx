@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { chooseSeason, type Season } from './season';
 
 const SNOW_KEY = 'starnex-snow';
 const GREETING_MS = 4600;
@@ -12,22 +13,24 @@ export function newYearSeason(now = new Date()) {
   return null;
 }
 
-/** Decided after mount, because the server does not know the visitor's date or saved choice. */
-export function useFestive() {
+/** Decided after mount, because the server does not know the visitor's date or saved choice. `choice`: the season set by the admin, once it is known. */
+export function useFestive(choice?: number) {
+  const [season, setSeason] = useState<Season | null>(null);
   const [year, setYear] = useState<number | null>(null);
   const [snow, setSnow] = useState(false);
   useEffect(() => {
-    const season = newYearSeason();
     let saved: string | null = null;
     try { saved = localStorage.getItem(SNOW_KEY); } catch { /* storage may be blocked */ }
-    setYear(season);
-    setSnow(saved ? saved === 'on' : season !== null);
-  }, []);
+    const now = chooseSeason(choice);
+    setSeason(now);
+    setYear(now === 'winter' ? newYearSeason() : null);
+    setSnow(saved !== 'off');
+  }, [choice]);
   const toggleSnow = useCallback(() => setSnow(on => {
     try { localStorage.setItem(SNOW_KEY, on ? 'off' : 'on'); } catch { /* storage may be blocked */ }
     return !on;
   }), []);
-  return { year, snow, toggleSnow };
+  return { season, year, snow, toggleSnow };
 }
 
 const flakes = Array.from({ length: 22 }, (_, i) => ({

@@ -14,6 +14,7 @@ export function GET() {
       pricePerStar: config.pricePerStar, minStars: config.minStars, maxStars: config.maxStars,
       cashbackPercent: config.cashbackPercent, weeklyPrizes: weeklyPrizes(config), gifts: config.giftsOn ? await shopGifts(config) : [],
       premium: config.premiumOn ? premiumPlans(config) : [],
+      season: config.season,
       waitingPage: openUrl && openUrl !== appUrl ? openUrl : null,
       closed: config.closed ? config.closedText || closedNote : null,
       paymentsReady: missingSettings(config).length === 0,

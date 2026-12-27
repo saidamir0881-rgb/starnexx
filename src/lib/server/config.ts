@@ -31,6 +31,8 @@ export const settingLimits = {
   giftsOn: [0, 1], gift15: [1, 10_000_000], gift25: [1, 10_000_000], gift50: [1, 10_000_000], gift100: [1, 10_000_000],
   /** Telegram Premium: on sale or not, delivered automatically or not, how many a day at most, and the prices in so'm for 3, 6 and 12 months (0: not sold). */
   premiumOn: [0, 1], autoPremium: [0, 1], dailyPremium: [0, 1000], premium3: [0, 10_000_000], premium6: [0, 10_000_000], premium12: [0, 10_000_000],
+  /** The shop's look: 0 follows the calendar, 1–4 is winter, spring, summer or autumn. */
+  season: [0, 4],
 } as const satisfies Record<string, readonly [number, number]>;
 export type SettingName = keyof typeof settingLimits;
 
@@ -75,6 +77,7 @@ export function getConfig() {
     gift25: 5_000,
     gift50: 10_000,
     gift100: 20_000,
+    season: 0,
     premiumOn: 0,
     autoPremium: 0,
     dailyPremium: 10,

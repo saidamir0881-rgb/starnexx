@@ -8,7 +8,7 @@
 <title>STARNEX</title>
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;height:100vh;height:100dvh;overflow:hidden;display:grid;place-items:center;padding:24px;text-align:center;color:#f5f5f7;font:14px Manrope,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 50% 36%,#6c69d4,#3b3a90 60%)}
+body{margin:0;height:100vh;height:100dvh;overflow:hidden;display:grid;place-items:center;padding:24px;text-align:center;color:#f5f5f7;font:14px Manrope,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 50% 36%,var(--light,#6c69d4),var(--dark,#3b3a90) 60%)}
 main{position:relative;z-index:1;opacity:0;animation:show .4s .35s forwards}
 .star{width:168px;height:168px;margin:0 auto 22px;filter:drop-shadow(0 0 26px #ffb82e88);animation:pulse 2.2s ease-in-out infinite}
 h1{margin:0 0 10px;font-size:30px;letter-spacing:5px;text-indent:5px}
@@ -16,9 +16,10 @@ p{margin:0;min-height:42px;max-width:280px;line-height:1.5;color:#efeaff}
 .bar{width:180px;height:4px;margin:24px auto 26px;border-radius:4px;background:#ffffff40;overflow:hidden}
 .bar i{display:block;width:40%;height:100%;border-radius:4px;background:#ffb82e;animation:slide 1.4s ease-in-out infinite}
 a{display:inline-block;padding:13px 24px;border-radius:16px;background:#ffb82e;color:#211605;font-weight:700;text-decoration:none}a[hidden]{display:none}
-.snow i{position:fixed;top:-24px;color:#eaf6ff;font-style:normal;animation:fall linear infinite}
+.snow.up i{top:auto;bottom:-30px;animation-name:rise}.snow i{position:fixed;top:-24px;color:#eaf6ff;font-style:normal;animation:fall linear infinite}
 @keyframes show{to{opacity:1}}@keyframes pulse{50%{transform:scale(1.08) rotate(6deg)}}
 @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@keyframes rise{to{transform:translateY(calc(-100vh - 60px))}}
 @keyframes fall{to{transform:translateY(calc(100vh + 48px)) rotate(260deg)}}
 @media(prefers-reduced-motion:reduce){.snow{display:none}.star{animation:none}}
 </style>
@@ -38,16 +39,22 @@ const shop = 'https://starnexx-ym2k.onrender.com';
 const query = new URLSearchParams(location.search), chat = query.get('tg');
 query.set('waited', '1'); // Tells the shop to give Telegram's commands through this page.
 const target = shop + '/?' + query + location.hash;
+// The same seasons as in the shop, by the date in Uzbekistan.
+const season = Math.floor((new Date(Date.now() + 5 * 3600000).getUTCMonth() + 1) % 12 / 3);
+const [piece, light, dark, bar] = [['❄', '#6c69d4', '#3b3a90', '#33337f'], ['🌸', '#4aa086', '#22685c', '#246a5e'], ['○', '#2c94cc', '#165e96', '#17649c'], ['🍂', '#be683e', '#703a2e', '#77402f']][season];
+document.body.style.setProperty('--light', light); document.body.style.setProperty('--dark', dark);
+document.querySelector('meta[name=theme-color]').content = bar;
+if (season === 2) document.getElementById('snow').className = 'snow up';
 const started = Date.now(), text = document.getElementById('text'), open = document.getElementById('open');
 open.href = target;
 // Phones take these commands only from the page Telegram opened first, so the shop cannot give them itself.
 // The shop opens as an ordinary Telegram window, never in full screen: customers found that uncomfortable.
-for (const [name, data] of [['web_app_ready', {}], ['web_app_expand', {}], ['web_app_setup_swipe_behavior', { allow_vertical_swipe: false }], ['web_app_set_header_color', { color: '#33337f' }], ['web_app_set_background_color', { color: '#33337f' }]]) {
+for (const [name, data] of [['web_app_ready', {}], ['web_app_expand', {}], ['web_app_setup_swipe_behavior', { allow_vertical_swipe: false }], ['web_app_set_header_color', { color: bar }], ['web_app_set_background_color', { color: bar }]]) {
   try { window.TelegramWebviewProxy?.postEvent(name, JSON.stringify(data)); } catch { /* Not inside Telegram. */ }
 }
 for (let i = 0; i < 16; i += 1) {
   const flake = document.createElement('i');
-  flake.textContent = '❄';
+  flake.textContent = piece;
   flake.style.cssText = `left:${Math.random() * 100}%;font-size:${8 + Math.random() * 10}px;opacity:${.2 + Math.random() * .5};animation-duration:${7 + Math.random() * 8}s;animation-delay:${-Math.random() * 15}s`;
   document.getElementById('snow').append(flake);
 }
