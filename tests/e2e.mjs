@@ -843,6 +843,59 @@ const tests = {
     assert.deepEqual([state('Baza'), state('To‘lov kartasi'), state('TON hamyon'), state('Kutayotgan ishlar')], ['ok', 'ok', 'ok', 'warn']);
     assert.ok(['ok', 'warn'].includes(state('Sovg‘a akkaunti')));
   },
+  async 'an invoice opened while the buyer decides is used once, and never without the money'() {
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const look = (id, quantity) => call(id, `/api/recipient?username=receiver&quantity=${quantity}`), opened = () => world.invoices.size;
+    await me(20); await fund(20, 1_000_000); await me(91); await shop({ autoDelivery: 1, dailyStars: 100_000, minStars: 50 });
+    await pause(1000);
+    const before = opened(), paid = world.payments.length;
+    for (const [id, quantity] of [[91, 55], [20, 10], [20, 0], [20, 'x'], [20, 1_000_001]]) await look(id, quantity);
+    await pause(700); assert.equal(opened(), before); // Too poor, too few, no number, too many.
+    await look(20, 55); await look(20, 55);
+    for (let i = 0; i < 40 && opened() === before; i += 1) await pause(50);
+    await pause(300); assert.equal(opened(), before + 1); assert.equal(world.payments.length, paid); // Opened once, nothing paid.
+    const orders = [await buy(55), await buy(55)];
+    for (const order of orders) await settled(order, 'done');
+    assert.equal(opened(), before + 2); assert.equal(world.payments.length, paid + 2);
+    assert.notEqual(world.payments.at(-1).id, world.payments.at(-2).id);
+    // Somebody else's open invoice for another amount does not get mixed in.
+    await look(20, 56); await pause(500); await settled(await buy(57), 'done'); assert.equal(paidFor(1), 57);
+    for (const quantity of [58, 59, 60, 61, 62]) await look(20, quantity);
+    await pause(700); assert.ok(opened() <= before + 6); // At most four a minute.
+    // The second TON service is a help, not a condition.
+    assert.ok(world.second > 0); world.secondDown = true;
+    await settled(await buy(63), 'done'); assert.equal(paidFor(1), 63);
+    world.secondDown = false; world.network = 'lose-reply';
+    await settled(await buy(64), 'done'); assert.equal(world.payments.length, paid + 5); world.network = 'accept';
+    await shop({ autoDelivery: 0 });
+  },
+  async 'buyers rate a delivered order once, and their words wait for the admin'() {
+    const reviews = async () => (await call(1, '/api/config')).reviews, grow = (body, id = ADMIN) => call(id, '/api/admin/growth', body);
+    const asked = id => sent.findLast(m => m.body.chat_id === id && m.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data?.startsWith('rate5:'));
+    const deliver = async id => { await me(id); await fund(id, 50_000); const { order } = await stars(id, 'balance'); await admin({ action: 'complete', id: order.id }); await heard(id, 'yuborildi'); return order; };
+    const write = (id, text) => hook({ message: { message_id: 1, date: now(), chat: { id, type: 'private' }, from: { id, username: `user${id}` }, text, reply_to_message: { from: { id: 1, is_bot: true }, text: '✍️ Istasangiz, shu xabarga' } } });
+    assert.equal(await reviews(), null);
+    const [first, second, third] = [await deliver(92), await deliver(93), await deliver(94)];
+    assert.equal(asked(92).body.reply_markup.inline_keyboard[0].length, 5); assert.match(asked(92).body.text, /baholang/);
+    const open = await call(92, '/api/orders', { kind: 'balance', amount: 10000 });
+    await press(93, `rate5:${first.id}`); await press(92, `rate5:${open.order.id}`); await press(92, `rate6:${first.id}`); await press(92, `show:${first.id}`); // Another's order, a top-up, no such mark, not an admin.
+    assert.equal((await grow()).reviews.length, 0);
+    await press(92, `rate5:${first.id}`); await press(92, `rate1:${first.id}`); await press(93, `rate5:${second.id}`);
+    assert.equal(await reviews(), null); // Two are too few.
+    await press(94, `rate2:${third.id}`); assert.ok(await heard(ADMIN, 'Past baho', third.id));
+    assert.deepEqual(await reviews(), { average: 4, count: 3, words: [] });
+    await write(92, '  Juda   tez <b>keldi</b> '); assert.ok(await heard(ADMIN, 'Yangi fikr', 'Juda tez <b>keldi</b>'));
+    assert.deepEqual((await reviews()).words, []); await write(92, 'Yana'); assert.ok(await heard(92, 'avval qabul qilingan'));
+    await press(ADMIN, `show:${first.id}`);
+    assert.deepEqual((await reviews()).words, [{ name: 'U92', stars: 5, text: 'Juda tez <b>keldi</b>' }]);
+    assert.equal((await grow({ action: 'review', id: first.id, shown: false }, 92)).status, 403);
+    assert.equal((await grow({ action: 'review', id: first.id, shown: false })).status, 200); assert.deepEqual((await reviews()).words, []);
+    assert.equal((await grow({ action: 'review', id: second.id, shown: true })).status, 404); // Nothing was written.
+    const count = () => sent.filter(m => m.body.chat_id === 92 && m.body.text?.includes('baholang')).length, asks = count();
+    await deliver(92); await new Promise(resolve => setTimeout(resolve, 500)); assert.equal(count(), asks); // Not again within a week.
+    await shop({ reviewsOn: 0 }); assert.equal(await reviews(), null); await deliver(95); await new Promise(resolve => setTimeout(resolve, 500)); assert.equal(asked(95), undefined);
+    await shop({ reviewsOn: 1 });
+  },
 };
 
 let failed = 0;

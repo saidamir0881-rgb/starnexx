@@ -4,9 +4,10 @@ import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
 import { noteStart } from './growth';
+import { addWords, mayAsk, rate, showReview } from './reviews';
 import { audit } from './stats';
 import { watchWaiting } from './watch';
-import { attachCheck, completeOrder, confirmByReceipt, confirmManually, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
+import { attachCheck, completeOrder, confirmByReceipt, confirmManually, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
 type TelegramFile = { file_id: string; file_unique_id: string; mime_type?: string };
@@ -20,6 +21,7 @@ type TelegramMessage = {
   video?: TelegramFile;
   chat: { id: number; type?: string };
   from?: TelegramUser;
+  reply_to_message?: { text?: string; from?: TelegramUser };
   forward_origin?: { type: string; date: number; sender_user?: TelegramUser };
   business_connection_id?: string;
 };
@@ -151,7 +153,32 @@ async function handleCheck(message: TelegramMessage, user: TelegramUser, file: T
   await notify(user.id, `✅ Chek qabul qilindi. Admin ${som(order.paymentAmount)} to‘lovni tekshiryapti, natija shu yerga keladi.`);
 }
 
-export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz birinchi xaridini qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), order.kind === 'stars' && postSale(order), notify(order.userId, `🎉 ${itemLabel(order)} @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}`)]);
+const askWords = '✍️ Istasangiz,';
+/** Buttons for a rating under the good news, when this buyer may be asked. */
+async function ratingButtons(order: Order) {
+  const ask = await getShopConfig().then(({ reviewsOn }) => reviewsOn ? mayAsk(order.userId) : false).catch(() => false);
+  return ask ? [[5, 4, 3, 2, 1].map(stars => ({ text: `${stars} ⭐`, callback_data: `rate${stars}:${order.id}` }))] : undefined;
+}
+async function announceDone(order: Order, cashback: number) {
+  const buttons = await ratingButtons(order);
+  return notify(order.userId, `🎉 ${itemLabel(order)} @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}${buttons ? '\n\nXizmatimizni baholang:' : ''}`, buttons);
+}
+
+async function handleRating(user: TelegramUser, stars: number, id: string) {
+  if (!await rate(id, user.id, stars)) return 'Siz allaqachon baholagansiz. Rahmat!';
+  void telegramCall('sendMessage', { chat_id: user.id, text: `Rahmat! ${'⭐'.repeat(stars)}\n\n${askWords} shu xabarga bir-ikki so‘z bilan javob yozing. Fikringiz do‘konda ismingiz bilan chiqishi mumkin.`, reply_markup: { force_reply: true, input_field_placeholder: 'Fikringiz' } }).catch(() => {});
+  if (stars <= 3) void notifyAdmins(`😕 Past baho: ${'⭐'.repeat(stars)}\n\nMijoz: ${user.username ? `@${user.username}, ` : ''}ID ${user.id}\nBuyurtma: ${id}\n\nNima yoqmaganini so‘rab ko‘ring: Mijozlar → mijoz → “Mijozga yozish”.`);
+  return 'Bahongiz uchun rahmat! ✅';
+}
+
+async function handleWords(user: TelegramUser, text: string) {
+  const words = text.trim().replace(/\s+/g, ' ').slice(0, 300), review = await addWords(user.id, words);
+  if (!review) return notify(user.id, 'Fikringiz avval qabul qilingan. Rahmat!');
+  await notify(user.id, 'Fikringiz uchun rahmat! 🙏');
+  await notifyAdmins(`💬 Yangi fikr ${'⭐'.repeat(review.stars)}\n\n${words}\n\nMijoz: ${user.username ? `@${user.username}, ` : ''}ID ${user.id}`, [[{ text: '✅ Do‘konda ko‘rsatish', callback_data: `show:${review.orderId}` }]]);
+}
+
+export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz birinchi xaridini qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), order.kind === 'stars' && postSale(order), announceDone(order, cashback)]);
 export const announceRefund = (order: Order) =>
   notify(order.userId, `↩️ ${itemLabel(order)} buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
 export const announceBonus = (userId: number, place: number, amount: number) =>
@@ -242,16 +269,23 @@ async function handleButton(query: NonNullable<TelegramUpdate['callback_query']>
     await telegramCall('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
     return reply(screen, query.from.id, query.from);
   }
-  const [, action, id] = query.data?.match(/^(paid|reject|done):([0-9a-f-]{36})$/) || [];
-  if (!action || !getConfig().adminIds.includes(query.from.id)) return answer('Ruxsat yo‘q');
+  const [, stars, rated] = query.data?.match(/^rate([1-5]):([0-9a-f-]{36})$/) || [];
+  const [, action, id] = query.data?.match(/^(paid|reject|done|show):([0-9a-f-]{36})$/) || [];
+  if (!stars && (!action || !getConfig().adminIds.includes(query.from.id))) return answer('Ruxsat yo‘q');
   try {
-    if (action === 'paid') await announceConfirmedPayment(await confirmManually(id, query.from.id, false));
+    if (stars) await answer(await handleRating(query.from, Number(stars), rated));
+    else if (action === 'show') {
+      await showReview(id, true);
+      void audit(query.from.id, 'review', `${id.slice(0, 8)} · ko‘rsatildi`);
+      await answer('Do‘konda ko‘rinadi ✅');
+    }
+    else if (action === 'paid') await announceConfirmedPayment(await confirmManually(id, query.from.id, false));
     else if (action === 'reject') await announceRejection(await rejectOrder(id, query.from.id));
     else {
       await announceDelivery(await completeOrder(id, query.from.id));
     }
-    void audit(query.from.id, action === 'paid' ? 'confirm' : action === 'reject' ? 'reject' : 'complete', `${id.slice(0, 8)} · bot tugmasi`);
-    await answer(action === 'reject' ? 'Rad etildi ❌' : action === 'paid' ? 'Qabul qilindi ✅' : 'Saqlandi ✅');
+    if (!stars && action !== 'show') void audit(query.from.id, action === 'paid' ? 'confirm' : action === 'reject' ? 'reject' : 'complete', `${id.slice(0, 8)} · bot tugmasi`);
+    if (!stars && action !== 'show') await answer(action === 'reject' ? 'Rad etildi ❌' : action === 'paid' ? 'Qabul qilindi ✅' : 'Saqlandi ✅');
   } catch (error) {
     if (!(error instanceof UserError)) throw error;
     await answer(error.message, true);
@@ -273,6 +307,7 @@ export async function handleTelegramUpdate(update: TelegramUpdate) {
   if ((message.document || message.video) && message.chat.type === 'private') return void await notify(message.chat.id, 'Chekni rasm (skrinshot) yoki PDF qilib yuboring, boshqa turdagi fayl qabul qilinmaydi.');
   if (message.forward_origin) return void await handleForward(message);
   if (message.chat.type !== 'private' || !message.from || !message.text) return;
+  if (message.reply_to_message?.from?.is_bot && message.reply_to_message.text?.includes(askWords) && !message.text.startsWith('/')) return void await handleWords(message.from, message.text);
   const command = message.text.trim().match(/^\/(start|help|support|buy|balance|orders|id)(?:@\w+)?(?:\s|$)/i)?.[1].toLowerCase();
   if (command === 'id') return notify(message.chat.id, `Telegram ID: ${message.chat.id}`);
   await noteStart(message.from, message.text.match(/^\/start(?:@\w+)?\s+([\w-]{1,64})$/i)?.[1] ?? '').catch(error => console.error('Could not note a new customer:', error instanceof Error ? error.message : error));

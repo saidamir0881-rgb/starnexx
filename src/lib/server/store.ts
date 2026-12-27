@@ -339,6 +339,8 @@ const deliveryColumns = `d.order_id as "orderId", d.state, d.attempts, o.kind, o
   d.pay_to as "payTo", d.pay_nano as "payNano", d.confirm, extract(epoch from d.landed_at)::bigint as "landedAt"`;
 const deliveryJoin = 'starnex.deliveries d join starnex.orders o on o.id = d.order_id';
 
+export const canPay = (userId: number, amount: number) => transaction(async q => (await q('select 1 from starnex.users where id = $1 and balance >= $2 and not blocked', [userId, amount])).length > 0);
+
 /** A payment that was sent and whose outcome is not known yet. */
 export async function getActiveDelivery(): Promise<Delivery | null> {
   return transaction(async q => (await q<Delivery>(`select ${deliveryColumns} from ${deliveryJoin} where d.state in ('sending','landed')`))[0] ?? null);

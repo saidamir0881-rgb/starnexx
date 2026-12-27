@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import { addSource, createPromo, draftBroadcast, getGrowth, startBroadcast, stopBroadcast, switchPromo } from '@/lib/server/growth';
 import { requireAdmin, respond } from '@/lib/server/http';
+import { allReviews, showReview } from '@/lib/server/reviews';
 import { audit } from '@/lib/server/stats';
 import { UserError } from '@/lib/server/store';
 
 export const dynamic = 'force-dynamic';
 
 export function GET(request: Request) {
-  return respond(async () => { requireAdmin(request); return getGrowth(); });
+  return respond(async () => { requireAdmin(request); const [growth, reviews] = await Promise.all([getGrowth(), allReviews()]); return { ...growth, ...reviews }; });
 }
 
 /** Only a real JPEG, PNG or WebP goes to Telegram as a picture. */
@@ -33,6 +34,7 @@ export function POST(request: Request) {
     const input = z.discriminatedUnion('action', [
       z.object({ action: z.enum(['send', 'stop']), id: z.string().uuid() }),
       z.object({ action: z.literal('promo'), code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{3,20}$/), amount: z.number().int().min(100).max(100_000), uses: z.number().int().min(1).max(10_000), days: z.number().int().min(1).max(365), newOnly: z.boolean() }),
+      z.object({ action: z.literal('review'), id: z.string().uuid(), shown: z.boolean() }),
       z.object({ action: z.literal('promo_switch'), code: z.string().max(20), active: z.boolean() }),
       z.object({ action: z.literal('source'), code: z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,19}$/), name: z.string().trim().min(2).max(40) }),
     ]).safeParse(await request.json().catch(() => null));
@@ -41,6 +43,7 @@ export function POST(request: Request) {
     if (command.action === 'send') { await startBroadcast(command.id); void audit(admin.id, 'broadcast', command.id.slice(0, 8)); }
     else if (command.action === 'stop') { await stopBroadcast(command.id); void audit(admin.id, 'broadcast_stop', command.id.slice(0, 8)); }
     else if (command.action === 'promo') { await createPromo(command); void audit(admin.id, 'promo', `${command.code}: ${command.amount} × ${command.uses}, ${command.days} kun`); }
+    else if (command.action === 'review') { await showReview(command.id, command.shown); void audit(admin.id, 'review', `${command.id.slice(0, 8)} · ${command.shown ? 'ko‘rsatildi' : 'yashirildi'}`); }
     else if (command.action === 'promo_switch') { await switchPromo(command.code, command.active); void audit(admin.id, 'promo_switch', `${command.code}: ${command.active ? 'yoqildi' : 'o‘chirildi'}`); }
     else if (command.action === 'source') { await addSource(command.code, command.name); void audit(admin.id, 'source', `${command.name} (${command.code})`); }
     return { ok: true };

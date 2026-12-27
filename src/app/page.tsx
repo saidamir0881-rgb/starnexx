@@ -6,6 +6,7 @@ import { BankCard } from './bank-card';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
 import type { PremiumPlan } from './premium';
+import { Reviews, type ShopReviews } from './reviews';
 import { PremiumArt, PremiumNews, PremiumShelf } from './premium-shelf';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
 import { supportName, supportUrl } from './support';
@@ -37,7 +38,7 @@ type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; season: number; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
+type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; season: number; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
 
 const cleanUsername = (value: string) => value.replace(/^(https?:\/\/)?t\.me\//, '').replace(/[^a-zA-Z0-9_]/g, '');
@@ -135,11 +136,13 @@ export default function Home() {
   const hasOpenOrders = Boolean(account?.orders.some(order => order.status === 'awaiting_payment' || order.status === 'paid'));
   // Automatic delivery takes seconds; an old paid order waits for the admin instead.
   const isArriving = Boolean(account?.orders.some(order => order.status === 'paid' && Date.now() - Date.parse(order.createdAt) < 45 * 60_000));
+  const isSending = Boolean(account?.orders.some(order => order.status === 'paid' && ['queued', 'preparing', 'sending', 'landed'].includes(order.delivery ?? '')));
   useEffect(() => {
     if (!hasOpenOrders) return;
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, isArriving ? 2000 : 5000);
+    let busy = false;
+    const timer = window.setInterval(() => { if (document.hidden || busy) return; busy = true; void refresh().finally(() => { busy = false; }); }, isSending ? 800 : isArriving ? 2000 : 5000);
     return () => window.clearInterval(timer);
-  }, [hasOpenOrders, isArriving, refresh]);
+  }, [hasOpenOrders, isArriving, isSending, refresh]);
 
   useEffect(() => {
     const button = window.Telegram?.WebApp?.BackButton;
@@ -169,12 +172,15 @@ export default function Home() {
   const profileName = identity?.username ? `@${identity.username}` : identity?.firstName || authError || 'Profil yuklanmoqda';
   const usernameOk = /^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(username);
   const forPremium = plan !== null, [again, setAgain] = useState(0);
+  // Lets the shop open the invoice before the button is pressed, so that the Stars leave at once.
+  const wanted = useRef(0);
+  wanted.current = gift || plan ? 0 : quantity;
   useEffect(() => {
     if (!usernameOk) return;
     let current = true;
     // Waits for a pause in typing, so that half a username is not looked up.
     const timer = window.setTimeout(() => {
-      api<Omit<Recipient, 'username'>>(`/api/recipient?username=${username}${forPremium ? '&premium=1' : ''}`).catch(() => ({ status: 'unknown' as const }))
+      api<Omit<Recipient, 'username'>>(`/api/recipient?username=${username}${forPremium ? '&premium=1' : wanted.current ? `&quantity=${wanted.current}` : ''}`).catch(() => ({ status: 'unknown' as const }))
         .then(result => { if (current) setRecipient({ ...result, username, premium: forPremium }); });
     }, again ? 4000 : 450);
     return () => { current = false; window.clearTimeout(timer); };
@@ -277,6 +283,7 @@ export default function Home() {
       {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'gifts' ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
       {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
+      {config?.reviews && <Reviews reviews={config.reviews}/>}
     </>}
 
     {tab === 'Reyting' && <section className="page-content"><PageTitle title="Haftalik reyting" subtitle="Shu hafta eng ko‘p Stars olgan xaridorlar"/>

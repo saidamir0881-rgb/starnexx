@@ -33,6 +33,8 @@ export const settingLimits = {
   premiumOn: [0, 1], autoPremium: [0, 1], dailyPremium: [0, 1000], premium3: [0, 10_000_000], premium6: [0, 10_000_000], premium12: [0, 10_000_000],
   /** The shop's look: 0 follows the calendar, 1–4 is winter, spring, summer or autumn. */
   season: [0, 4],
+  /** Buyers are asked for a rating, and the shop shows what they said. */
+  reviewsOn: [0, 1],
 } as const satisfies Record<string, readonly [number, number]>;
 export type SettingName = keyof typeof settingLimits;
 
@@ -78,6 +80,7 @@ export function getConfig() {
     gift50: 10_000,
     gift100: 20_000,
     season: 0,
+    reviewsOn: 1,
     premiumOn: 0,
     autoPremium: 0,
     dailyPremium: 10,

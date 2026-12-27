@@ -1,6 +1,6 @@
 // A pretend fragment.com and TON network, so that automatic delivery can be tested without money.
 import { createServer } from 'node:http';
-import { Address, beginCell, Cell, Dictionary, loadMessage, storeMessage, storeTransaction } from '@ton/core';
+import { Address, beginCell, Cell, Dictionary, loadMessage, loadMessageRelaxed, storeMessage, storeTransaction } from '@ton/core';
 import { WalletContractV5R1 } from '@ton/ton';
 
 // The public BIP39 example phrase, with the TON key that Tonkeeper's own tests expect for it.
@@ -8,7 +8,7 @@ const words = `${'abandon '.repeat(11)}about`;
 export const walletAddress = WalletContractV5R1.create({ workchain: 0, publicKey: Buffer.from('7952e94118f34607c75e23258dd9220d66ccac5a3ee074125c25068e8107bfbf', 'hex') }).address.toString({ bounceable: false });
 const FRAGMENT_WALLET = Address.parse('0:852443f8599fe6a5da34fe43049ac4e0beb3071bb2bfb56635ea9421287c283a');
 /** `network`: accept, lose-reply (accepted, but answers an error), drop (never arrives), swallow (used up without a trace). */
-export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, /** Who has Telegram Premium. */ premium: new Set(['crown']), transactions: [], invoices: new Map(), used: new Set(),
+export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, second: 0, secondDown: false, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, /** Who has Telegram Premium. */ premium: new Set(['crown']), transactions: [], invoices: new Map(), used: new Set(),
   /** The account that gives gifts. `trouble`: lose-reply (paid, but answers an error), down (never arrives), expired (paid, answer lost, then the form is gone), vanish (lost without a trace). */
   account: { balance: 0, username: 'giftshop', given: [], forms: new Map(), trouble: null, refuse: null, arrives: true } };
 const giftPrices = { '5170145012310081615': 15, '5168103777563050263': 25, '5868290979907241513': 50, '5168043875654172773': 100 };
@@ -24,7 +24,10 @@ function accept(boc) {
   if (world.used.has(id) || seqno !== world.seqno || validUntil <= Date.now() / 1000) return;
   world.used.add(id); world.seqno += 1;
   if (world.network === 'swallow') return;
-  const invoice = [...world.invoices.values()].at(-1);
+  // The invoice that this message really pays: another one may have been opened since.
+  const bodies = cell => { let body; try { body = loadMessageRelaxed(cell.beginParse()).body.hash().toString('hex'); } catch { /* another kind of cell */ } return [body, ...cell.refs.flatMap(bodies)]; };
+  const paid = bodies(message.body);
+  const invoice = [...world.invoices.values()].find(({ payload }) => paid.includes(payload.hash().toString('hex')));
   world.payments.push(invoice); world.balance -= invoice.amount;
   if (invoice.recipient === world.account.username && world.account.arrives) world.account.balance += invoice.quantity;
   const wallet = message.info.dest;
@@ -143,15 +146,23 @@ const server = createServer((request, response) => {
       if (area === 'rate') return response.end(JSON.stringify({ rates: { TON: { prices: { UZS: world.rate } } } }));
       if (area === 'fragment') { const answer = fragment(`/${rest.join('/')}`, new URLSearchParams(raw), request, response); return response.end(typeof answer === 'string' ? answer : JSON.stringify(answer)); }
       if (area === 'account') return response.end(JSON.stringify({ result: telegramAccount(JSON.parse(raw)) }));
+      if (area === 'tonapi') { // The second service: a list of raw transactions, and the same sending.
+        world.second += 1;
+        if (world.secondDown) { response.statusCode = 429; return response.end('{}'); }
+        if (rest.at(-1) === 'message') { ton('sendBoc', JSON.parse(raw)); return response.end(); }
+        return response.end(JSON.stringify({ transactions: world.transactions.map(entry => ({ raw: Buffer.from(serialize(entry), 'base64').toString('hex') })) }));
+      }
       const result = ton(rest[0], raw && JSON.parse(raw));
       if (!result) { response.statusCode = 500; return response.end('{"ok":false}'); }
       response.end(JSON.stringify({ ok: true, result }));
     } catch (error) { if (error.refusal) return response.end(JSON.stringify({ error: error.refusal })); if (!world.down && error.message !== 'down') console.error('fake network:', error); response.statusCode = 500; response.end(); }
   });
 });
+// The app may stand still for seconds while it loads a large library: its open connections have to survive that.
+server.keepAliveTimeout = 120_000;
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://localhost:${server.address().port}`;
 export const closeWorld = () => { server.close(); server.closeAllConnections(); };
-export const worldEnv = { FRAGMENT_URL: `${base}/fragment`, TONCENTER_URL: `${base}/ton`, TON_RATE_URL: `${base}/rate`, DELIVERY_TICK_MS: '250', DELIVERY_WATCH_MS: '400',
+export const worldEnv = { FRAGMENT_URL: `${base}/fragment`, TONCENTER_URL: `${base}/ton`, TONAPI_URL: `${base}/tonapi`, TON_RATE_URL: `${base}/rate`, DELIVERY_TICK_MS: '250', DELIVERY_WATCH_MS: '400',
   TON_WALLET_WORDS: words, TON_WALLET_VERSION: 'v5r1', FRAGMENT_STEL_TOKEN: 'test', FRAGMENT_STEL_TON_TOKEN: 'test',
   GIFT_ACCOUNT_URL: `${base}/account`, GIFT_ACCOUNT: `1:${'a'.repeat(32)}:test` };

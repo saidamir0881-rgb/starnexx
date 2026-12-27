@@ -9,6 +9,9 @@ export function GET(request: Request) {
     const user = requireUser(request);
     prepareDelivery(); // A buyer who pays from the balance does so within seconds.
     const params = new URL(request.url).searchParams;
-    return findRecipient(params.get('username') || '', user.id, params.has('premium'));
+    const username = params.get('username') || '', quantity = Number(params.get('quantity'));
+    const recipient = await findRecipient(username, user.id, params.has('premium'));
+    if (recipient.status === 'found' && Number.isSafeInteger(quantity) && quantity > 0) prepareDelivery({ userId: user.id, username, quantity });
+    return recipient;
   });
 }

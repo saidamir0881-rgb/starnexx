@@ -10,6 +10,8 @@ const env = () => ({
   version: (process.env.TON_WALLET_VERSION || 'v5r1').trim().toLowerCase(),
   apiKey: process.env.TONCENTER_API_KEY?.trim() || '',
   api: (process.env.TONCENTER_URL || 'https://toncenter.com/api/v2').replace(/\/$/, ''),
+  /** A second, independent look at the same chain. Without a key it answers once a second as well. */
+  second: (process.env.TONAPI_URL ?? (process.env.TONCENTER_URL ? '' : 'https://tonapi.io')).replace(/\/$/, ''),
   rates: process.env.TON_RATE_URL || 'https://tonapi.io/v2/rates?tokens=ton&currencies=uzs',
 });
 export const missingWalletSettings = () => (env().words.length ? [] : ['TON_WALLET_WORDS']);
@@ -49,19 +51,29 @@ function openWallet(): Promise<Wallet> {
 }
 
 /** Toncenter allows one request per second without a key and ten with one. A refused request costs more time than keeping the pace. */
-let nextCall = 0;
-async function keepPace() {
-  const gap = process.env.TONCENTER_URL ? 0 : env().apiKey ? 120 : 1250;
-  const at = Math.max(Date.now(), nextCall);
-  nextCall = at + gap;
+type Source = 'toncenter' | 'tonapi';
+const shared = globalThis as typeof globalThis & { starnexPace?: Record<Source, number>; starnexRate?: { value: number; at: number } };
+const next = shared.starnexPace ??= { toncenter: 0, tonapi: 0 };
+async function keepPace(source: Source) {
+  const gap = source === 'tonapi' ? (process.env.TONAPI_URL ? 0 : 1100) : process.env.TONCENTER_URL ? 0 : env().apiKey ? 120 : 1250;
+  const at = Math.max(Date.now(), next[source]);
+  next[source] = at + gap;
   if (at > Date.now()) await new Promise(resolve => setTimeout(resolve, at - Date.now()));
+}
+
+async function askSecond(path: string, body?: unknown) {
+  await keepPace('tonapi');
+  const response = await fetch(env().second + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000), cache: 'no-store' });
+  if (response.status === 429) next.tonapi = Math.max(next.tonapi, Date.now() + 3000);
+  if (!response.ok) throw new Error(`tonapi answered ${response.status}`);
+  return response;
 }
 
 async function call<T>(method: string, params: Record<string, unknown>, post = false): Promise<T> {
   const { api, apiKey } = env();
   const query = post ? '' : `?${new URLSearchParams(params as Record<string, string>)}`;
   for (let attempt = 1; ; attempt += 1) {
-    await keepPace();
+    await keepPace('toncenter');
     const response = await fetch(`${api}/${method}${query}`, {
       method: post ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(apiKey && { 'x-api-key': apiKey }) },
       body: post ? JSON.stringify(params) : undefined, signal: AbortSignal.timeout(15_000), cache: 'no-store',
@@ -129,14 +141,26 @@ export async function signPayment(payment: Payment, state: { seqno: number; acti
   return { boc: beginCell().store(storeMessage(message)).endCell().toBoc().toString('base64'), bodyHash: body.hash().toString('hex') };
 }
 
-export const broadcast = (boc: string) => call<unknown>('sendBoc', { boc }, true);
+/** Hands the same signed message to both services at once. The chain takes it only once, whichever is faster. */
+export const broadcast = (boc: string): Promise<unknown> => Promise.any([call<unknown>('sendBoc', { boc }, true), ...(env().second ? [askSecond('/v2/blockchain/message', { boc })] : [])]);
+
+/** The wallet's latest transactions. A quick look goes to whichever service may be asked first. */
+async function latestTransactions(address: Address, count: number, quick: boolean) {
+  if (quick && env().second && next.tonapi < next.toncenter) {
+    try {
+      const { transactions } = await (await askSecond(`/v2/blockchain/accounts/${address.toRawString()}/transactions?limit=${count}`)).json() as { transactions: { raw: string }[] };
+      return transactions.map(({ raw }) => Cell.fromBoc(Buffer.from(raw, 'hex'))[0]);
+    } catch { next.tonapi = Math.max(next.tonapi, Date.now() + 3000); } // Toncenter alone is enough.
+  }
+  const rows = await call<{ data: string }[]>('getTransactions', { address: address.toString(), limit: String(count) });
+  return rows.map(({ data }) => Cell.fromBase64(data));
+}
 
 /** Looks for the signed message among the wallet's latest transactions. */
 export async function findPayment(bodyHash: string, payment: { to: string; amount: bigint }, latest = 30): Promise<'sent' | 'rejected' | null> {
   const { contract } = await openWallet();
-  const rows = await call<{ data: string }[]>('getTransactions', { address: contract.address.toString(), limit: String(latest) });
-  for (const row of rows) {
-    const transaction = loadTransaction(Cell.fromBase64(row.data).beginParse());
+  for (const cell of await latestTransactions(contract.address, latest, latest < 30)) {
+    const transaction = loadTransaction(cell.beginParse());
     if (transaction.inMessage?.info.type !== 'external-in' || transaction.inMessage.body.hash().toString('hex') !== bodyHash) continue;
     // The wallet used the message up; no outgoing payment means that there was not enough money.
     const paid = transaction.outMessages.values().some(({ info }) => info.type === 'internal' && info.dest.equals(Address.parse(payment.to)) && info.value.coins === payment.amount);
@@ -145,13 +169,16 @@ export async function findPayment(bodyHash: string, payment: { to: string; amoun
   return null;
 }
 
-let rate: { value: number; at: number } | undefined;
 /** So'm for one TON. The admin's own rate wins when it is higher, so that a loss is noticed. */
 export async function tonPrice(adminRate: number) {
+  let rate = shared.starnexRate;
   if (!rate || Date.now() - rate.at > 60_000) {
+    if (!process.env.TON_RATE_URL) await keepPace('tonapi');
     const data = await fetch(env().rates, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).then(r => r.json()).catch(() => null) as { rates?: { TON?: { prices?: { UZS?: number } } } } | null;
     const value = Number(data?.rates?.TON?.prices?.UZS);
-    rate = value > 0 ? { value, at: Date.now() } : undefined;
+    // A missed answer leaves the last rate in use for a few minutes.
+    if (value > 0) rate = shared.starnexRate = { value, at: Date.now() };
+    else if (rate && Date.now() - rate.at > 10 * 60_000) rate = undefined;
   }
   const price = Math.max(adminRate, rate?.value ?? 0);
   if (!price) throw new DeliveryError('TON kursini aniqlab bo‘lmadi', true);

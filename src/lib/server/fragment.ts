@@ -7,10 +7,12 @@ export const missingFragmentSettings = () => [cookieNames.stel_token, cookieName
 
 const site = () => (process.env.FRAGMENT_URL || 'https://fragment.com').replace(/\/$/, '');
 const agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
-let apiHash = '', hashAt = 0;
-/** The page hands out this cookie, and its API hash works only together with it. */
-let session = '';
-const cookies = () => [...Object.entries(cookieNames).map(([name, key]) => `${name}=${process.env[key]?.trim().replace(/[;\r\n]/g, '')}`), session].filter(Boolean).join('; ');
+/** `session` is a cookie that the page hands out: its API hash works only together with it. `found` are Fragment's own ids of recent buyers.
+ * Kept for the whole process, because every route may load its own copy of this file. */
+const state = (globalThis as typeof globalThis & { starnexFragment?: { hash: string; hashAt: number; session: string; found: Map<string, { id: string; until: number }> } }).starnexFragment
+  ??= { hash: '', hashAt: 0, session: '', found: new Map() };
+const { found } = state;
+const cookies = () => [...Object.entries(cookieNames).map(([name, key]) => `${name}=${process.env[key]?.trim().replace(/[;\r\n]/g, '')}`), state.session].filter(Boolean).join('; ');
 
 async function request(path: string, init: RequestInit) {
   const response = await fetch(site() + path, { ...init, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20_000), headers: { 'user-agent': agent, cookie: cookies(), ...init.headers } })
@@ -23,22 +25,22 @@ async function request(path: string, init: RequestInit) {
 async function readHash() {
   const response = await request('/stars/buy', { headers: { referer: `${site()}/stars` } });
   const page = await response.text();
-  session = response.headers.getSetCookie().map(line => line.split(';')[0]).find(pair => /^stel_ssid=./.test(pair)) ?? session;
+  state.session = response.headers.getSetCookie().map(line => line.split(';')[0]).find(pair => /^stel_ssid=./.test(pair)) ?? state.session;
   const hash = page.match(/\/api\?hash=([a-f0-9]+)/)?.[1];
   if (!hash) throw new DeliveryError('Fragment sahifasi o‘zgargan, avtomatik yuborib bo‘lmaydi');
   if (!/"logged_in"\s*:\s*true/.test(page)) throw new DeliveryError('Fragment’dan chiqib ketilgan. Qayta kirib, cookie’larni yangilang.');
-  hashAt = Date.now();
+  state.hashAt = Date.now();
   return hash;
 }
 
 /** Throws when Fragment no longer knows the shop. */
-export const checkLogin = async () => { apiHash = await readHash(); };
+export const checkLogin = async () => { state.hash = await readHash(); };
 
 type Answer = Record<string, unknown> & { error?: string };
 async function call(method: string, data: Record<string, string>): Promise<Answer> {
-  for (let fresh = !apiHash; ; fresh = true) {
-    if (fresh) apiHash = await readHash();
-    const response = await request(`/api?hash=${apiHash}`, {
+  for (let fresh = !state.hash; ; fresh = true) {
+    if (fresh) state.hash = await readHash();
+    const response = await request(`/api?hash=${state.hash}`, {
       method: 'POST', body: new URLSearchParams({ method, ...data }),
       headers: { accept: 'application/json, text/javascript, */*; q=0.01', origin: site(), referer: `${site()}/stars/buy`, 'x-requested-with': 'XMLHttpRequest' },
     });
@@ -70,8 +72,6 @@ async function findPremiumBuyer({ username, quantity }: Purchase) {
   return id;
 }
 
-/** Fragment's own ids of recent buyers. */
-const found = new Map<string, { id: string; until: number }>();
 async function findBuyer(username: string) {
   const key = username.toLowerCase(), saved = found.get(key);
   if (saved && saved.until > Date.now()) return saved.id;
@@ -85,7 +85,7 @@ async function findBuyer(username: string) {
 
 /** Does the slow first steps while the buyer is still paying. */
 export async function warmFragment(username?: string) {
-  if (!apiHash || Date.now() - hashAt > 10 * 60_000) await checkLogin();
+  if (!state.hash || Date.now() - state.hashAt > 10 * 60_000) await checkLogin();
   if (username) await findBuyer(username);
 }
 
@@ -123,7 +123,7 @@ export const reportPayment = (confirm: NonNullable<Invoice['confirm']>, boc: str
 
 /** True once Fragment has finished processing the last payment. */
 export async function purchaseFinished(mode: string, kind: Purchase['kind']) {
-  const state = await call(kind === 'premium' ? 'updatePremiumState' : 'updateStarsBuyState', { mode, lv: 'false', dh: String(Math.floor(Math.random() * 2e9)) });
-  check(state);
-  return { done: state.need_update !== undefined && !state.need_update, mode: typeof state.mode === 'string' ? state.mode : mode };
+  const answer = await call(kind === 'premium' ? 'updatePremiumState' : 'updateStarsBuyState', { mode, lv: 'false', dh: String(Math.floor(Math.random() * 2e9)) });
+  check(answer);
+  return { done: answer.need_update !== undefined && !answer.need_update, mode: typeof answer.mode === 'string' ? answer.mode : mode };
 }

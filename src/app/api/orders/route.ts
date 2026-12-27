@@ -27,18 +27,18 @@ export function POST(request: Request) {
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
     // Stars and gifts are bought from the balance only; a card just fills the balance.
     if (input.data.kind !== 'balance' && input.data.method === 'card') throw new UserError('Avval balansingizni to‘ldiring, keyin balansdan xarid qiling');
-    if (await channelToJoin(user.id)) throw new UserError('Avval kanalimizga obuna bo‘ling', 403);
     const premium = input.data.kind === 'premium';
+    const [join, recipient] = await Promise.all([channelToJoin(user.id), input.data.kind === 'balance' ? null : findRecipient(input.data.recipient, user.id, premium), ensureTelegramWebhook(config)]);
+    if (join) throw new UserError('Avval kanalimizga obuna bo‘ling', 403);
     if (premium && !config.premiumOn) throw new UserError('Telegram Premium hozir sotuvda yo‘q');
-    if (input.data.kind !== 'balance') {
-      const { status } = await findRecipient(input.data.recipient, user.id, premium);
+    if (input.data.kind !== 'balance' && recipient) {
+      const { status } = recipient;
       if (status === 'missing') throw new UserError('Bunday username topilmadi. To‘g‘ri username kiriting.', 400);
       if (status === 'premium') throw new UserError(`@${input.data.recipient} da Telegram Premium bor. Muddati tugagach olish mumkin.`);
       // Without an answer nobody knows whether Premium could be delivered at all.
       if (premium && status === 'unknown') throw new UserError('Hozir tekshirib bo‘lmadi. Birozdan keyin qayta urinib ko‘ring.', 503);
     }
     if (input.data.kind === 'gift') await refreshGifts(60_000);
-    await ensureTelegramWebhook(config);
     const { order, repeated } = await createOrder(user, input.data.kind === 'premium' ? { ...input.data, cost: await premiumCost(input.data.months, config.tonRate) } : input.data, input.data.requestId);
     if (repeated) return { order }; // The first request has already told everybody.
     if (order.status === 'paid') await announcePaidOrder(order);

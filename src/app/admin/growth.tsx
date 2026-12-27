@@ -8,7 +8,8 @@ import { Confirm, problem, SettingsForm, type Say, type Settings } from './parts
 type Source = { code: string | null; name: string; users: number; buyers: number; sales: number };
 type Promo = { code: string; amount: number; maxUses: number; uses: number; newOnly: boolean; active: boolean; expiresAt: string };
 type Broadcast = { id: string; text: string; photo: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: string };
-type Data = { bot: string | null; sources: Source[]; promos: Promo[]; broadcasts: Broadcast[]; reach: number; invited: { people: number; paid: number } };
+type Review = { id: string; userId: number; name: string | null; username: string | null; stars: number; text: string | null; shown: boolean; createdAt: string };
+type Data = { counts: Record<string, number>; reviews: Review[]; bot: string | null; sources: Source[]; promos: Promo[]; broadcasts: Broadcast[]; reach: number; invited: { people: number; paid: number } };
 const states = { draft: 'Yuborilmagan', sending: 'Yuborilyapti…', done: 'Yuborildi', stopped: 'To‘xtatildi' };
 const count = (n: number) => n.toLocaleString('ru-RU');
 
@@ -73,6 +74,26 @@ function Promos({ data, say, reload }: { data: Data; say: Say; reload: () => Pro
   </section>;
 }
 
+function Reviews({ data, settings, say, reload, onChanged }: { data: Data; settings: Settings; say: Say; reload: () => Promise<void>; onChanged: () => void }) {
+  const on = settings.reviewsOn === 1, total = Object.values(data.counts).reduce((sum, n) => sum + n, 0);
+  const average = total ? Object.entries(data.counts).reduce((sum, [stars, n]) => sum + Number(stars) * n, 0) / total : 0;
+  const toggle = async () => {
+    try { await api('/api/admin', { action: 'settings', values: { reviewsOn: on ? 0 : 1 } }); say(on ? 'Baho so‘ralmaydi va do‘konda ko‘rinmaydi.' : 'Bot endi har yetkazishdan keyin baho so‘raydi.'); onChanged(); }
+    catch (error) { say(problem(error), true); }
+  };
+  const show = async (review: Review) => {
+    try { await api('/api/admin/growth', { action: 'review', id: review.id, shown: !review.shown }); say(review.shown ? 'Fikr do‘kondan olindi.' : 'Fikr do‘konda ko‘rinadi.'); }
+    catch (error) { say(problem(error), true); }
+    await reload();
+  };
+  return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Mijozlar bahosi</h2><p>{total ? `O‘rtacha ${average.toFixed(1)} ⭐, ${count(total)} ta baho` : 'Hali baho yo‘q. Bot yetkazishdan keyin so‘raydi'}</p></div></div>
+    <div className="config-row"><div><strong className={on ? 'auto-on' : ''}>{on ? 'Yoqilgan' : 'O‘chirilgan'}</strong><span>Do‘konda 3 ta bahodan keyin ko‘rinadi</span></div><Confirm key={String(on)} className={`admin-action${on ? '' : ' complete'}`} label={on ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>
+    {data.reviews.map(review => <div className="config-row review-row" key={review.id}><div><strong>{'⭐'.repeat(review.stars)} {review.username ? `@${review.username}` : review.name || review.userId}</strong><span>{review.text ?? 'Fikr yozmagan'} · {formatDate(review.createdAt)}</span></div>
+      {review.text && <button className={`admin-action${review.shown ? '' : ' complete'}`} onClick={() => show(review)}>{review.shown ? 'Yashirish' : 'Ko‘rsatish'}</button>}</div>)}
+    <p className="muted" style={{ margin: 0, fontSize: 12 }}>O‘rtacha bahoga hamma baho kiradi. Yozilgan fikr esa siz “Ko‘rsatish”ni bosgandan keyin chiqadi.</p>
+  </section>;
+}
+
 export function Growth({ settings, say, onChanged }: { settings: Settings; say: Say; onChanged: () => void }) {
   const [data, setData] = useState<Data | null>(null);
   const reload = useCallback(() => api<Data>('/api/admin/growth').then(setData).catch(error => say(problem(error), true)), [say]);
@@ -80,7 +101,7 @@ export function Growth({ settings, say, onChanged }: { settings: Settings; say: 
   const sending = data?.broadcasts.some(item => item.state === 'sending');
   useEffect(() => { if (!sending) return; const timer = window.setInterval(() => void reload(), 3000); return () => window.clearInterval(timer); }, [sending, reload]);
   if (!data) return <div className="admin-empty">Yuklanmoqda…</div>;
-  return <><Send data={data} say={say} reload={reload}/><Links data={data} say={say} reload={reload}/><Promos data={data} say={say} reload={reload}/>
+  return <><Send data={data} say={say} reload={reload}/><Links data={data} say={say} reload={reload}/><Promos data={data} say={say} reload={reload}/><Reviews data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/>
     <SettingsForm title="Do‘st taklif qilish" hint={settings.referralBonus ? `${count(data.invited.people)} kishi taklif bilan keldi, ${money(data.invited.paid)} bonus berildi` : 'Hozir o‘chiq. Bonus summasini yozsangiz, do‘konda chiqadi'} fields={[['referralBonus', 'Taklif uchun bonus', 'so‘m, do‘sti birinchi xaridini olgach. 0 — o‘chirilgan']]} settings={settings} say={say} onChanged={onChanged}>
       <p className="muted" style={{ margin: 0, fontSize: 12 }}>Bonus 50 ⭐ dan qoladigan foydadan kichik bo‘lsin, aks holda soxta takliflar zarar keltiradi.</p></SettingsForm></>;
 }

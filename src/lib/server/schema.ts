@@ -193,6 +193,16 @@ alter table starnex.orders add column if not exists alerted_at timestamptz;
 create index if not exists orders_completed on starnex.orders(completed_at) where status = 'completed';
 create index if not exists ledger_created on starnex.ledger(created_at);
 
+create table if not exists starnex.reviews (
+  order_id uuid primary key references starnex.orders(id),
+  user_id bigint not null references starnex.users(id),
+  stars integer not null check (stars between 1 and 5),
+  text text,
+  shown boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists reviews_user on starnex.reviews(user_id, created_at);
+
 create table if not exists starnex.last_notice (
   id boolean primary key default true check (id),
   received_at timestamptz not null,

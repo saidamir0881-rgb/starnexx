@@ -1,7 +1,7 @@
 import { DeliveryError } from './delivery-error';
 import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, warmFragment, type Invoice, type Purchase } from './fragment';
 import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccount } from './gift-account';
-import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
+import { canPay, claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
 import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet } from './telegram';
 import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletAddress, walletState } from './ton';
 
@@ -21,8 +21,23 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export const missingDeliverySettings = () => [...missingWalletSettings(), ...missingFragmentSettings()];
 
+/** Invoices opened while the buyer was still deciding. No money moves, and each is used for one order at most. */
+const shared = globalThis as typeof globalThis & { starnexDelivery?: Promise<void>; starnexAgain?: boolean; starnexInvoices?: Map<string, { invoice: Promise<Invoice>; at: number }>; starnexOpeners?: Map<number, number[]> };
+const waiting = shared.starnexInvoices ??= new Map(), openers: Map<number, number[]> = shared.starnexOpeners ??= new Map();
+const invoiceKey = ({ username, quantity }: { username: string; quantity: number }) => `${username.toLowerCase()}:${quantity}`;
+
+async function openInvoice(purchase: Purchase): Promise<Invoice> {
+  const key = invoiceKey(purchase), ready = purchase.kind === 'stars' ? waiting.get(key) : undefined;
+  waiting.delete(key);
+  if (ready && Date.now() - ready.at < 90_000) {
+    const invoice = await ready.invoice.catch(() => null); // Whatever went wrong is met again below, and reported.
+    if (invoice && invoice.validUntil > now() + 60) return invoice;
+  }
+  return createInvoice(purchase, await walletAddress());
+}
+
 async function quote(purchase: Purchase) {
-  const [wallet, rate, invoice] = await Promise.all([walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate)), walletAddress().then(address => createInvoice(purchase, address))]);
+  const [wallet, rate, invoice] = await Promise.all([walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate)), openInvoice(purchase)]);
   return { wallet, rate, invoice, cost: Math.ceil(nano(invoice.amount + FEE / 5n) * rate) };
 }
 
@@ -53,6 +68,9 @@ async function report(orderId: string, confirm: Invoice['confirm'], boc: string)
   const answer = await reportPayment(confirm, boc).catch(() => null);
   if (answer && !answer.error) reported = orderId;
 }
+
+/** The next order in the queue does not wait for the messages about this one. */
+const tell = (finished: Parameters<typeof announceDelivery>[0]) => void announceDelivery(finished).catch(error => console.error('Could not announce a delivery:', error instanceof Error ? error.message : error));
 
 let lastBroadcast = 0;
 function send(boc: string) {
@@ -136,7 +154,7 @@ async function payGift(delivery: Delivery, account: GiftAccount, peer: Awaited<R
   const result = await finishDelivery(delivery);
   step('gift given');
   console.info('Delivery steps:', steps.text.join(', '));
-  if (result) await announceDelivery(result);
+  if (result) tell(result);
 }
 
 async function settleGift(delivery: Delivery) {
@@ -228,7 +246,7 @@ async function confirm(delivery: Delivery) {
     const result = await finishDelivery(delivery);
     step('Stars given');
     console.info('Delivery steps:', steps.text.join(', '));
-    if (result) await announceDelivery(result);
+    if (result) tell(result);
   } else if (now() > delivery.landedAt + ticks(48)) {
     mode = 'new';
     await doubt(delivery, 'Pul yuborildi, lekin Fragment tasdiqlamadi');
@@ -247,26 +265,39 @@ async function work() {
     }
     const next = await claimDelivery({ stars: missingDeliverySettings().length === 0, premium: missingDeliverySettings().length === 0, gift: missingGiftSettings().length === 0 });
     if (!next) return;
-    if (next === 'later') { await wait(tick); continue; }
+    if (next === 'later') { await wait(Math.min(tick, 1000)); continue; }
     if ('off' in next) await announceDeliveryProblem(next.off, 'Avtomatik yuborish o‘chirilgan');
     else await start(next);
   }
 }
 
-const shared = globalThis as typeof globalThis & { starnexDelivery?: Promise<void> };
 /** Starts the queue unless this process is already working on it. */
 export function runDeliveries() {
-  shared.starnexDelivery ??= work()
+  // The queue may be just about to stop: then it looks once more.
+  if (shared.starnexDelivery) { shared.starnexAgain = true; return; }
+  shared.starnexAgain = false;
+  shared.starnexDelivery = work()
     .catch(error => console.error('Delivery queue failed:', error instanceof Error ? error.message : error))
-    .finally(() => { shared.starnexDelivery = undefined; });
+    .finally(() => { shared.starnexDelivery = undefined; if (shared.starnexAgain) runDeliveries(); });
 }
 
-/** Gets ready while the buyer is still paying: no money moves and nothing is ordered. */
-export function prepareDelivery(username?: string) {
+/** Gets ready while the buyer is still paying: no money moves. For a buyer whose balance is enough, Fragment's invoice is opened too. */
+export function prepareDelivery(buyer?: { userId: number; username: string; quantity: number }) {
   if (shared.starnexDelivery || missingDeliverySettings().length) return;
   void (async () => {
     const shop = await getShopConfig();
-    if (shop.autoDelivery) await Promise.all([warmFragment(username), tonPrice(shop.tonRate), walletAddress()]);
+    if (!shop.autoDelivery) return;
+    const [address] = await Promise.all([walletAddress(), warmFragment(buyer?.username), tonPrice(shop.tonRate)]);
+    if (!buyer || buyer.quantity < shop.minStars || buyer.quantity > shop.maxStars || !await canPay(buyer.userId, buyer.quantity * shop.pricePerStar)) return;
+    for (const [key, { at }] of waiting) if (Date.now() - at > 90_000) waiting.delete(key);
+    // Trying many amounts must not flood Fragment.
+    const recent = (openers.get(buyer.userId) ?? []).filter(at => at > Date.now() - 60_000), key = invoiceKey(buyer);
+    if (waiting.has(key) || waiting.size >= 30 || recent.length >= 4 || shared.starnexDelivery) return;
+    if (openers.size > 1000) openers.clear();
+    openers.set(buyer.userId, [...recent, Date.now()]);
+    const invoice = createInvoice({ kind: 'stars', username: buyer.username, quantity: buyer.quantity }, address);
+    waiting.set(key, { invoice, at: Date.now() });
+    await invoice.catch(error => { waiting.delete(key); throw error; });
   })().catch(error => console.error('Could not prepare a delivery:', error instanceof Error ? error.message : error));
 }
 
