@@ -230,7 +230,7 @@ export async function attachCheck(userId: number, key: string): Promise<{ order:
 export async function rejectOrder(id: string, adminId: number): Promise<Order> {
   return transaction(async q => {
     const order = await lockOrder(q, id);
-    if (order.status !== 'awaiting_payment' && order.status !== 'expired') throw new UserError('Bu to‘lov allaqachon ko‘rib chiqilgan');
+    if (order.rejectedAt || !['awaiting_payment', 'expired', 'cancelled'].includes(order.status)) throw new UserError('Bu to‘lov allaqachon ko‘rib chiqilgan');
     const [updated] = await q<Order>(`update starnex.orders o set status = 'cancelled', rejected_at = now(), closed_by = $2 where o.id = $1 returning ${columns}`, [id, adminId]);
     return updated;
   });
@@ -597,6 +597,7 @@ export async function getCustomer(id: number) {
   });
 }
 
+/** Refused payments leave the main list; the search and the "cancelled" filter still find them. */
 export async function getAdminOverview(search: string, status: string) {
   return transaction(async q => {
     await expireOrders(q);
@@ -612,7 +613,7 @@ export async function getAdminOverview(search: string, status: string) {
     const orders = await q<AdminOrder>(`select ${columns}, u.username as "buyerUsername", u.first_name as "buyerName"
       from starnex.orders o join starnex.users u on u.id = o.user_id
       where ($1 = '' or strpos(lower(concat_ws(' ', o.id, o.recipient, u.username, u.id, o.payment_amount)), lower($1)) > 0)
-        and ($2 = 'all' or o.status = $2 or ($2 = 'claimed' and o.claimed_at is not null and o.status in ('awaiting_payment','expired')))
+        and (($2 = 'all' and ($1 <> '' or o.status <> 'cancelled' or o.rejected_at is null)) or o.status = $2 or ($2 = 'claimed' and o.claimed_at is not null and o.status in ('awaiting_payment','expired')))
       order by o.created_at desc limit 100`, [search, status]);
     const starsToday = await starsSentToday(q);
     const problems = await q<{ id: string; error: string }>(`select d.order_id as id, d.error from ${deliveryJoin} where o.status = 'paid' and d.state in ('failed','review') and d.error <> 'off'`);

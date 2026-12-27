@@ -239,7 +239,7 @@ export default function AdminPage() {
           <div className="admin-order-meta"><span>{order.buyerUsername ? `@${order.buyerUsername}` : order.buyerName || order.userId}</span><span>{formatDate(order.createdAt)}</span><code>{order.id.slice(0, 8)}</code></div>
           {order.status === 'paid' && order.delivery && deliveryLabels[order.delivery] && <p className="delivery-note"><Bot size={15}/> {deliveryLabels[order.delivery]}</p>}
           {problems.has(order.id) && <p className={`delivery-note ${order.delivery === 'review' ? 'danger' : 'bad'}`}><ShieldAlert size={15}/> {order.delivery === 'review' && 'QAYTA YUBORMANG, avval tarixni tekshiring. '}{problems.get(order.id)}</p>}
-          <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? paidActions(order) : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? <>{order.claimedAt && order.status !== 'cancelled' && button(order, 'reject')}{button(order, 'confirm')}</> : null}</div></div></article>)}</div>}
+          <div className="admin-order-bottom"><div><b>{money(order.paymentAmount)}</b><small>{order.method === 'balance' ? 'balansdan' : 'karta'}</small></div><div>{order.status === 'paid' ? paidActions(order) : ['awaiting_payment', 'expired', 'cancelled'].includes(order.status) ? <>{!order.rejectedAt && (order.claimedAt || order.status !== 'awaiting_payment') && button(order, 'reject')}{button(order, 'confirm')}</> : null}</div></div></article>)}</div>}
       </section>}
       {tab === 'customers' && <Customers say={say} onChanged={load}/>}
       {tab === 'stats' && <Monitoring say={say}/>}

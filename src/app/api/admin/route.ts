@@ -114,7 +114,7 @@ export function POST(request: Request) {
     } else if (command.action === 'reject') {
       const order = await rejectOrder(command.id, admin.id);
       void audit(admin.id, 'reject', `${command.id.slice(0, 8)} · ${order.paymentAmount}`);
-      await announceRejection(order);
+      if (order.claimedAt) await announceRejection(order); // Whoever never said they paid needs no answer.
     } else if (command.action === 'complete') {
       const finished = await completeOrder(command.id, admin.id);
       void audit(admin.id, 'complete', command.id.slice(0, 8));

@@ -246,6 +246,13 @@ const tests = {
     const third = await topup(3, 40000); await claim(3, third);
     assert.equal((await call(3, '/api/admin', { action: 'reject', id: third.id })).status, 403);
     assert.deepEqual([(await admin({ action: 'reject', id: third.id })).status, (await admin({ action: 'reject', id: third.id })).status], [200, 409]);
+    // A payment nobody made leaves the list quietly, and can still be found and taken back.
+    const empty = await topup(3, 30000); await call(3, `/api/orders/${empty.id}`, { action: 'cancel' });
+    const listed = async (query = '') => (await call(ADMIN, `/api/admin${query}`)).orders.some(order => order.id === empty.id), letters = sent.length;
+    assert.equal(await listed(), true);
+    assert.equal((await admin({ action: 'reject', id: empty.id })).status, 200);
+    assert.deepEqual([await listed(), await listed('?status=cancelled'), await listed(`?search=${empty.id}`)], [false, true, true]);
+    assert.equal(sent.slice(letters).filter(m => m.body.chat_id === 3).length, 0);
     // A buyer the bot cannot write to is still seen by the admin.
     const silent = await topup(33, 10000); await claim(33, silent);
     assert.match(checks(silent)[0].body.text, /chek yo‘q/);
