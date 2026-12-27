@@ -50,7 +50,7 @@ export async function morning() {
       `☀️ Xayrli tong! Kechagi hisob, ${yesterday.split('-').reverse().slice(0, 2).join('.')}`, '',
       `💰 Savdo: ${som(now.sales)}${change(now.sales, before.sales)}`,
       ...(now.profit === null ? [] : [`📈 Foyda: ${now.guessed ? '≈ ' : ''}${som(now.profit)}`]),
-      `⭐ Stars: ${now.stars.toLocaleString('ru-RU')}${now.gifts ? `, 🎁 sovg‘a: ${now.gifts}` : ''}`,
+      `⭐ Stars: ${now.stars.toLocaleString('ru-RU')}${now.gifts ? `, 🎁 sovg‘a: ${now.gifts}` : ''}${now.premium ? `, 👑 Premium: ${now.premium}` : ''}`,
       `👥 Kirgan: ${now.visitors}, yangi: ${now.newUsers}, xaridor: ${now.buyers}`,
       ...(now.refunds ? [`↩️ Qaytarilgan: ${now.refunds} ta, ${som(now.refunded)}`] : []), '',
       waiting.orders + waiting.checks ? `⏳ Sizni kutyapti: ${[waiting.orders && `${waiting.orders} ta buyurtma`, waiting.checks && `${waiting.checks} ta to‘lov`].filter(Boolean).join(', ')}` : '✅ Kutayotgan ish yo‘q',

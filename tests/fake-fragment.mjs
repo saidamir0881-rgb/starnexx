@@ -8,7 +8,7 @@ const words = `${'abandon '.repeat(11)}about`;
 export const walletAddress = WalletContractV5R1.create({ workchain: 0, publicKey: Buffer.from('7952e94118f34607c75e23258dd9220d66ccac5a3ee074125c25068e8107bfbf', 'hex') }).address.toString({ bounceable: false });
 const FRAGMENT_WALLET = Address.parse('0:852443f8599fe6a5da34fe43049ac4e0beb3071bb2bfb56635ea9421287c283a');
 /** `network`: accept, lose-reply (accepted, but answers an error), drop (never arrives), swallow (used up without a trace). */
-export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, transactions: [], invoices: new Map(), used: new Set(),
+export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, /** Who has Telegram Premium. */ premium: new Set(['crown']), transactions: [], invoices: new Map(), used: new Set(),
   /** The account that gives gifts. `trouble`: lose-reply (paid, but answers an error), down (never arrives), expired (paid, answer lost, then the form is gone), vanish (lost without a trace). */
   account: { balance: 0, username: 'giftshop', given: [], forms: new Map(), trouble: null, refuse: null, arrives: true } };
 const giftPrices = { '5170145012310081615': 15, '5168103777563050263': 25, '5868290979907241513': 50, '5168043875654172773': 100 };
@@ -49,6 +49,7 @@ let visits = 0;
 function fragment(url, form, request, response) {
   if (world.down) throw new Error('down');
   const session = request.headers.cookie?.match(/stel_ssid=([^;]+)/)?.[1];
+  if (url === '/premium/gift') return [[12, '39<span class="mini-frac">.70</span>'], [6, '21<span class="mini-frac">.90</span>'], [3, '16']].map(([months, ton]) => `<input type="radio" class="radio" name="months" value="${months}"><div class="tm-value icon-before icon-ton">${ton}</div>`).join('');
   if (url === '/stars/buy') {
     const ssid = session || `a${++visits}`;
     if (!session) response.setHeader('set-cookie', `stel_ssid=${ssid}; path=/; secure; HttpOnly`);
@@ -62,19 +63,29 @@ function fragment(url, form, request, response) {
     if (recipient === 'somechannel') return { error: 'Please enter a username assigned to a user.' };
     return { ok: true, found: { recipient, name: recipient === 'dilnoza' ? 'Dilnoza &quot;D&quot; &#39;90' : recipient, photo: '<img src="https://cdn.example/photo.jpg?a=1&amp;b=2" />' } };
   }
+  if (method === 'searchPremiumGiftRecipient') {
+    if (recipient === 'nobody') return { error: 'No Telegram users found.' };
+    if (world.premium.has(recipient)) return { error: 'This account is already subscribed to Telegram Premium.' };
+    return { ok: true, found: { recipient, name: recipient } };
+  }
+  if (method === 'initGiftPremiumRequest') {
+    const id = `req${world.invoices.size}`, months = Number(form.get('months')), wrong = recipient === 'mismatch' ? 6 : months;
+    world.invoices.set(id, { id, recipient, premium: months, amount: { 3: 16n, 6: 22n, 12: 40n }[months] * 1_000_000_000n, payload: beginCell().storeUint(0, 32).storeStringTail(`Telegram Premium for ${wrong === 12 ? '1 year' : `${wrong} months`} \n\nRef#${id}`).endCell() });
+    return { req_id: id };
+  }
   if (method === 'initBuyStarsRequest') {
     const id = `req${world.invoices.size}`, quantity = Number(form.get('quantity'));
     const text = `${recipient === 'mismatch' ? quantity + 1 : quantity} Telegram Stars \n\nRef#${id}`;
     world.invoices.set(id, { id, recipient, quantity, amount: tonFor(quantity), payload: beginCell().storeUint(0, 32).storeStringTail(text).endCell() });
     return { req_id: id };
   }
-  if (method === 'getBuyStarsLink') {
+  if (method === 'getBuyStarsLink' || method === 'getGiftPremiumLink') {
     const invoice = world.invoices.get(form.get('id'));
     if (invoice.recipient === 'kycuser') return { need_verify: true };
     return { ok: true, confirm_method: 'confirmReq', confirm_params: { id: invoice.id }, transaction: { validUntil: Math.floor(Date.now() / 1000) + world.lifetime,
       messages: [{ address: FRAGMENT_WALLET.toString({ bounceable: false }), amount: String(invoice.amount), payload: invoice.payload.toBoc().toString('base64') }] } };
   }
-  if (method === 'updateStarsBuyState') return world.confirms ? { ok: true, need_update: false, mode: 'done' } : { ok: true, need_update: true, mode: 'processing' };
+  if (method === 'updateStarsBuyState' || method === 'updatePremiumState') return world.confirms ? { ok: true, need_update: false, mode: 'done' } : { ok: true, need_update: true, mode: 'processing' };
   return { ok: true };
 }
 

@@ -1,12 +1,12 @@
 import { DeliveryError } from './delivery-error';
-import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, warmFragment, type Invoice } from './fragment';
+import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, warmFragment, type Invoice, type Purchase } from './fragment';
 import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccount } from './gift-account';
 import { claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
 import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet } from './telegram';
 import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletAddress, walletState } from './ton';
 
 /*
- * Sends paid Stars orders through Fragment and gifts from the shop's Telegram account, one at a time. The rule that keeps an order from being paid twice:
+ * Sends paid Stars and Premium orders through Fragment and gifts from the shop's Telegram account, one at a time. The rule that keeps an order from being paid twice:
  * the signed payment is saved before it is sent, and after that only this same message may be sent again.
  * The chain accepts it once. An order returns to manual delivery only when it is certain that no money left.
  */
@@ -21,8 +21,8 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export const missingDeliverySettings = () => [...missingWalletSettings(), ...missingFragmentSettings()];
 
-async function quote(username: string, quantity: number) {
-  const [wallet, rate, invoice] = await Promise.all([walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate)), walletAddress().then(address => createInvoice(username, quantity, address))]);
+async function quote(purchase: Purchase) {
+  const [wallet, rate, invoice] = await Promise.all([walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate)), walletAddress().then(address => createInvoice(purchase, address))]);
   return { wallet, rate, invoice, cost: Math.ceil(nano(invoice.amount + FEE / 5n) * rate) };
 }
 
@@ -32,7 +32,7 @@ export async function testDelivery(username: string) {
   if (missing.length) throw new DeliveryError(`Render’da sozlanmagan: ${missing.join(', ')}`);
   const { pricePerStar, minStars } = await getShopConfig();
   const quantity = Math.max(50, minStars);
-  const { wallet, rate, invoice, cost } = await quote(username, quantity);
+  const { wallet, rate, invoice, cost } = await quote({ kind: 'stars', username, quantity });
   // What the wallet can still buy at Fragment's price of this moment.
   const spendable = wallet.balance > FEE ? wallet.balance - FEE : 0n;
   const stars = Number((spendable * BigInt(quantity)) / invoice.amount);
@@ -60,12 +60,12 @@ function send(boc: string) {
   return broadcast(boc).catch(() => { /* It may have arrived; settle() finds out and tries again. */ });
 }
 
-/** Pays Fragment for the order's Stars, or with `account` for Stars that the shop's own account needs for a gift. */
-async function buyStars(delivery: Delivery, account?: { username: string; quantity: number }) {
-  const { wallet, invoice, cost: whole } = await quote(account?.username ?? delivery.recipient, account?.quantity ?? delivery.quantity);
+/** Pays Fragment for the order's Stars or Premium, or with `account` for Stars that the shop's own account needs for a gift. */
+async function buy(delivery: Delivery, account?: { username: string; quantity: number }) {
+  const { wallet, invoice, cost: whole } = await quote(account ? { kind: 'stars', ...account } : { kind: delivery.kind === 'premium' ? 'premium' : 'stars', username: delivery.recipient, quantity: delivery.quantity });
   // Fragment sells at least 50 Stars. What a small gift leaves over stays on the account for the next one.
   const cost = account ? Math.ceil(whole * Math.min(1, delivery.quantity / account.quantity)) : whole;
-  if (cost > delivery.income) throw new DeliveryError(`Zarar bo‘ladi: tannarx ${cost} so‘m, tushum ${delivery.income} so‘m. Star narxini ko‘taring.`);
+  if (cost > delivery.income) throw new DeliveryError(`Zarar bo‘ladi: tannarx ${cost} so‘m, tushum ${delivery.income} so‘m. ${delivery.kind === 'premium' ? 'Premium' : 'Star'} narxini ko‘taring.`);
   if (wallet.balance < invoice.amount + FEE) throw new DeliveryError(`Hamyonda pul yetmaydi: ${nano(wallet.balance).toFixed(2)} TON bor, ${nano(invoice.amount + FEE).toFixed(2)} TON kerak`);
   const validUntil = Math.min(invoice.validUntil, now() + 90);
   if (validUntil < now() + ticks(4)) throw new DeliveryError('Fragment to‘lovining muddati tugagan', true);
@@ -105,7 +105,7 @@ async function giveGift(delivery: Delivery) {
       if (missing.length) throw new DeliveryError(`Sovg‘a akkauntida ${short} ⭐ yetmaydi, Fragment esa ulanmagan`);
       const { username } = await account.who();
       if (!username) throw new DeliveryError('Stars olish uchun sovg‘a akkauntiga username qo‘ying');
-      return await buyStars(delivery, { username, quantity: Math.max(50, short) });
+      return await buy(delivery, { username, quantity: Math.max(50, short) });
     }
     // The same person may have been given the same gift before: only a payment that is not in this list is ours.
     const before = await account.payments(peer, delivery.gift);
@@ -166,7 +166,7 @@ export async function testGiftAccount() {
 async function start(delivery: Delivery) {
   steps = { at: Date.now(), text: [] };
   try {
-    await (delivery.kind === 'gift' ? giveGift(delivery) : buyStars(delivery));
+    await (delivery.kind === 'gift' ? giveGift(delivery) : buy(delivery));
   } catch (error) {
     const known = error instanceof DeliveryError;
     if (!known) console.error('Delivery failed:', error instanceof Error ? error.message : error);
@@ -216,7 +216,7 @@ async function settle(delivery: Delivery): Promise<boolean> {
 
 let mode = 'new';
 async function confirm(delivery: Delivery) {
-  const state = await purchaseFinished(mode).catch(() => null);
+  const state = await purchaseFinished(mode, delivery.kind === 'premium' ? 'premium' : 'stars').catch(() => null);
   mode = state?.mode ?? 'new';
   if (state?.done) {
     mode = 'new';
@@ -245,7 +245,7 @@ async function work() {
       if (!askNow) await wait(active.stage === 'gift' ? tick : active.state === 'sending' ? chainPause : fragmentPause);
       continue;
     }
-    const next = await claimDelivery({ stars: missingDeliverySettings().length === 0, gift: missingGiftSettings().length === 0 });
+    const next = await claimDelivery({ stars: missingDeliverySettings().length === 0, premium: missingDeliverySettings().length === 0, gift: missingGiftSettings().length === 0 });
     if (!next) return;
     if (next === 'later') { await wait(tick); continue; }
     if ('off' in next) await announceDeliveryProblem(next.off, 'Avtomatik yuborish o‘chirilgan');
@@ -274,7 +274,9 @@ export function prepareDelivery(username?: string) {
 export const isDelivering = () => Boolean(shared.starnexDelivery);
 
 async function checkFragment() {
-  if (shared.starnexDelivery || missingDeliverySettings().length || !(await getShopConfig()).autoDelivery) return;
+  if (shared.starnexDelivery || missingDeliverySettings().length) return;
+  const { autoDelivery, autoPremium } = await getShopConfig();
+  if (!autoDelivery && !autoPremium) return;
   const problem = await checkLogin().then(() => null, error => {
     if (error instanceof DeliveryError && !error.retry) return error.message;
     throw error; // Only a bad connection: says nothing about the login.

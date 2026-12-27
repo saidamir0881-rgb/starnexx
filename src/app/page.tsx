@@ -5,21 +5,25 @@ import { ArrowRight, Check, ChevronRight, Clock3, Copy, Gift as GiftIcon, Headph
 import { BankCard } from './bank-card';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
+import type { PremiumPlan } from './premium';
+import { PremiumArt, PremiumNews, PremiumShelf } from './premium-shelf';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
 import { supportName, supportUrl } from './support';
 import { Celebration, CountUp, DeliveryTrack, PayTimer, useParties, type Credit } from './celebrate';
 import { Forest, Garland, NewYearCountdown, NewYearGreeting, Snow, useFestive } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
-type Recipient = { username: string; status: 'found' | 'missing' | 'unknown'; name?: string; photo?: string | null };
+type Recipient = { username: string; status: 'found' | 'missing' | 'unknown' | 'premium'; premium: boolean; name?: string; photo?: string | null };
 
 /** Shows whose account the Stars will go to, before any money is paid. */
-function RecipientCheck({ username, complete, wrong, checked }: { username: string; complete: boolean; wrong: boolean; checked: Recipient | null }) {
+function RecipientCheck({ username, own, premium, complete, wrong, checked }: { username: string; /** The buyer's own account. */ own: boolean; premium: boolean; complete: boolean; wrong: boolean; checked: Recipient | null }) {
   const [broken, setBroken] = useState('');
   if (!username) return null;
   if (wrong) return <div className="recipient-check wrong" role="alert"><X size={18}/><div><strong>To‘g‘ri username kiriting</strong><small>Telegram’da bunday foydalanuvchi yo‘q</small></div></div>;
   if (!complete) return <div className="recipient-check hint"><Info size={18}/><small>Username kamida 4 ta belgidan iborat</small></div>;
   if (!checked) return <div className="recipient-check" role="status"><span className="recipient-photo loading"/><div><strong>Tekshirilmoqda…</strong><small>@{username}</small></div></div>;
+  if (checked.status === 'premium') return <div className="recipient-check has-premium" role="alert"><PremiumArt size={34}/><div><strong>{own ? 'Sizda Telegram Premium bor' : `@${username} da Telegram Premium bor`}</strong><small>{own ? 'Premiumingiz tugagach oling' : 'Uning Premium’i tugagach oling'}: Telegram muddati tugamasdan yangisini bermaydi.</small></div></div>;
+  if (checked.status !== 'found' && premium) return <div className="recipient-check hint" role="status"><Info size={18}/><small>Hozir tekshirib bo‘lmadi, qayta urinyapmiz. Premium bor-yo‘qligini bilmasdan sota olmaymiz.</small></div>;
   if (checked.status !== 'found') return <div className="recipient-check hint" role="status"><Info size={18}/><small>Hozir tekshirib bo‘lmadi. Username to‘g‘riligiga ishonch hosil qiling.</small></div>;
   const photo = checked.photo && broken !== checked.photo ? checked.photo : null;
   return <div className="recipient-check right" role="status" key={checked.username}>{photo ? <img className="recipient-photo" src={photo} alt="" referrerPolicy="no-referrer" onError={() => setBroken(photo)}/> : <span className="recipient-photo">{(checked.name || username).slice(0, 1).toUpperCase()}</span>}
@@ -31,7 +35,7 @@ type Tab = 'Do\'kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
+type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
 
 const cleanUsername = (value: string) => value.replace(/^(https?:\/\/)?t\.me\//, '').replace(/[^a-zA-Z0-9_]/g, '');
@@ -52,7 +56,10 @@ export default function Home() {
   const { year, snow, toggleSnow } = useFestive();
   const [quantity, setQuantity] = useState(50);
   const [gift, setGift] = useState<Gift | null>(null);
+  const [plan, setPlan] = useState<PremiumPlan | null>(null);
   const [shelf, setShelf] = useState<Shelf>('stars');
+  const [premiumSeen, setPremiumSeen] = useState(true);
+  useEffect(() => { try { setPremiumSeen(localStorage.getItem('premium-seen') === '1'); } catch { /* storage may be blocked */ } }, []);
   const [username, setUsername] = useState('');
   const [recipient, setRecipient] = useState<Recipient | null>(null);
   const [topup, setTopup] = useState('10000');
@@ -146,33 +153,44 @@ export default function Home() {
   const balance = account?.balance ?? 0;
   const orders = account?.orders ?? [];
   const gifts = config?.gifts ?? [];
-  const showGifts = shelf === 'gifts' && gifts.length > 0;
-  const total = gift ? gift.price : quantity * price;
+  const plans = config?.premium ?? [];
+  const shelves: Shelf[] = ['stars', ...(plans.length ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : [])];
+  const shown = shelves.includes(shelf) ? shelf : 'stars';
+  const openShelf = (next: Shelf) => {
+    window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
+    setShelf(next);
+    if (next === 'premium') { setPremiumSeen(true); try { localStorage.setItem('premium-seen', '1'); } catch { /* storage may be blocked */ } }
+  };
+  const total = plan ? plan.price : gift ? gift.price : quantity * price;
   const payOrder = orders.find(order => order.id === payOrderId) ?? null;
   const ready = Boolean(account && config?.paymentsReady);
   const profileName = identity?.username ? `@${identity.username}` : identity?.firstName || authError || 'Profil yuklanmoqda';
   const usernameOk = /^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(username);
+  const forPremium = plan !== null, [again, setAgain] = useState(0);
   useEffect(() => {
     if (!usernameOk) return;
     let current = true;
     // Waits for a pause in typing, so that half a username is not looked up.
     const timer = window.setTimeout(() => {
-      api<Omit<Recipient, 'username'>>(`/api/recipient?username=${username}`).catch(() => ({ status: 'unknown' as const }))
-        .then(result => { if (current) setRecipient({ ...result, username }); });
-    }, 450);
+      api<Omit<Recipient, 'username'>>(`/api/recipient?username=${username}${forPremium ? '&premium=1' : ''}`).catch(() => ({ status: 'unknown' as const }))
+        .then(result => { if (current) setRecipient({ ...result, username, premium: forPremium }); });
+    }, again ? 4000 : 450);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [username, usernameOk]);
-  const checked = usernameOk && recipient?.username === username ? recipient : null;
+  }, [username, usernameOk, forPremium, again]);
+  const checked = usernameOk && recipient?.username === username && recipient.premium === forPremium ? recipient : null;
+  // Premium is not sold without an answer, so it is asked for again.
+  useEffect(() => { setAgain(0); }, [username, forPremium]);
+  useEffect(() => { if (forPremium && modal === 'buy' && recipient?.status === 'unknown') setAgain(count => Math.min(5, count + 1)); }, [recipient, forPremium, modal]);
   const usernameWrong = checked?.status === 'missing' || /^[^A-Za-z]/.test(username);
   const topupAmount = Number(topup);
   const quantityOk = (n: number) => Number.isInteger(n) && n >= minStars && n <= maxStars;
   const customAmount = Number(custom);
   const short = Math.max(0, total - balance);
 
-  const start = (next: 'buy' | 'topup', amount?: number, item: Gift | null = null) => {
+  const start = (next: 'buy' | 'topup', amount?: number, item: Gift | null = null, months: PremiumPlan | null = null) => {
     if (!ready) return flash(authError || (config && !config.paymentsReady ? 'Do‘kon hozircha buyurtma qabul qilmayapti.' : 'Yuklanmoqda, biroz kuting.'));
     if (config?.closed && !account?.isAdmin) return flash(config.closed);
-    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setUsername(''); setEditing(false); }
+    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setPlan(months); setUsername(''); setEditing(false); }
     else setTopup(String(amount ?? 10000));
     setModal(next);
   };
@@ -233,7 +251,7 @@ export default function Home() {
     flash(fresh.join ? 'Hali obuna bo‘lmadingiz. Kanalga qo‘shilib, qayta bosing.' : 'Rahmat! Endi xarid qilishingiz mumkin.');
   });
 
-  const modalTitle = modal === 'buy' ? (gift ? 'Sovg‘a yuborish' : 'Stars xarid qilish')
+  const modalTitle = modal === 'buy' ? (plan ? 'Telegram Premium' : gift ? 'Sovg‘a yuborish' : 'Stars xarid qilish')
     : modal === 'topup' ? 'Balansni to‘ldirish' : modal === 'pay' ? (payOrder ? statusLabel(payOrder) : 'Buyurtma') : modal === 'profile' ? 'Profil' : 'Yordam markazi';
 
   return <main className="app-shell">
@@ -250,10 +268,11 @@ export default function Home() {
       {config && !config.paymentsReady && <div className="service-note warning"><Info size={17}/><span>Do‘kon hozircha buyurtma qabul qilmayapti.</span></div>}
       <section className={`balance-card${gain ? ' gained' : ''}`}><div className="balance-star"><Star size={122} fill="currentColor" strokeWidth={1}/></div><div className="balance-top"><span><Wallet size={17}/> BALANS</span>{Boolean(config?.cashbackPercent) && <button className="cashback" onClick={() => setTab('Bonuslar')}>Keshbek {config?.cashbackPercent}% <ChevronRight size={15}/></button>}</div><div className="balance-bottom"><div className="balance-amount"><CountUp value={balance} hold={party !== null}/> <small>so'm</small>{gain > 0 && <span className="gain">+{money(gain)}</span>}</div><button className="primary-button" onClick={() => start('topup')}><Plus size={20}/> To‘ldirish</button></div></section>
       {hasPrizes && <button className="weekly-card" onClick={() => setTab('Reyting')}><span className="weekly-icon">🏆</span><div><strong>Haftalik bonus: {money(Math.max(...prizes))} gacha</strong><span>{board ? `Tugashiga ${timeLeft(board.endsAt)}` : 'Xarid qiling — reytingga kiring'}</span></div><ChevronRight className="weekly-arrow"/></button>}
-      {gifts.length > 0 && <ShelfSwitch shelf={shelf} onChange={next => { window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.(); setShelf(next); }}/>}
+      {plans.length > 0 && !premiumSeen && <PremiumNews onOpen={() => openShelf('premium')}/>}
+      {shelves.length > 1 && <ShelfSwitch shelf={shown} shelves={shelves} fresh={!premiumSeen} onChange={openShelf}/>}
       {!config && <div className="shelf-grid" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>}
-      {config && <div className={`shelf ${showGifts ? 'from-right' : 'from-left'}`} key={showGifts ? 'gifts' : 'stars'}>{showGifts ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
-      {config && !showGifts && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
+      {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'gifts' ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
+      {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
     </>}
 
@@ -271,7 +290,7 @@ export default function Home() {
 
     {tab === 'Tarix' && <section className="page-content"><PageTitle title="Buyurtmalar tarixi" subtitle="Oxirgi 50 ta buyurtmangiz"/><div className="history-filter"><span>Barcha buyurtmalar</span><span className="count-pill">{orders.length}</span></div>
       {orders.length === 0 ? <div className="empty-state"><div className="empty-icon"><History size={30}/></div><strong>{authError || 'Hozircha buyurtmalar yo‘q'}</strong><p>Telegram Stars xarid qilganingizdan so'ng buyurtmalar shu yerda ko'rinadi.</p><button className="primary-button" onClick={() => setTab('Do\'kon')}>Do'konga o'tish <ArrowRight size={17}/></button></div>
-        : <div className="order-list">{orders.map(order => <article className="order-card" key={order.id} role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => { setPayOrderId(order.id); setModal('pay'); }} onKeyDown={event => { if (event.key === 'Enter') { setPayOrderId(order.id); setModal('pay'); } }}><div className="order-card-top"><div className="order-stars">{order.kind === 'gift' ? <strong>{itemLabel(order)}</strong> : <><Stars size={23}/><strong>{order.kind === 'balance' ? 'Balansni to‘ldirish' : `${order.quantity} Stars`}</strong></>}</div><span className="status-pill">{statusLabel(order)}</span></div><div className="order-meta"><span>{order.kind === 'balance' ? 'Balans hisobiga' : `@${order.recipient}`}</span><span>{formatDate(order.createdAt)}</span></div><div className="order-bottom"><code>{order.id.slice(0, 8)}</code><strong>{money(order.paymentAmount)}</strong></div></article>)}</div>}</section>}
+        : <div className="order-list">{orders.map(order => <article className="order-card" key={order.id} role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => { setPayOrderId(order.id); setModal('pay'); }} onKeyDown={event => { if (event.key === 'Enter') { setPayOrderId(order.id); setModal('pay'); } }}><div className="order-card-top"><div className="order-stars">{order.kind === 'gift' || order.kind === 'premium' ? <strong>{itemLabel(order)}</strong> : <><Stars size={23}/><strong>{order.kind === 'balance' ? 'Balansni to‘ldirish' : `${order.quantity} Stars`}</strong></>}</div><span className="status-pill">{statusLabel(order)}</span></div><div className="order-meta"><span>{order.kind === 'balance' ? 'Balans hisobiga' : `@${order.recipient}`}</span><span>{formatDate(order.createdAt)}</span></div><div className="order-bottom"><code>{order.id.slice(0, 8)}</code><strong>{money(order.paymentAmount)}</strong></div></article>)}</div>}</section>}
 
     <nav className="bottom-nav">{([{ name: 'Do\'kon' as Tab, icon: ShoppingBag }, { name: 'Reyting' as Tab, icon: Trophy }, { name: 'Bonuslar' as Tab, icon: GiftIcon }, { name: 'Tarix' as Tab, icon: Clock3 }]).map(({ name, icon: Icon }) => <button key={name} className={tab === name ? 'active' : ''} onClick={() => { window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.(); setTab(name); }}><Icon size={21}/><span>{name}</span></button>)}</nav>
     <footer className="footer">@{supportName} <span>· TELEGRAM STARS</span></footer>
@@ -282,16 +301,16 @@ export default function Home() {
       <button className="primary-button shine" onClick={() => openChannel(account.join!.url)}>Kanalga o‘tish <ArrowRight size={18}/></button><button className="back-button" disabled={busy} onClick={checkJoined}><Check size={16}/> {busy ? 'Tekshirilmoqda…' : 'Obuna bo‘ldim'}</button><button className="support-link" onClick={() => openSupport()}><Headphones size={15}/> Yordamga yozing</button></section></div>}
 
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'buy' ? 'buy-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modalTitle} onClick={event => event.stopPropagation()}><div className="modal-handle"/><div className="modal-header">{modal === 'buy' ? <span/> : <div><span className="eyebrow">STARNEX</span><h2>{modalTitle}</h2></div>}<button className="icon-button" onClick={() => setModal(null)} aria-label="Yopish"><X size={20}/></button></div>
-      {modal === 'buy' && <><div className="buy-hero">{gift ? <><span className="gift-hero" style={{ '--tint': gift.tint } as React.CSSProperties}><GiftArt gift={gift} size={156} play loop/></span><h2>{gift.name}</h2><span>Telegram sovg‘asi</span></> : <><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
+      {modal === 'buy' && <><div className="buy-hero">{plan ? <><span className="gift-hero premium-hero" style={{ '--tint': '#a87bff' } as React.CSSProperties}><PremiumArt size={128}/></span><h2>{plan.months} oylik Premium</h2><span>Telegram Premium</span></> : gift ? <><span className="gift-hero" style={{ '--tint': gift.tint } as React.CSSProperties}><GiftArt gift={gift} size={156} play loop/></span><h2>{gift.name}</h2><span>Telegram sovg‘asi</span></> : <><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
           ? <><label className="quantity-input"><input id="quantity" aria-label="Stars miqdori" autoFocus type="number" inputMode="numeric" min={minStars} max={maxStars} step="1" value={quantity || ''} onChange={event => setQuantity(Number(event.target.value))}/><span>Stars</span></label><div className="form-hint">{minStars.toLocaleString('ru-RU')} dan {maxStars.toLocaleString('ru-RU')} gacha butun son kiriting</div></>
           : <><h2>{quantity.toLocaleString('ru-RU')} Stars</h2><span>Telegram Stars</span></>}</>}</div>
-        <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className={`username-input${usernameWrong ? ' wrong' : checked?.status === 'found' ? ' right' : ''}`}><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>
-        <RecipientCheck username={username} complete={usernameOk} wrong={usernameWrong} checked={checked}/>
+        <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className={`username-input${usernameWrong || checked?.status === 'premium' ? ' wrong' : checked?.status === 'found' ? ' right' : ''}`}><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>
+        <RecipientCheck username={username} own={username.toLowerCase() === identity?.username?.toLowerCase()} premium={forPremium} complete={usernameOk} wrong={usernameWrong} checked={checked}/>
         {gift && <div className="service-note"><GiftIcon size={17}/><span>Sovg‘ani sizning o‘rningizga STARNEX yuboradi. Qabul qiluvchi yuborgan akkauntni ko‘radi, boshqalarga ismi ko‘rinmaydi.</span></div>}
         <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div><span>Balansingiz</span><strong>{money(balance)}</strong></div><div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
         {short > 0 ? <><div className="service-note warning"><Wallet size={17}/><span>Balansingizda {money(short)} yetmaydi. Avval balansni to‘ldiring, keyin xarid qilasiz.</span></div><button className="primary-button shine" onClick={() => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))}><Plus size={18}/> Balansni to‘ldirish</button></>
-        : <button className="primary-button shine" disabled={busy || (!gift && !quantityOk(quantity)) || !checked || checked.status === 'missing'} onClick={() => submit(gift ? { kind: 'gift', gift: gift.id, method: 'balance', recipient: username, unitPrice: total } : { kind: 'stars', method: 'balance', recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : 'Balansdan to‘lash'} <ArrowRight size={18}/></button>}
-        {!gift && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
+        : <button className="primary-button shine" disabled={busy || (!gift && !plan && !quantityOk(quantity)) || !checked || checked.status === 'missing' || (plan !== null && checked.status !== 'found')} onClick={() => submit(plan ? { kind: 'premium', months: plan.months, method: 'balance', recipient: username, unitPrice: plan.price } : gift ? { kind: 'gift', gift: gift.id, method: 'balance', recipient: username, unitPrice: total } : { kind: 'stars', method: 'balance', recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : 'Balansdan to‘lash'} <ArrowRight size={18}/></button>}
+        {!gift && !plan && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so'm)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so'm</span></div><div className="form-hint">10 000 dan 10 000 000 so'mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
       {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><BankCard number={account?.card ?? ''} name={account?.cardName ?? ''} onCopy={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}/>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>{payOrder.checkAt ? 'Chekingiz adminda, tekshirilyapti. Natija bot orqali keladi.' : 'To‘lov chekini botga yuboring: admin tekshirib, tasdiqlaydi.'}</span></div>}</div>{payOrder.claimedAt && !payOrder.checkAt && <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Chekni botga yuborish <ArrowRight size={18}/></button>}{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘ladim <Check size={18}/></button></div>}</>
         : <>{payOrder.kind !== 'balance' && (payOrder.status === 'paid' || payOrder.status === 'completed') && <DeliveryTrack order={payOrder} star={<Stars size={30}/>}/>}<div className="review-list"><div><span>Buyurtma</span><strong>{orderLabel(payOrder)}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>

@@ -1,3 +1,4 @@
+import { premiumLabel, type PremiumMonths } from '@/app/premium';
 import { giftName, giftSizes, type GiftSize } from '@/app/gifts';
 import { closedNote, supportName } from '@/app/support';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -8,7 +9,7 @@ import type { TelegramWebAppUser } from './telegram-auth';
 
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
-  id: string; userId: number; kind: 'stars' | 'gift' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
+  id: string; userId: number; kind: 'stars' | 'gift' | 'premium' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   unitPrice: number; total: number; paymentAmount: number; status: OrderStatus; cashbackPercent: number;
   createdAt: Date; expiresAt: Date; claimedAt: Date | null; checkAt: Date | null; rejectedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
   /** Where the automatic delivery stands; null when the order is delivered by hand. */
@@ -68,6 +69,7 @@ export async function saveSettings(changes: Partial<Record<SettingName, number>>
     }
     const shop = await readShop(q);
     if (shop.minStars > shop.maxStars) throw new UserError('Eng kam miqdor eng ko‘pidan katta bo‘lmasligi kerak', 400);
+    if (shop.premiumOn && !shop.premium3 && !shop.premium6 && !shop.premium12) throw new UserError('Avval Premium narxini yozib saqlang, keyin yoqing', 400);
     return (Object.keys(changes) as SettingName[]).filter(name => before[name] !== shop[name]).map(name => `${name}: ${before[name]} → ${shop[name]}`);
   });
 }
@@ -87,7 +89,7 @@ export async function blockCustomer(id: number, blocked: boolean) {
   });
 }
 
-const isAutomatic = (shop: AppConfig, kind: Order['kind']) => (kind === 'stars' && shop.autoDelivery === 1) || (kind === 'gift' && shop.autoGift === 1);
+const isAutomatic = (shop: AppConfig, kind: Order['kind']) => (kind === 'stars' && shop.autoDelivery === 1) || (kind === 'gift' && shop.autoGift === 1) || (kind === 'premium' && shop.autoPremium === 1);
 
 /** Hands a paid order to the automatic delivery when it is switched on. */
 async function queueDelivery(q: Query, order: Order): Promise<Order> {
@@ -128,6 +130,7 @@ async function reserveAmount(q: Query, total: number) {
 }
 
 type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number }
+  | { kind: 'premium'; months: PremiumMonths; method: 'card' | 'balance'; recipient: string; unitPrice?: number; /** What it costs the shop now. */ cost: number | null }
   | { kind: 'gift'; gift: string; method: 'card' | 'balance'; recipient: string; unitPrice?: number } | { kind: 'balance'; amount: number };
 
 /** `requestId` becomes the order's id: a request repeated after a lost answer finds the first order instead of paying again. */
@@ -146,7 +149,13 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
     if (config.closed && !config.adminIds.includes(user.id)) throw new UserError(config.closedText || closedNote, 503);
     const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
     if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
-    const unitPrice = gift ? config[`gift${gift.stars}`] : config.pricePerStar;
+    if (input.kind === 'premium') {
+      if (!config.premiumOn || !config[`premium${input.months}`]) throw new UserError('Telegram Premium hozir sotuvda yo‘q');
+      // Telegram gives Premium only to those who have none, so a second one for the same person could not be delivered.
+      await q('select pg_advisory_xact_lock(746108)');
+      if ((await q(`select 1 from starnex.orders where kind = 'premium' and lower(recipient) = lower($1) and (status = 'paid' or (status = 'completed' and completed_at > now() - interval '15 minutes')) limit 1`, [input.recipient])).length) throw new UserError(`@${input.recipient} uchun Premium allaqachon olingan`);
+    }
+    const unitPrice = input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar;
     if (input.kind === 'stars') {
       if (input.quantity < config.minStars || input.quantity > config.maxStars) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
     }
@@ -156,8 +165,8 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
     }
     await expireOrders(q);
     const id = requestId ?? randomUUID();
-    const quantity = input.kind === 'stars' ? input.quantity : gift?.stars ?? 0;
-    const total = input.kind === 'balance' ? input.amount : gift ? unitPrice : quantity * unitPrice;
+    const quantity = input.kind === 'stars' ? input.quantity : input.kind === 'premium' ? input.months : gift?.stars ?? 0;
+    const total = input.kind === 'balance' ? input.amount : gift || input.kind === 'premium' ? unitPrice : quantity * unitPrice;
     const method = input.kind === 'balance' ? 'card' : input.method;
     let paymentAmount = total;
     if (method === 'balance') {
@@ -168,10 +177,10 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
       paymentAmount = await reserveAmount(q, total);
     }
     const [order] = await q<Order>(`insert into starnex.orders as o
-      (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13, $14) returning ${columns}`,
+      (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label, cost_guess)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13, $14, $15) returning ${columns}`,
     [id, user.id, input.kind, method, input.kind === 'balance' ? '' : input.recipient, quantity, input.kind === 'balance' ? 1 : unitPrice, total, paymentAmount,
-      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, gift?.id ?? null, gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : null]);
+      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, gift?.id ?? null, gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null, input.kind === 'premium' ? input.cost : null]);
     if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
     return { order: await queueDelivery(q, order), repeated: false };
   });
@@ -317,7 +326,7 @@ export async function refundOrder(id: string, adminId: number) {
 }
 
 export type Delivery = {
-  orderId: string; state: DeliveryState; attempts: number; kind: 'stars' | 'gift'; gift: string; recipient: string; quantity: number;
+  orderId: string; state: DeliveryState; attempts: number; kind: 'stars' | 'gift' | 'premium'; gift: string; recipient: string; quantity: number;
   /** Of a gift: what is being paid now, and how many Stars were bought for it. */
   stage: 'topup' | 'gift' | null; bought: number | null; formId: string; sentAt: number;
   /** What the shop keeps from the order after cashback. */
@@ -358,6 +367,11 @@ export async function claimDelivery(ready: Record<Delivery['kind'], boolean>): P
 async function allowPayment(q: Query, delivery: Delivery, quantity: number) {
   const shop = await readShop(q);
   if (!isAutomatic(shop, delivery.kind)) throw new DeliveryError('Avtomatik yuborish o‘chirilgan');
+  if (delivery.kind === 'premium') {
+    const [{ sent }] = await q<{ sent: number }>(`select count(*)::int as sent from ${deliveryJoin} where o.kind = 'premium' and ${sentToday}`);
+    if (sent >= shop.dailyPremium) throw new DeliveryError(`Kunlik limit tugadi: bugun ${sent} ta Premium yuborildi`);
+    return;
+  }
   const today = await starsSentToday(q);
   if (today + quantity > shop.dailyStars) throw new DeliveryError(`Kunlik limit tugadi: bugun ${today} ⭐ yuborildi, limit ${shop.dailyStars} ⭐`);
 }
@@ -392,8 +406,9 @@ export async function recordSending(delivery: Delivery, payment: { boc: string; 
   });
 }
 
+const sentToday = `d.state in ('sending','landed','done','review') and d.sent_at >= (date_trunc('day', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
 const starsSentToday = async (q: Query) => (await q<{ stars: number }>(`select coalesce(sum(greatest(o.quantity, d.bought)), 0)::int as stars from ${deliveryJoin}
-  where d.state in ('sending','landed','done','review') and d.sent_at >= (date_trunc('day', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`))[0].stars;
+  where o.kind <> 'premium' and ${sentToday}`))[0].stars;
 
 /** Moves a delivery on, unless somebody else already did. */
 const move = (q: Query, delivery: Delivery, state: DeliveryState, extra = '', params: unknown[] = []) =>
@@ -415,8 +430,8 @@ export async function parkDelivery(delivery: Delivery, reason: string): Promise<
   return transaction(async q => {
     const order = await lockOrder(q, delivery.orderId);
     if (!(await move(q, delivery, 'review', ', error = $5', [reason])).length) return null;
-    // A gift's own payment says nothing about the wallet; a purchase of Stars for a gift stops both.
-    const stop = [...(delivery.stage === 'gift' ? [] : ['autoDelivery']), ...(delivery.kind === 'gift' ? ['autoGift'] : [])];
+    // A gift's own payment says nothing about the wallet; any other doubt stops everything that the wallet pays for.
+    const stop = [...(delivery.stage === 'gift' ? [] : ['autoDelivery', 'autoPremium']), ...(delivery.kind === 'gift' ? ['autoGift'] : [])];
     for (const name of stop) await q(`insert into starnex.settings(name, value, updated_by) values ($1, 0, 0) on conflict (name) do update set value = 0, updated_by = 0, updated_at = now()`, [name]);
     return order;
   });
@@ -463,7 +478,7 @@ export const takeReports = (day: number) => transaction(async q => {
 });
 /** A report could not be posted: this is the last day that was. */
 export const returnReports = (day: number) => transaction(async q => { await q("update starnex.settings set value = $1, updated_at = now() where name = 'reportedDay'", [day]); });
-export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; gifts: number; buyers: number }>(`select coalesce(sum(quantity) filter (where kind = 'stars'), 0)::int as stars, count(*) filter (where kind = 'gift')::int as gifts, count(distinct user_id)::int as buyers
+export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; gifts: number; premium: number; buyers: number }>(`select coalesce(sum(quantity) filter (where kind = 'stars'), 0)::int as stars, count(*) filter (where kind = 'gift')::int as gifts, count(*) filter (where kind = 'premium')::int as premium, count(distinct user_id)::int as buyers
   from starnex.orders where kind <> 'balance' and status = 'completed' and completed_at >= $1 and completed_at < $2`, [from.toISOString(), to.toISOString()]))[0]);
 
 /** Paid orders and pictures of transfers that wait for the admin. Each is handed out once; `next` is when the following one is due. */

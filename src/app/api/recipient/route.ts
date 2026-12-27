@@ -8,6 +8,7 @@ export function GET(request: Request) {
   return respond(async () => {
     const user = requireUser(request);
     prepareDelivery(); // A buyer who pays from the balance does so within seconds.
-    return findRecipient(new URL(request.url).searchParams.get('username') || '', user.id);
+    const params = new URL(request.url).searchParams;
+    return findRecipient(params.get('username') || '', user.id, params.has('premium'));
   });
 }

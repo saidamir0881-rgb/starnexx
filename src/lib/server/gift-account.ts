@@ -19,7 +19,7 @@ async function connect(): Promise<Connection> {
   const testUrl = process.env.GIFT_ACCOUNT_URL;
   if (testUrl) return {
     call: async request => {
-      const response = await fetch(testUrl, { method: 'POST', signal: AbortSignal.timeout(5000), body: JSON.stringify(request, (_, value) => (value && typeof value === 'object' && 'low' in value ? value.toString() : value)) });
+      const response = await fetch(testUrl, { method: 'POST', signal: AbortSignal.timeout(30_000), body: JSON.stringify(request, (_, value) => (value && typeof value === 'object' && 'low' in value ? value.toString() : value)) });
       const answer = await response.json() as { result?: Answer; error?: { code: number; text: string } };
       if (answer.error) throw new Refusal(answer.error.code, answer.error.text);
       return answer.result!;

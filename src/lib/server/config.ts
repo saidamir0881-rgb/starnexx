@@ -1,3 +1,5 @@
+import { premiumMonths, type PremiumPlan } from '@/app/premium';
+
 function int(name: string, fallback: number, min: number, max: number) {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
@@ -27,6 +29,8 @@ export const settingLimits = {
   autoGift: [0, 1],
   /** Gifts: on sale or not, and the price in so'm of a gift that costs 15, 25, 50 or 100 Stars. */
   giftsOn: [0, 1], gift15: [1, 10_000_000], gift25: [1, 10_000_000], gift50: [1, 10_000_000], gift100: [1, 10_000_000],
+  /** Telegram Premium: on sale or not, delivered automatically or not, how many a day at most, and the prices in so'm for 3, 6 and 12 months (0: not sold). */
+  premiumOn: [0, 1], autoPremium: [0, 1], dailyPremium: [0, 1000], premium3: [0, 10_000_000], premium6: [0, 10_000_000], premium12: [0, 10_000_000],
 } as const satisfies Record<string, readonly [number, number]>;
 export type SettingName = keyof typeof settingLimits;
 
@@ -71,11 +75,19 @@ export function getConfig() {
     gift25: 5_000,
     gift50: 10_000,
     gift100: 20_000,
+    premiumOn: 0,
+    autoPremium: 0,
+    dailyPremium: 10,
+    premium3: 0,
+    premium6: 0,
+    premium12: 0,
     paymentMinutes: int('PAYMENT_WINDOW_MINUTES', 30, 5, 1440),
   };
 }
 
 export type AppConfig = ReturnType<typeof getConfig>;
+
+export const premiumPlans = (config: AppConfig): PremiumPlan[] => premiumMonths.map(months => ({ months, price: config[`premium${months}`] })).filter(plan => plan.price > 0);
 
 export const weeklyPrizes = (config: AppConfig) => [config.weeklyBonus, config.weeklyBonus2, config.weeklyBonus3];
 

@@ -19,9 +19,9 @@ function partyFor(order: Order, before: Stage | undefined): Party | null {
   const stage = stageOf(order);
   // An order seen for the first time is not news: it was just created, or belongs to another device.
   if (!before || before === stage) return null;
-  const base = { id: `${order.id}:${stage}`, orderId: order.id, outOfStock: order.outOfStock, recipient: order.recipient, label: order.kind === 'gift' ? itemLabel(order) : undefined };
+  const base = { id: `${order.id}:${stage}`, orderId: order.id, outOfStock: order.outOfStock, recipient: order.recipient, label: order.kind === 'stars' ? undefined : itemLabel(order) };
   if (order.kind === 'balance') return order.status === 'completed' ? { ...base, kind: 'topup', amount: order.total } : null;
-  if (order.status === 'completed') return { ...base, kind: order.kind === 'gift' ? 'gift' : 'stars', amount: order.quantity };
+  if (order.status === 'completed') return { ...base, kind: order.kind === 'stars' ? 'stars' : 'gift', amount: order.quantity };
   // An old order still waiting is not news either, and neither is the admin trying the automatic way again.
   if (stage === 'late') return minutesSincePaid(order) < 10 ? { ...base, kind: 'late', amount: order.quantity } : null;
   return stage === 'paid' && before !== 'late' ? { ...base, kind: 'paid', amount: order.quantity } : null;
@@ -95,7 +95,7 @@ export function Celebration({ party, star, onClose }: { party: Party; star: Reac
   const [title, text] = {
     topup: [<>+<CountUp value={party.amount}/> so‘m</>, 'Balansingizga tushdi'],
     paid: ['To‘lov qabul qilindi', `${item} yo‘lga chiqdi`],
-    late: ['10 daqiqa ichida tushadi', `${party.outOfStock ? 'Do‘kon balansida Stars vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} ${item} ni admin o‘zi yuboradi.`],
+    late: ['10 daqiqa ichida tushadi', `${party.outOfStock ? 'Do‘kon zaxirasi vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} ${item} ni admin o‘zi yuboradi.`],
     gift: ['Rahmat!', `${item} @${party.recipient} ga yetib bordi`],
     stars: ['Rahmat!', <><CountUp value={party.amount}/> Stars @{party.recipient} ga yetib bordi</>],
   }[party.kind];
@@ -114,15 +114,15 @@ const Clock = () => <svg className="clock" viewBox="0 0 24 24" width="58" height
 /** Where a paid order is: on its way, waiting for the admin, or there. */
 export function DeliveryTrack({ order, star }: { order: Order; star: React.ReactNode }) {
   const done = order.status === 'completed', late = isByHand(order), overdue = late && minutesSincePaid(order) > 15;
-  const item = order.kind === 'gift' ? itemLabel(order) : `${order.quantity.toLocaleString('ru-RU')} Stars`;
+  const item = order.kind !== 'stars' ? itemLabel(order) : `${order.quantity.toLocaleString('ru-RU')} Stars`;
   const state = done ? 'done' : late ? 'late' : 'going';
   const [title, text] = done ? ['Rahmat!', `${item} @${order.recipient} ga yetib bordi.`]
     : overdue ? ['Biroz kechikyapti', 'Buyurtmangiz saqlangan, admin yuboradi. Shoshilinch bo‘lsa, pastdagi yordamga yozing.']
-      : late ? ['10 daqiqa ichida tushadi', `${order.outOfStock ? 'Do‘kon balansida Stars vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} Admin o‘zi yuboradi.`]
+      : late ? ['10 daqiqa ichida tushadi', `${order.outOfStock ? 'Do‘kon zaxirasi vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} Admin o‘zi yuboradi.`]
         : [{ sending: 'Yuborilmoqda…', landed: 'Yetib boryapti…' }[order.delivery as string] ?? 'Tayyorlanmoqda…', `${item} @${order.recipient} ga yo‘l oldi. Oynani yopsangiz ham bo‘ladi.`];
   return <div className={`track ${state}`} role="status" key={state}>
     <div className="track-road"><span className="track-end"><ShoppingBag size={20}/></span>
-      <span className="track-line"><i/><b>{order.kind === 'gift' ? <span className="track-gift">{item.split(' ')[0]}</span> : star}</b></span>
+      <span className="track-line"><i/><b>{order.kind !== 'stars' ? <span className="track-gift">{item.split(' ')[0]}</span> : star}</b></span>
       <span className="track-end to">{done ? <Tick/> : late ? <Clock3 size={20}/> : <UserRound size={20}/>}</span></div>
     <strong>{state === 'going' && <Send size={17}/>}{title}</strong><p>{text}</p>
   </div>;

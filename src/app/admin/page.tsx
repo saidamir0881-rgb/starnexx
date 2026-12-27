@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Bot, ChartColumn, ChevronRight, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, type Gift } from '../gifts';
+import { PremiumSettings } from './premium';
 import { Growth } from './growth';
 import { Health } from './health';
 import { Monitoring } from './monitoring';
@@ -213,7 +214,7 @@ export default function AdminPage() {
   const problems = new Map(data?.problems.map(({ id, error }) => [id, error]));
   const paidActions = (order: AdminOrder) => {
     if (order.delivery === 'sending' || order.delivery === 'landed') return null;
-    const canSend = data?.settings[order.kind === 'gift' ? 'autoGift' : 'autoDelivery'] === 1 && (order.delivery === null || order.delivery === 'failed');
+    const canSend = data?.settings[order.kind === 'gift' ? 'autoGift' : order.kind === 'premium' ? 'autoPremium' : 'autoDelivery'] === 1 && (order.delivery === null || order.delivery === 'failed');
     return <>{button(order, 'refund')}{canSend && button(order, 'deliver')}{button(order, 'complete')}</>;
   };
 
@@ -251,6 +252,7 @@ export default function AdminPage() {
         <CardForm card={data.card} name={data.cardName} say={say} onChanged={load}/>
         <CloseShop key={data.closedText} settings={data.settings} text={data.closedText} say={say} onChanged={load}/>
         <AutoDelivery data={data} say={say} onChanged={load}/>
+        <PremiumSettings settings={data.settings} missing={data.missingDelivery} say={say} onChanged={load}/>
         <GiftSettings data={data} say={say} onChanged={load}/>
         <ChannelSettings data={data} say={say} onChanged={load}/>
         <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>To‘lov va bonus</h2></div></div>

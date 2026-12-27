@@ -58,6 +58,18 @@ function check(answer: Answer) {
 
 export type Invoice = Payment & { validUntil: number; confirm: { method: string; params: Record<string, string> } | null };
 
+/** What is bought for somebody: Stars, or Premium for a number of months. */
+export type Purchase = { kind: 'stars' | 'premium'; username: string; quantity: number };
+
+/** Not remembered: whether somebody may get Premium changes from one moment to the next. */
+async function findPremiumBuyer({ username, quantity }: Purchase) {
+  const search = await call('searchPremiumGiftRecipient', { query: username, months: String(quantity) });
+  if (/already subscribed/i.test(search.error ?? '')) throw new DeliveryError(`@${username} da Telegram Premium allaqachon bor, muddati tugamaguncha berib bo‘lmaydi`);
+  const id = (search.found as { recipient?: string } | undefined)?.recipient;
+  if (!id) { check(search); throw new DeliveryError(`@${username} Fragment’da topilmadi`); }
+  return id;
+}
+
 /** Fragment's own ids of recent buyers. */
 const found = new Map<string, { id: string; until: number }>();
 async function findBuyer(username: string) {
@@ -78,24 +90,27 @@ export async function warmFragment(username?: string) {
 }
 
 /** Asks Fragment for a payment and checks every part of it. No money moves here. */
-export async function createInvoice(username: string, quantity: number, walletAddress: string): Promise<Invoice> {
-  const known = found.has(username.toLowerCase());
-  const begin = async () => call('initBuyStarsRequest', { recipient: await findBuyer(username), quantity: String(quantity), payment_method: 'ton' });
+export async function createInvoice(purchase: Purchase, walletAddress: string): Promise<Invoice> {
+  const { username, quantity } = purchase, premium = purchase.kind === 'premium';
+  const known = !premium && found.has(username.toLowerCase());
+  const begin = async () => premium ? call('initGiftPremiumRequest', { recipient: await findPremiumBuyer(purchase), months: String(quantity), payment_method: 'ton' })
+    : call('initBuyStarsRequest', { recipient: await findBuyer(username), quantity: String(quantity), payment_method: 'ton' });
   let started = await begin();
   if (known && started.error) { found.delete(username.toLowerCase()); started = await begin(); } // The remembered id may be out of date.
   if (started.need_ton) throw new DeliveryError('Fragment’ga TON hamyon ulanmagan');
   check(started);
   if (!started.req_id) throw new DeliveryError('Fragment buyurtma ochmadi', true);
 
-  const link = await call('getBuyStarsLink', { id: String(started.req_id), show_sender: '0', transaction: '1' });
+  const link = await call(premium ? 'getGiftPremiumLink' : 'getBuyStarsLink', { id: String(started.req_id), show_sender: '0', transaction: '1' });
   if (link.need_verify) throw new DeliveryError('Fragment shaxsni tasdiqlashni (KYC) so‘rayapti. Fragment saytida tasdiqlang.');
   check(link);
   const transaction = link.transaction as { from?: string; validUntil?: number | string; messages?: { address?: string; amount?: string; payload?: string }[] } | undefined;
   const [message, ...others] = transaction?.messages ?? [];
   if (!message?.address || !/^\d+$/.test(String(message.amount)) || !message.payload || others.length) throw new DeliveryError('Fragment to‘lovi kutilgan ko‘rinishda emas');
   if (transaction?.from && !sameAddress(transaction.from, walletAddress)) throw new DeliveryError('Fragment’ga boshqa hamyon ulangan. Do‘kon hamyonini ulang.');
-  const stars = paymentComment(message.payload).match(/^\s*([\d\s,.]+)\s*Telegram Stars/i)?.[1].replace(/\D/g, '');
-  if (Number(stars) !== quantity) throw new DeliveryError('Fragment to‘lovi buyurtma miqdoriga mos emas');
+  const comment = paymentComment(message.payload), months = comment.match(/^\s*Telegram Premium for (\d+) (month|year)s?\b/i);
+  const amount = premium ? months && Number(months[1]) * (months[2].toLowerCase() === 'year' ? 12 : 1) : Number(comment.match(/^\s*([\d\s,.]+)\s*Telegram Stars/i)?.[1].replace(/\D/g, ''));
+  if (amount !== quantity) throw new DeliveryError('Fragment to‘lovi buyurtma miqdoriga mos emas');
   return {
     to: message.address, amount: BigInt(message.amount!), payload: message.payload,
     validUntil: Number(transaction?.validUntil) || Math.floor(Date.now() / 1000) + 300,
@@ -107,8 +122,8 @@ export async function createInvoice(username: string, quantity: number, walletAd
 export const reportPayment = (confirm: NonNullable<Invoice['confirm']>, boc: string) => call(confirm.method, { ...confirm.params, boc });
 
 /** True once Fragment has finished processing the last payment. */
-export async function purchaseFinished(mode: string) {
-  const state = await call('updateStarsBuyState', { mode, lv: 'false', dh: String(Math.floor(Math.random() * 2e9)) });
+export async function purchaseFinished(mode: string, kind: Purchase['kind']) {
+  const state = await call(kind === 'premium' ? 'updatePremiumState' : 'updateStarsBuyState', { mode, lv: 'false', dh: String(Math.floor(Math.random() * 2e9)) });
   check(state);
   return { done: state.need_update !== undefined && !state.need_update, mode: typeof state.mode === 'string' ? state.mode : mode };
 }

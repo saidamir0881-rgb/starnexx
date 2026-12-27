@@ -4,17 +4,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { money } from './client';
 import type { Gift } from './gifts';
+import { PremiumArt } from './premium-shelf';
 
 export function Stars({ size = 26 }: { size?: number }) {
   return <svg className="star-art" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="star-fill" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#ffe27a"/><stop offset=".5" stopColor="#ffbf35"/><stop offset="1" stopColor="#ff9416"/></linearGradient></defs><path d="M24 4.5l5.9 12.3 13.4 1.8-9.8 9.4 2.4 13.4L24 35l-11.9 6.4 2.4-13.4-9.8-9.4 13.4-1.8z" fill="url(#star-fill)" stroke="#e07f10" strokeWidth="2.4" strokeLinejoin="round"/><path d="M23 11l-3.7 8.2-8.6 1.3" fill="none" stroke="#fff6cf" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" opacity=".85"/></svg>;
 }
 export const starCount = (quantity: number) => quantity < 75 ? 1 : quantity < 150 ? 2 : quantity < 350 ? 3 : 4;
 
-export type Shelf = 'stars' | 'gifts';
-export function ShelfSwitch({ shelf, onChange }: { shelf: Shelf; onChange: (shelf: Shelf) => void }) {
-  return <div className={`shelf-switch ${shelf}`} role="tablist" aria-label="Bo‘limlar"><i aria-hidden="true"/>
+export type Shelf = 'stars' | 'gifts' | 'premium';
+export function ShelfSwitch({ shelf, shelves, fresh, onChange }: { shelf: Shelf; shelves: Shelf[]; /** Premium has not been looked at yet. */ fresh: boolean; onChange: (shelf: Shelf) => void }) {
+  return <div className={`shelf-switch ${shelf} of-${shelves.length}`} style={{ '--place': shelves.indexOf(shelf) } as React.CSSProperties} role="tablist" aria-label="Bo‘limlar"><i aria-hidden="true"/>
     <button role="tab" aria-selected={shelf === 'stars'} onClick={() => onChange('stars')}><Stars size={22}/> Stars</button>
-    <button role="tab" aria-selected={shelf === 'gifts'} onClick={() => onChange('gifts')}><span className="switch-gift">🎁</span> Sovg‘alar</button></div>;
+    {shelves.includes('premium') && <button role="tab" aria-selected={shelf === 'premium'} onClick={() => onChange('premium')}><PremiumArt size={22}/> Premium{fresh && <em className="switch-new">Yangi</em>}</button>}
+    {shelves.includes('gifts') && <button role="tab" aria-selected={shelf === 'gifts'} onClick={() => onChange('gifts')}><span className="switch-gift">🎁</span> Sovg‘alar</button>}</div>;
 }
 
 export function StarShelf({ amounts, price, onPick, onHelp }: { amounts: number[]; price: number; onPick: (amount: number) => void; onHelp: () => void }) {

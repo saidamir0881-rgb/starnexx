@@ -709,6 +709,57 @@ const tests = {
     assert.equal(mornings.length, 3); // The first start and two days that were turned back.
     assert.match(mornings.at(-1).body.text, /Savdo: [\d\s]+ so‘m[^]*Stars: 150, 🎁 sovg‘a: 1[^]*Sizni kutyapti: \d+ ta buyurtma[^]*Hamyonda [\d.]+ TON/);
   },
+  async 'Telegram Premium stays hidden until it is switched on, and goes only to those who have none'() {
+    const prices = { premium3: 200_000, premium6: 260_000, premium12: 450_000 };
+    const order = (recipient, months = 3, unitPrice = prices[`premium${months}`], id = 81) => call(id, '/api/orders', { kind: 'premium', months, method: 'balance', recipient, unitPrice });
+    const look = async (username, extra = '&premium=1') => (await (await fetch(`${base}/api/recipient?username=${username}${extra}`, { headers: { 'x-telegram-init-data': initData(82) } })).json()).status;
+    const done = async (made, state) => { let found; for (let i = 0; i < 100; i += 1) { found = (await me(81)).orders.find(o => o.id === made.id); if (found.delivery === state) return found; await new Promise(resolve => setTimeout(resolve, 150)); } assert.fail(`Premium is ${found.delivery}, expected ${state}`); };
+    await me(81); await fund(81, 5_000_000); await me(82); await fund(82, 1_000_000);
+    await shop({ autoDelivery: 0, autoPremium: 0 }); world.rate = 8000; world.balance = 500_000_000_000n;
+    assert.deepEqual((await call(81, '/api/config')).premium, []); assert.equal((await order('friend')).status, 409);
+    assert.equal((await admin({ action: 'settings', values: { premiumOn: 1 } })).status, 400); // No price yet.
+    assert.equal((await call(ADMIN, '/api/config')).premium.length, 0);
+    await shop({ ...prices, premium6: 0 }); await shop({ premiumOn: 1 });
+    assert.deepEqual((await call(81, '/api/config')).premium, [{ months: 3, price: 200_000 }, { months: 12, price: 450_000 }]);
+    assert.equal((await order('friend', 6)).status, 409); await shop({ premium6: 260_000 });
+    assert.deepEqual((await admin({ action: 'premium_costs' })).costs, { 3: 128_000, 6: 175_200, 12: 317_600 });
+    assert.equal((await call(81, '/api/admin', { action: 'premium_costs' })).status, 403);
+
+    // Whoever has Premium is told so, and pays nothing.
+    assert.deepEqual([await look('crown'), await look('crown', ''), await look('friend'), await look('nobody')], ['premium', 'found', 'found', 'missing']);
+    const refused = await order('crown'); assert.equal(refused.status, 409); assert.match(refused.error, /Premium bor. Muddati tugagach/);
+    world.down = true; assert.equal((await order('unseen')).status, 503); world.down = false;
+    assert.equal((await order('friend', 3, 1000)).status, 409); assert.equal((await order('friend', 5)).status, 400);
+    assert.equal((await me(81)).balance, 5_000_000);
+
+    // By hand, and never two for the same person at once.
+    const both = await Promise.all([order('friend'), order('Friend', 12, 450_000, 82)]);
+    assert.deepEqual(both.map(answer => answer.status).sort(), [201, 409]);
+    const { order: first } = both.find(answer => answer.order), buyer = first.userId;
+    assert.deepEqual([first.quantity, first.total, first.giftLabel], first.quantity === 3 ? [3, 200_000, '👑 Telegram Premium, 3 oy'] : [12, 450_000, '👑 Telegram Premium, 12 oy']);
+    assert.ok(told(ADMIN, 'Telegram Premium yuborish kerak', first.id));
+    assert.equal((await admin({ action: 'deliver', id: first.id })).status, 409); // Automatic delivery is off.
+    assert.equal((await admin({ action: 'complete', id: first.id })).status, 200); assert.ok(await heard(buyer, 'Telegram Premium', 'yuborildi'));
+
+    // From the wallet: paid once, checked against what Fragment really sells.
+    await shop({ autoPremium: 1 });
+    const paid = world.payments.length, stars = (await call(ADMIN, '/api/admin')).starsToday;
+    const { order: year } = await order('sister', 12); await done(year, 'done');
+    assert.deepEqual(world.payments.slice(paid).map(p => [p.recipient, p.premium]), [['sister', 12]]);
+    assert.equal((await call(ADMIN, '/api/admin')).starsToday, stars); // Months are not Stars.
+    const { order: wrong } = await order('mismatch'); await done(wrong, 'failed'); assert.ok(await heard(ADMIN, 'avtomatik ketmadi', 'mos emas', wrong.id));
+    await look('brother'); world.premium.add('brother'); // Got Premium after the shop had looked.
+    const { order: late } = await order('brother'); await done(late, 'failed'); assert.ok(await heard(ADMIN, 'allaqachon bor', late.id));
+    const before = (await me(81)).balance; assert.equal((await admin({ action: 'refund', id: late.id })).status, 200); assert.equal((await me(81)).balance, before + 200_000);
+    world.rate = 20_000; await new Promise(resolve => setTimeout(resolve, 0));
+    await shop({ tonRate: 20_000 }); const { order: loss } = await order('cousin'); await done(loss, 'failed'); assert.ok(await heard(ADMIN, 'Zarar', 'Premium narxini', loss.id));
+    await shop({ tonRate: 0, dailyPremium: 1 }); world.rate = 8000;
+    await shop({ premium3: 900_000 }); const { order: over } = await order('uncle', 3, 900_000); await done(over, 'failed'); assert.ok(await heard(ADMIN, 'Kunlik limit', over.id));
+    assert.equal(world.payments.length, paid + 1);
+    for (const item of [wrong, loss, over]) assert.equal((await admin({ action: 'refund', id: item.id })).status, 200);
+    await shop({ premiumOn: 0, autoPremium: 0, dailyPremium: 10, autoDelivery: 0 });
+    assert.deepEqual((await call(81, '/api/config')).premium, []);
+  },
   async 'promo codes, invitations and links bring customers, each reward once'() {
     const grow = (body, id = ADMIN) => call(id, '/api/admin/growth', body), redeem = (id, code) => call(id, '/api/promo', { code });
     const begin = (id, link) => hook({ message: { message_id: 1, date: now(), chat: { id, type: 'private' }, from: { id, first_name: `U${id}`, username: `user${id}` }, text: `/start${link ? ` ${link}` : ''}` } });

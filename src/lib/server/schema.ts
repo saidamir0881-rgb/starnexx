@@ -66,7 +66,7 @@ create table if not exists starnex.gifts (
   updated_at timestamptz not null default now()
 );
 do $$ begin
-  if not exists (select 1 from pg_constraint where conname = 'orders_kind_v2') then
+  if not exists (select 1 from pg_constraint where conname in ('orders_kind_v2', 'orders_kind_v3')) then
     alter table starnex.orders drop constraint if exists orders_kind_check;
     alter table starnex.orders add constraint orders_kind_v2 check (kind in ('stars','gift','balance'));
   end if;
@@ -144,6 +144,14 @@ create table if not exists starnex.texts (
   updated_at timestamptz not null default now()
 );
 alter table starnex.users add column if not exists blocked boolean not null default false;
+-- Telegram Premium: quantity holds the months; cost_guess is what Fragment asked for it at that moment, in so'm.
+alter table starnex.orders add column if not exists cost_guess bigint;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'orders_kind_v3') then
+    alter table starnex.orders drop constraint if exists orders_kind_v2;
+    alter table starnex.orders add constraint orders_kind_v3 check (kind in ('stars','gift','premium','balance'));
+  end if;
+end $$;
 -- Where a customer came from and who invited them, noted once, when the bot first sees them. 'silent': the bot may not write to them.
 alter table starnex.users add column if not exists source text;
 alter table starnex.users add column if not exists invited_by bigint references starnex.users(id);

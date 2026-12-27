@@ -18,18 +18,18 @@ export async function noteVisit(userId: number) {
 }
 
 export type Totals = {
-  income: number; sales: number; stars: number; gifts: number; orders: number; buyers: number; newUsers: number; visitors: number; unpaid: number; refunds: number; refunded: number;
+  income: number; sales: number; stars: number; gifts: number; premium: number; orders: number; buyers: number; newUsers: number; visitors: number; unpaid: number; refunds: number; refunded: number;
   cashback: number; bonuses: number; cost: number; /** Orders whose real cost is unknown, as they were delivered by hand. */ guessed: number; profit: number | null;
 };
 
 const sold = `o.kind <> 'balance' and o.status = 'completed'`;
-/** What an order cost the shop: known when it was paid from the wallet, otherwise reckoned from the usual price of a Star ($3). */
-const cost = `case when d.state = 'done' and d.cost is not null then d.cost else o.quantity * $3::numeric end`;
+/** What an order cost the shop: known when it was paid from the wallet, otherwise reckoned from the usual price of a Star ($3), and for Premium from Fragment's price of that day. */
+const cost = `case when d.state = 'done' and d.cost is not null then d.cost when o.kind = 'premium' then coalesce(o.cost_guess, o.total) else o.quantity * $3::numeric end`;
 
 /** So'm per Star over the latest automatic purchases. */
 async function starCost(q: Query) {
   const [row] = await q<{ price: number | null }>(`select (sum(cost)::float8 / nullif(sum(quantity), 0))::float8 as price from (select d.cost, o.quantity from starnex.deliveries d
-    join starnex.orders o on o.id = d.order_id where d.state = 'done' and d.cost is not null order by d.updated_at desc limit 20) s`);
+    join starnex.orders o on o.id = d.order_id where d.state = 'done' and d.cost is not null and o.kind <> 'premium' order by d.updated_at desc limit 20) s`);
   return row.price;
 }
 
@@ -42,8 +42,8 @@ async function totals(q: Query, from: Date, to: Date, price: number | null): Pro
     (select count(*) from starnex.orders where method = 'card' and status in ('expired','cancelled') and created_at >= $1 and created_at < $2)::int as unpaid,
     l.*
     from (select coalesce(sum(o.total), 0)::bigint as sales, coalesce(sum(o.quantity) filter (where o.kind = 'stars'), 0)::int as stars,
-        count(*) filter (where o.kind = 'gift')::int as gifts, count(*)::int as orders, count(distinct o.user_id)::int as buyers,
-        coalesce(round(sum(${cost})), 0)::bigint as cost, count(*) filter (where d.state is distinct from 'done' or d.cost is null)::int as guessed
+        count(*) filter (where o.kind = 'gift')::int as gifts, count(*) filter (where o.kind = 'premium')::int as premium, count(*)::int as orders, count(distinct o.user_id)::int as buyers,
+        coalesce(round(sum(${cost})), 0)::bigint as cost, count(*) filter (where o.kind <> 'premium' and (d.state is distinct from 'done' or d.cost is null))::int as guessed
       from starnex.orders o left join starnex.deliveries d on d.order_id = o.id where ${sold} and o.completed_at >= $1 and o.completed_at < $2) s,
     (select count(*) filter (where type = 'refund')::int as refunds, coalesce(sum(amount) filter (where type = 'refund'), 0)::bigint as refunded,
         coalesce(sum(amount) filter (where type = 'cashback'), 0)::bigint as cashback,
@@ -70,7 +70,7 @@ export async function getStats(from: string, to: string) {
     const before = await totals(q, new Date(start.getTime() - back), new Date(until.getTime() - back), price);
     const range = [start.toISOString(), end.toISOString()];
     const rows = await q<Day & { cost: number; guessed: number }>(`select to_char(o.completed_at ${tz}, 'YYYY-MM-DD') as day, sum(o.total)::bigint as sales, coalesce(sum(o.quantity) filter (where o.kind = 'stars'), 0)::int as stars,
-        count(*) filter (where o.kind = 'gift')::int as gifts, count(*)::int as orders, round(sum(${cost}))::bigint as cost, count(*) filter (where d.state is distinct from 'done' or d.cost is null)::int as guessed
+        count(*) filter (where o.kind = 'gift')::int as gifts, count(*)::int as orders, round(sum(${cost}))::bigint as cost, count(*) filter (where o.kind <> 'premium' and (d.state is distinct from 'done' or d.cost is null))::int as guessed
       from starnex.orders o left join starnex.deliveries d on d.order_id = o.id where ${sold} and o.completed_at >= $1 and o.completed_at < $2 group by 1`, [...range, price ?? 0]);
     const given = await q<{ day: string; amount: number }>(`select to_char(created_at ${tz}, 'YYYY-MM-DD') as day, sum(amount)::bigint as amount from starnex.ledger
       where type in ('cashback','weekly_bonus','promo','referral') and created_at >= $1 and created_at < $2 group by 1`, range);
@@ -92,7 +92,7 @@ export async function getStats(from: string, to: string) {
     const wallet = await q<{ day: string; ton: number; stars: number }>(`select to_char(day, 'YYYY-MM-DD') as day, ton::float8 as ton, stars from starnex.wallet_days where day between $1::date and $2::date order by day desc`, [from, to]);
     const happenings = days > 1 ? [] : await q<Happening>(`select h.at, h.type, h.text, h.amount, coalesce('@' || u.username, u.first_name, u.id::text) as who from (
         select paid_at as at, 'topup' as type, 'Balans to‘ldirildi' as text, payment_amount as amount, user_id from starnex.orders where method = 'card' and paid_at >= $1 and paid_at < $2
-        union all select completed_at, 'sold', (case when kind = 'gift' then coalesce(gift_label, 'Sovg‘a') else quantity || ' ⭐' end) || ' → @' || recipient, total, user_id from starnex.orders o where ${sold} and completed_at >= $1 and completed_at < $2
+        union all select completed_at, 'sold', (case when kind = 'stars' then quantity || ' ⭐' else coalesce(gift_label, 'Sovg‘a') end) || ' → @' || recipient, total, user_id from starnex.orders o where ${sold} and completed_at >= $1 and completed_at < $2
         union all select created_at, 'refund', 'Puli balansga qaytarildi', amount, user_id from starnex.ledger where type = 'refund' and created_at >= $1 and created_at < $2
         union all select rejected_at, 'rejected', 'To‘lov rad etildi', payment_amount, user_id from starnex.orders where rejected_at >= $1 and rejected_at < $2
         union all select d.updated_at, 'problem', coalesce(nullif(d.error, 'off'), 'Avtomatik yuborish o‘chiq edi'), o.total, o.user_id from starnex.deliveries d join starnex.orders o on o.id = d.order_id
