@@ -3,14 +3,16 @@ import { channelToJoin } from '@/lib/server/channel';
 import { missingSettings, type AppConfig } from '@/lib/server/config';
 import { prepareDelivery } from '@/lib/server/delivery';
 import { refreshGifts } from '@/lib/server/gift-list';
-import { readJson } from '@/lib/server/guard';
+import { allow, readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
-import { hideRent, linkTelegram, missingRentSettings, rentOffers } from '@/lib/server/rent';
+import { longestRent, rentPrice } from '@/app/rent';
+import { DeliveryError } from '@/lib/server/delivery-error';
+import { findRent, hideRent, linkTelegram, missingRentSettings, rentPayment, rentTerms } from '@/lib/server/rent';
 import { findRecipient, premiumCosts } from '@/lib/server/recipient';
 import type { TelegramWebAppUser } from '@/lib/server/telegram-auth';
-import { tonPrice } from '@/lib/server/ton';
+import { tonPrice, walletState } from '@/lib/server/ton';
 import { createOrder, getShopConfig, madeBefore, UserError } from '@/lib/server/store';
-import { announcePaidOrder, ensureTelegramWebhook } from '@/lib/server/telegram';
+import { announceLowWallet, announcePaidOrder, ensureTelegramWebhook } from '@/lib/server/telegram';
 
 /** Kept with the order, so that the profit is known also when the admin delivers it by hand. */
 const premiumCost = (months: number, tonRate: number) => Promise.all([premiumCosts(), tonPrice(tonRate)]).then(([ton, rate]) => Math.ceil(ton[months] * rate)).catch(() => null);
@@ -18,12 +20,27 @@ const premiumCost = (months: number, tonRate: number) => Promise.all([premiumCos
 /** Checks what a buyer wants to rent. The money is taken only after this, so the gift has to be there and the profile linked. */
 async function rental(user: TelegramWebAppUser, { nft, days, unitPrice }: { nft: string; days: number; unitPrice: number }, config: AppConfig) {
   if (config.rentOn < (config.adminIds.includes(user.id) ? 1 : 2) || missingRentSettings().length) throw new UserError('NFT ijara hozir sotuvda yo‘q');
-  const offer = await rentOffers(config).then(offers => offers.find(({ id }) => id === nft), () => { throw new UserError('Hozir ijara olib bo‘lmayapti. Birozdan keyin urinib ko‘ring.', 503); });
-  const now = offer?.terms.find(term => term.days === days)?.price;
-  if (!offer || !now) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+  const busy = () => { throw new UserError('Hozir ijara olib bo‘lmayapti. Birozdan keyin urinib ko‘ring.', 503); };
+  const [offer, terms] = await Promise.all([findRent(nft), rentTerms(config)]).catch(busy);
+  if (!offer) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+  if (days < offer.from || days > longestRent(offer, terms)) throw new UserError('Bu NFT’ni buncha kunga olib bo‘lmaydi. Kunini o‘zgartiring.');
+  const now = rentPrice(offer.perDay, days, terms);
   // The rate of TON moves every minute: within 3% the buyer pays what they saw, or less when it has become cheaper.
   if (unitPrice < now * 0.97) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
   if (!(await linkTelegram(user, true)).ready) throw new UserError('Avval Telegram’ni ulang');
+  // Asked before the buyer's money is touched: whether the gift is still there, and whether the shop's wallet can pay for it.
+  const payment = await rentPayment(nft, offer.perDay, days).catch(error => {
+    if (!(error instanceof DeliveryError)) throw error;
+    console.warn('Rental refused before paying:', error.message);
+    if (error.retry) return busy();
+    hideRent(nft);
+    throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+  });
+  const wallet = await walletState().catch(() => null); // Without an answer the delivery finds out, and gives the money back if it has to.
+  if (wallet && wallet.balance < payment.amount + 50_000_000n) {
+    if (allow('rent-wallet', 1)) void announceLowWallet(Number(wallet.balance) / 1e9, wallet.address);
+    throw new UserError('Do‘kon zaxirasi bu ijaraga hozir yetmaydi. Kamroq kun yoki arzonroq NFT tanlang.');
+  }
   return { kind: 'nft' as const, nft, name: offer.name, days, price: Math.min(unitPrice, now), perDay: offer.perDay, method: 'balance' as const, recipient: user.username ?? '' };
 }
 

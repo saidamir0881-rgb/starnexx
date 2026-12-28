@@ -32,8 +32,8 @@ export const settingLimits = {
   /** Telegram Premium: on sale or not, delivered automatically or not, how many a day at most, and the prices in so'm for 3, 6 and 12 months (0: not sold). */
   premiumOn: [0, 1], autoPremium: [0, 1], dailyPremium: [0, 1000], premium3: [0, 10_000_000], premium6: [0, 10_000_000], premium12: [0, 10_000_000],
   /** NFT rental: 0 off, 1 only admins see it, 2 on sale. In so'm: the network's fee, the share for each day, the least share in percent,
-   *  the rent of a day from which 5 days are enough instead of 10, and the dearest rental that is offered. */
-  rentOn: [0, 2], rentFee: [0, 100_000], rentDaily: [0, 100_000], rentPercent: [0, 500], rentDear: [0, 10_000_000], rentMax: [1000, 10_000_000],
+   *  and the dearest rental that is offered. */
+  rentOn: [0, 2], rentFee: [0, 100_000], rentDaily: [0, 100_000], rentPercent: [0, 500], rentMax: [1000, 100_000_000],
   /** The shop's look: 0 follows the calendar, 1–4 is winter, spring, summer or autumn. */
   season: [0, 4],
   /** Buyers are asked for a rating, and the shop shows what they said. */
@@ -86,8 +86,7 @@ export function getConfig() {
     rentFee: 1_000,
     rentDaily: 100,
     rentPercent: 15,
-    rentDear: 5_000,
-    rentMax: 300_000,
+    rentMax: 3_000_000,
     season: 0,
     reviewsOn: 1,
     premiumOn: 0,

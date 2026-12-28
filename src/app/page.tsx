@@ -6,7 +6,7 @@ import { BankCard } from './bank-card';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
 import type { PremiumPlan } from './premium';
-import type { RentItem } from './rent';
+import type { RentItem, RentPage, RentTerms } from './rent';
 import { RentAgain, RentOrder, RentShelf } from './rent-shelf';
 import { Reviews, type ShopReviews } from './reviews';
 import { PremiumArt, PremiumNews, PremiumShelf } from './premium-shelf';
@@ -62,9 +62,9 @@ export default function Home() {
   const [gift, setGift] = useState<Gift | null>(null);
   const [plan, setPlan] = useState<PremiumPlan | null>(null);
   const [shelf, setShelf] = useState<Shelf>('stars');
-  const [rents, setRents] = useState<RentItem[]>([]);
+  const [rents, setRents] = useState<RentPage | null>(null);
   /** `resume`: the shop was reloaded while the buyer confirmed in Telegram. */
-  const [rent, setRent] = useState<{ item: RentItem; resume: boolean } | null>(null);
+  const [rent, setRent] = useState<{ item: RentItem; terms: RentTerms; resume: boolean } | null>(null);
   const [premiumSeen, setPremiumSeen] = useState(true);
   useEffect(() => { try { setPremiumSeen(localStorage.getItem('premium-seen') === '1'); } catch { /* storage may be blocked */ } }, []);
   const [username, setUsername] = useState('');
@@ -135,17 +135,19 @@ export default function Home() {
     return () => document.removeEventListener('visibilitychange', look);
   }, [refresh, loadConfig]);
 
-  const loadRents = useCallback(() => api<{ items: RentItem[] }>('/api/rent').then(({ items }) => { setRents(items); return items; }).catch(() => []), []);
+  /** `id`: a gift whose present price is wanted too. */
+  const loadRents = useCallback((id?: string | null) => api<RentPage & { one?: RentItem | null }>(`/api/rent${id ? `?id=${encodeURIComponent(id)}` : ''}`).then(page => {
+    setRents(page);
+    const { one, terms } = page;
+    if (one && terms) setRent(now => now?.item.id === one.id ? { ...now, item: one, terms } : now);
+    return page;
+  }).catch(() => null), []);
   const known = identity !== null;
   useEffect(() => {
     if (!known) return;
-    void loadRents().then(items => {
-      try {
-        const left = sessionStorage.getItem('renting'); sessionStorage.removeItem('renting');
-        const item = items.find(({ id }) => id === left);
-        if (item) { setShelf('rent'); setRent({ item, resume: true }); setModal('rent'); }
-      } catch { /* storage may be blocked */ }
-    });
+    let left: string | null = null;
+    try { left = sessionStorage.getItem('renting'); sessionStorage.removeItem('renting'); } catch { /* storage may be blocked */ }
+    void loadRents(left).then(page => { if (page?.one && page.terms) { setShelf('rent'); setRent({ item: page.one, terms: page.terms, resume: true }); setModal('rent'); } });
   }, [known, loadRents]);
 
   useEffect(() => { window.scrollTo(0, 0); }, [tab]);
@@ -193,7 +195,7 @@ export default function Home() {
   const orders = account?.orders ?? [];
   const gifts = config?.gifts ?? [];
   const plans = config?.premium ?? [];
-  const shelves: Shelf[] = ['stars', ...(plans.length ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : []), ...(rents.length ? ['rent' as const] : [])];
+  const shelves: Shelf[] = ['stars', ...(plans.length ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : []), ...(rents?.open ? ['rent' as const] : [])];
   const shown = shelves.includes(shelf) ? shelf : 'stars';
   const openShelf = (next: Shelf) => {
     window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
@@ -236,10 +238,10 @@ export default function Home() {
     else setTopup(String(amount ?? 10000));
     setModal(next);
   };
-  const startRent = (item: RentItem) => {
+  const startRent = (item: RentItem, terms: RentTerms) => {
     if (!ready) return flash(authError || 'Yuklanmoqda, biroz kuting.');
     if (config?.closed && !account?.isAdmin) return flash(config.closed);
-    setRent({ item, resume: false }); setModal('rent');
+    setRent({ item, terms, resume: false }); setModal('rent');
   };
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -251,7 +253,7 @@ export default function Home() {
   const submit = (body: object) => run(async () => {
     const key = JSON.stringify(body);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID?.() };
-    const { order } = await api<{ order: Order }>('/api/orders', { ...body, requestId: attempt.current.id }).catch(error => { void loadConfig(); void refresh(); void loadRents(); throw error; });
+    const { order } = await api<{ order: Order }>('/api/orders', { ...body, requestId: attempt.current.id }).catch(error => { void loadConfig(); void refresh(); if ('nft' in body) void loadRents(String(body.nft)); throw error; });
     attempt.current = null;
     setAccount(current => current && { ...current, orders: [order, ...current.orders.filter(other => other.id !== order.id)] });
     setPayOrderId(order.id); setModal('pay');
@@ -327,7 +329,7 @@ export default function Home() {
       {plans.length > 0 && !premiumSeen && <PremiumNews onOpen={() => openShelf('premium')}/>}
       {shelves.length > 1 && <ShelfSwitch shelf={shown} shelves={shelves} fresh={!premiumSeen} onChange={openShelf}/>}
       {!config && <div className="shelf-grid" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>}
-      {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' ? <RentShelf items={rents} onPick={startRent}/> : shown === 'gifts' ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
+      {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' && rents ? <RentShelf first={rents} onPick={startRent}/> : shown === 'gifts' ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
       {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
       {config?.reviews && <Reviews reviews={config.reviews}/>}
@@ -368,7 +370,7 @@ export default function Home() {
         {short > 0 ? <><div className="service-note warning"><Wallet size={17}/><span>Balansingizda {money(short)} yetmaydi. Avval balansni to‘ldiring, keyin xarid qilasiz.</span></div><button className="primary-button shine" onClick={() => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))}><Plus size={18}/> Balansni to‘ldirish</button></>
         : <button className="primary-button shine" disabled={busy || (!gift && !plan && !quantityOk(quantity)) || !checked || checked.status === 'missing' || (plan !== null && checked.status !== 'found')} onClick={() => submit(plan ? { kind: 'premium', months: plan.months, method: 'balance', recipient: username, unitPrice: plan.price } : gift ? { kind: 'gift', gift: gift.id, method: 'balance', recipient: username, unitPrice: total } : { kind: 'stars', method: 'balance', recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : username ? 'Balansdan to‘lash' : 'Avval username kiriting'} <ArrowRight size={18}/></button>}
         {!gift && !plan && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
-      {modal === 'rent' && rent && <RentOrder key={rent.item.id} item={rent.item} balance={balance} busy={busy} resume={rent.resume} openLink={openConfirm} flash={flash}
+      {modal === 'rent' && rent && <RentOrder key={rent.item.id} item={rent.item} terms={rent.terms} balance={balance} busy={busy} resume={rent.resume} openLink={openConfirm} flash={flash}
         onTopup={short => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))} onPay={(days, price) => submit({ kind: 'nft', nft: rent.item.id, days, method: 'balance', unitPrice: price })}/>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so‘m)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so‘m</span></div><div className="form-hint">10 000 dan 10 000 000 so‘mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
       {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi, balansingizga esa <b>{money(payOrder.total)}</b> tushadi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><BankCard number={account?.card ?? ''} name={account?.cardName ?? ''} onCopy={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}/>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>{payOrder.checkAt ? 'Chekingiz adminda, tekshirilyapti. Natija bot orqali keladi.' : 'To‘lov chekini botga yuboring: admin tekshirib, tasdiqlaydi.'}</span></div>}</div>{payOrder.claimedAt && !payOrder.checkAt && <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Chekni botga yuborish <ArrowRight size={18}/></button>}{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘ladim <Check size={18}/></button></div>}</>

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { runDeliveries } from '@/lib/server/delivery';
 import { limitUser, readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
-import { linkTelegram, missingRentSettings, rentOffers } from '@/lib/server/rent';
+import { findRent, linkTelegram, missingRentSettings, rentPage } from '@/lib/server/rent';
 import { getShopConfig, showRentalAgain, UserError } from '@/lib/server/store';
 import { sendRentLink } from '@/lib/server/telegram';
 
@@ -17,10 +17,15 @@ async function openFor(userId: number) {
 export function GET(request: Request) {
   return respond(async () => {
     const user = requireUser(request), shop = await openFor(user.id);
-    if (!shop) return { items: [] };
+    const closed = { open: false, loading: false, items: [], total: 0, terms: null, kinds: [], models: [], backdrops: [] };
+    if (!shop) return closed;
+    limitUser(user.id, 120, 'rent-list');
+    const params = new URL(request.url).searchParams, word = (name: string) => (params.get(name) ?? '').slice(0, 60), page = Number(params.get('page'));
     // Without the market the rest of the shop goes on as usual.
-    const offers = await rentOffers(shop).catch(error => { console.error('Could not read the rentals:', error instanceof Error ? error.message : error); return []; });
-    return { items: offers.map(({ id, name, picture, terms }) => ({ id, name, picture, terms })) };
+    const answer = await rentPage(shop, { kind: word('kind'), model: word('model'), backdrop: word('backdrop'), band: word('band'), sort: word('sort'), search: word('q'), page: Number.isInteger(page) && page > 0 ? page : 0 })
+      .catch(error => { console.error('Could not read the rentals:', error instanceof Error ? error.message : error); return closed; });
+    const wanted = params.get('id')?.slice(0, 80); // The gift a buyer was looking at before going to Telegram.
+    return wanted ? { ...answer, one: await findRent(wanted) } : answer;
   });
 }
 

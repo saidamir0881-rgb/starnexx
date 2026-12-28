@@ -11,7 +11,7 @@ const FRAGMENT_WALLET = Address.parse('0:852443f8599fe6a5da34fe43049ac4e0beb3071
 export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, second: 0, secondDown: false, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, /** Who has Telegram Premium. */ premium: new Set(['crown']), transactions: [], invoices: new Map(), used: new Set(),
   /** The account that gives gifts. `trouble`: lose-reply (paid, but answers an error), down (never arrives), expired (paid, answer lost, then the form is gone), vanish (lost without a trace). */
   account: { balance: 0, username: 'giftshop', given: [], forms: new Map(), trouble: null, refuse: null, arrives: true } };
-/** The rental market. `trouble`: gone (somebody else has it), greedy (asks too much), silent (paid, but it never shows up). `refuse`: what display answers, [status, text]. */
+/** The rental market. `trouble`: gone (somebody else has it), late (the same, after `until` answers), greedy (asks too much), silent (paid, but it never shows up). `refuse`: what display answers, [status, text]. */
 export const market = { items: [], links: new Map(), rented: [], shown: [], pays: 0, trouble: null, refuse: null, token: 'market-token' };
 const giftPrices = { '5170145012310081615': 15, '5168103777563050263': 25, '5868290979907241513': 50, '5168043875654172773': 100 };
 const tonFor = quantity => BigInt(quantity) * 20_000_000n; // 0.02 TON per Star
@@ -98,7 +98,11 @@ function fragment(url, form, request, response) {
 function rentals(request, path, query, body) {
   if (request.headers.authorization !== market.token) return [401, { detail: 'Authorization header is required' }];
   const id = body?.customer_id ?? query.get('customer_id'), link = market.links.get(id), nft = decodeURIComponent(path.split('/').at(-3) ?? '');
-  if (path === 'v1/rent/gifts/') return [200, { items: market.items.filter(item => item.collection === query.get('collection_address')) }];
+  if (path === 'v1/collections/gifts/') return [200, [...new Set(market.items.map(item => item.collection))].map(address => ({ name: 'x', address, extra_data: {} }))];
+  if (path === 'v1/rent/gifts/') { // Pages of a hundred, the cheapest first.
+    const all = market.items.filter(item => item.collection === query.get('collection_address')).sort((a, b) => a.price_per_day - b.price_per_day), from = Number(query.get('cursor') ?? 0), limit = Math.min(100, Number(query.get('limit') ?? 10));
+    return [200, { items: all.slice(from, from + limit), cursor: from + limit < all.length ? String(from + limit) : null }];
+  }
   if (path === 'v1/rent/my-rented/') return [200, { items: market.rented }];
   if (path === 'v1/rent/tg/connect/') { if (link?.telegram) return [200, { status: 'ready', telegram: link.telegram }]; market.links.set(id, { telegram: null }); return [200, { status: 'waiting', link: `https://t.me/oauth?token=${id}` }]; }
   if (path === 'v1/rent/tg/status/') return link ? [200, link.telegram ? { status: 'confirmed', telegram: link.telegram } : { status: 'waiting', link: `https://t.me/oauth?token=${id}` }] : [400, { detail: 'Confirmation timed out. Connect again.' }];
@@ -107,7 +111,7 @@ function rentals(request, path, query, body) {
   if (path.endsWith('/pay/')) {
     market.pays += 1;
     const item = market.items.find(item => item.nft_address === nft);
-    if (!item || market.trouble === 'gone' || body.price_per_day !== item.price_per_day) return [400, { detail: 'NFT is not available for rent' }];
+    if (!item || market.trouble === 'gone' || (market.trouble === 'late' && market.pays > market.until) || body.price_per_day !== item.price_per_day) return [400, { detail: 'NFT is not available for rent' }];
     const invoice = { id: `rent${world.invoices.size}`, nft, duration: body.duration, amount: BigInt(item.price_per_day) * BigInt(body.duration / 86400) + (market.trouble === 'greedy' ? 5_000_000_000n : 100_000_000n) };
     invoice.payload = beginCell().storeUint(7, 32).storeStringTail(invoice.id).endCell(); world.invoices.set(invoice.id, invoice);
     return [200, { transaction: { validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: FRAGMENT_WALLET.toString(), amount: String(invoice.amount), payload: invoice.payload.toBoc().toString('base64'), stateInit: null }] } }];

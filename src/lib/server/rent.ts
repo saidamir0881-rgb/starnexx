@@ -1,4 +1,4 @@
-import { rentDays, type RentItem, type RentLink, type RentTerm } from '@/app/rent';
+import { rentBands, rentPrice, type RentItem, type RentLink, type RentPage, type RentTerms } from '@/app/rent';
 import type { AppConfig } from './config';
 import { DeliveryError } from './delivery-error';
 import { UserError } from './store';
@@ -28,8 +28,8 @@ async function ask<T>(path: string, body?: unknown, seconds = 20): Promise<T> {
   return data as T;
 }
 
-/** The kinds of gifts that are rented most, in that order (Marketapp's own figures, December 2026). The shop shows the cheapest one of each. */
-const collections = `EQBG-g6ahkAUGWpefWbx-D_9sQ8oWbvy6puuq78U2c4NUDFS EQAHWCcCPemUaTE5FCrsMkD07LdYIlitIJqi-IYNHldKEhCH EQATuUGdvrjLvTWE5ppVFOVCqU2dlCLUnKTsu0n1JYm9la10 EQD9ikZq6xPgKjzmdBG0G0S80RvUJjbwgHrPZXDKc_wsE84w
+/** The kinds of gifts that are rented most, in that order (Marketapp's own figures, December 2026). They come first; the market names all the others. */
+const popular = `EQBG-g6ahkAUGWpefWbx-D_9sQ8oWbvy6puuq78U2c4NUDFS EQAHWCcCPemUaTE5FCrsMkD07LdYIlitIJqi-IYNHldKEhCH EQATuUGdvrjLvTWE5ppVFOVCqU2dlCLUnKTsu0n1JYm9la10 EQD9ikZq6xPgKjzmdBG0G0S80RvUJjbwgHrPZXDKc_wsE84w
 EQBI07PXew94YQz7GwN72nPNGF6htSTOJkuU4Kx_bjTZv32U EQAoJw7BpOcBD3y9voMuEQ-qhS3K4gtM-6EePLxkzk8iSifX EQA72Uevr_MHvzYwSCHJUK-uC6kd-w8kbxzhJ49WIiG-o6CD EQACcQpR2fmdeENWdE2YGQWHVxSTyA8Zq4_k7rk_IaxCRXNe
 EQAl7z15dToc3k4Znk77i9laWPU3HvNXkwhn76fgHcUi9YSa EQA4i58iuS9DUYRtUZ97sZo5mnkbiYUBpWXQOe3dEUCcP1W8 EQAZjuUJmbP-V4Ryowjexh7bIcdNrrojr0WKSpdggB0zbst5 EQCNsmpHqRSY_Dxnyh6P0MMO7zcABf8sVvG0wr245pBzO3B3
 EQC1gud6QO8NdJjVrqr7qFBMO0oQsktkvzhmIRoMKo8vxiyL EQCE80Aln8YfldnQLwWMvOfloLGgmPY0eGDJz9ufG3gRui3D EQDIReleOkTxCD4g_XEm8xj0LYNg6-zMsTGAAwCA-vEbkGBu EQBEngWldzev9oqzctu59Go9afX8HF8HksZ9pJ7x1bRJXsc7
@@ -38,65 +38,122 @@ EQDsiZuliQn_FTUeyCVaVhojljY7LmimdUtJK1SntGTzff5z EQAIwEMO6wB8Iby8Va0EQGPkDWcVc6u
 EQCg0hbGPZjRBdcrE4yyPfMkdpZsYlVzlWQffqgT0r-r_4ya EQAXHW9KVYYgDmLaUNcgzNPZ4WKGek97-ldsd0fPUHg4K7SU EQCWh1lPltyTwCWxCXm4umL5tPZoXR8kTIcT-pd0JqoadLHo EQDCPq7QSUvCmq7kBhmDulxVdeFHKFc1wT9MQxnesanl1Hql
 EQDc08YxzZWtlKAohSybNc3kXAkAPPtHch-jY_E6KMQ3b1mn EQBUvskEvmWdp_V6HX-2Tyfp4mFSzMzdg9TaUz6zKVz6Ov3f EQA_kx2WOydXWzYUYO1DP80aHl4yhlLGYhxjPAtRPNjMgfYM`.split(/\s+/);
 
-type Listing = { nft_address: string; nft_name: string; min_duration: number; max_duration: number; price_per_day: string; is_sellable_during_rent?: boolean };
-export type RentOffer = RentItem & { /** Nanotons for a day. */ perDay: number };
+type Listing = { nft_address: string; nft_name: string; attributes?: { trait_type: string; value: unknown }[]; min_duration: number; max_duration: number; price_per_day: string; listed_at?: number | null; is_sellable_during_rent?: boolean };
+type Kept = RentItem & { kind: string; /** When it was put up for rent. */ since: number };
 const DAY = 86_400;
 
-/** What the buyer pays: the rent itself, the network's fee, and the shop's share, which grows with the days or with the price. */
-export function rentPrice(perDay: number, days: number, rate: number, shop: AppConfig) {
-  const rent = perDay / 1e9 * rate * days;
-  return Math.ceil((rent + shop.rentFee + Math.max(shop.rentDaily * days, rent * shop.rentPercent / 100)) / 100) * 100;
+const FEE_TON = 0.066; // What a rental costs in fees (0.055 TON in December 2026) and a fifth more.
+export async function rentTerms(shop: AppConfig): Promise<RentTerms> {
+  const rate = await tonPrice(shop.tonRate);
+  return { rate, fee: Math.max(shop.rentFee, Math.ceil(FEE_TON * rate)), daily: shop.rentDaily, percent: shop.rentPercent, cashback: shop.cashbackPercent, max: shop.rentMax };
 }
-/** Dear gifts may be taken for fewer days. */
-const shortest = (perDay: number, rate: number, shop: AppConfig) => perDay / 1e9 * rate > shop.rentDear ? 5 : 10;
 
-const pictureOf = (name: string) => {
-  const [, title, number] = name.match(/^(.+?)\s*#(\d+)$/) ?? [];
-  return title ? `https://nft.fragment.com/gift/${title.toLowerCase().replace(/[^a-z0-9]/g, '')}-${number}.medium.jpg` : '';
-};
-
-function offerOf(listing: Listing, rate: number, shop: AppConfig): RentOffer | null {
-  const perDay = Number(listing.price_per_day), name = String(listing.nft_name).slice(0, 60), picture = pictureOf(name);
+function keep(listing: Listing): Kept | null {
+  const perDay = Number(listing.price_per_day), name = String(listing.nft_name).slice(0, 60), [, kind, number] = name.match(/^(.+?)\s*#(\d+)$/) ?? [];
+  const from = Math.max(1, Math.ceil(listing.min_duration / DAY)), to = Math.floor(listing.max_duration / DAY);
   // A gift that may be sold while it is rented could vanish from the buyer's profile early.
-  if (listing.is_sellable_during_rent || !Number.isSafeInteger(perDay) || perDay <= 0 || !picture) return null;
-  const terms: RentTerm[] = rentDays.filter(days => days >= shortest(perDay, rate, shop) && days * DAY >= listing.min_duration && days * DAY <= listing.max_duration)
-    .map(days => ({ days, price: rentPrice(perDay, days, rate, shop) })).filter(term => term.price <= shop.rentMax);
-  return terms.length ? { id: listing.nft_address, name, picture, perDay, terms } : null;
+  if (listing.is_sellable_during_rent || !kind || !Number.isSafeInteger(perDay) || perDay <= 0 || !(to >= from)) return null;
+  const trait = (type: string) => String(listing.attributes?.find(item => item.trait_type === type)?.value ?? '').slice(0, 40);
+  return { id: listing.nft_address, name, kind, picture: `https://nft.fragment.com/gift/${kind.toLowerCase().replace(/[^a-z0-9]/g, '')}-${number}.medium.jpg`, perDay, from, to, since: (listing.listed_at ?? 0) * 1000, model: trait('Model'), backdrop: trait('Backdrop') };
 }
 
-type Shelf = { listings: Listing[][]; at: number };
-const shared = globalThis as typeof globalThis & { starnexRents?: Shelf; starnexRentLoad?: Promise<Shelf>; starnexRented?: Map<string, number> };
-/** Gifts that have just been taken here, until the market's list no longer has them. */
-const taken = shared.starnexRented ??= new Map();
+type Shelf = { kinds: Map<string, Kept[]>; order: string[]; /** When the last full reading ended; 0 while the first is on its way. */ at: number; /** Kinds that somebody looked into: read further than the cheapest hundred. */ deep: Map<string, number> };
+const shared = globalThis as typeof globalThis & { starnexRents?: Shelf; starnexRentLoad?: Promise<void>; starnexRented?: Map<string, number>; starnexRentDeep?: Map<string, Promise<void>> };
+const shelf: Shelf = shared.starnexRents ??= { kinds: new Map(), order: popular, at: 0, deep: new Map() };
+/** Gifts that have just been taken here, or that the market refused, until its list no longer has them. */
+const taken: Map<string, number> = shared.starnexRented ??= new Map();
 export const hideRent = (id: string) => { if (taken.size > 1000) taken.clear(); taken.set(id, Date.now()); };
 
-const fresh = Number(process.env.RENT_CHECK_MS) || 10 * 60_000;
-async function load(): Promise<Shelf> {
-  const listings: Listing[][] = [], waiting = collections.map((address, i) => ({ address, i }));
-  let refused: unknown, answers = 0;
+const fresh = Number(process.env.RENT_CHECK_MS) || 15 * 60_000, pause = Math.min(fresh, 2500);
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+async function readPage(address: string, cursor?: string | null) {
+  const query = new URLSearchParams({ collection_address: address, sort_by: 'price_per_day', limit: '100', ...(cursor ? { cursor } : {}) });
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await ask<{ items: Listing[]; cursor: string | null }>(`/v1/rent/gifts/?${query}`); }
+    catch (error) { if (!(error instanceof MarketError) || !error.passing || attempt === 3) throw error; await wait(pause * attempt); }
+  }
+}
+const sift = (items: Listing[]) => items.flatMap(item => keep(item) ?? []);
+
+/** Reads the cheapest hundred of every kind. What does not answer keeps its last list. */
+async function load() {
+  const all = await ask<{ address: string }[]>('/v1/collections/gifts/').then(rows => rows.map(({ address }) => address).filter(address => typeof address === 'string'), () => []);
+  // The same address may be written in two ways; the market's own way is asked for.
+  const first = popular.map(address => all.find(other => sameAddress(other, address)) ?? address);
+  shelf.order = [...first, ...all.filter(address => !first.includes(address))];
+  const queue = [...shelf.order];
+  let answers = 0, refused: unknown;
   await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let next = waiting.shift(); next; next = waiting.shift()) {
-      const query = new URLSearchParams({ collection_address: next.address, sort_by: 'price_per_day', limit: '50' });
-      try { listings[next.i] = (await ask<{ items: Listing[] }>(`/v1/rent/gifts/?${query}`)).items; answers += 1; }
-      catch (error) { refused = error; if (error instanceof MarketError && [401, 403].includes(error.status)) return; }
+    for (let address = queue.shift(); address; address = queue.shift()) {
+      if (Date.now() - (shelf.deep.get(address) ?? 0) < fresh) { answers += 1; continue; }
+      try { shelf.kinds.set(address, sift((await readPage(address)).items)); shelf.deep.delete(address); answers += 1; }
+      catch (error) { refused = error; if (error instanceof MarketError && [401, 403].includes(error.status)) queue.length = 0; }
     }
   }));
   if (!answers) throw refused;
-  return { listings, at: Date.now() };
+  shelf.at = Date.now();
 }
-async function shelf(): Promise<Shelf> {
-  const known = shared.starnexRents;
-  if (known && Date.now() - known.at < fresh) return known;
-  const loading = shared.starnexRentLoad ??= load().then(found => shared.starnexRents = found).finally(() => { shared.starnexRentLoad = undefined; });
-  // An old list is shown while a new one is on its way: a gift that is gone is refused before any money moves.
-  if (known && Date.now() - known.at < 6 * fresh) { loading.catch(() => {}); return known; }
-  return loading;
+/** Makes sure there is something to show. Later readings go on behind the customer's back: a gift that is gone is refused before any money moves. */
+async function ready() {
+  if (Date.now() - shelf.at < fresh) return;
+  const loading = shared.starnexRentLoad ??= load().finally(() => { shared.starnexRentLoad = undefined; });
+  if (Date.now() - shelf.at < 6 * fresh) return void loading.catch(() => {});
+  if (!shelf.at) return void await Promise.race([loading, wait(6000)]); // The first customer sees what has been read so far.
+  await loading;
+}
+/** Up to a thousand of one kind, for whoever looks into it. */
+async function deepen(address: string) {
+  if (Date.now() - (shelf.deep.get(address) ?? 0) < fresh || (shelf.kinds.get(address)?.length ?? 0) < 60) return;
+  const running: Map<string, Promise<void>> = shared.starnexRentDeep ??= new Map();
+  const work = running.get(address) ?? (async () => {
+    const found: Kept[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 10; page += 1) {
+      const answer: { items: Listing[]; cursor: string | null } = await readPage(address, cursor);
+      found.push(...sift(answer.items)); cursor = answer.cursor;
+      if (!cursor || !answer.items.length) break;
+    }
+    shelf.kinds.set(address, [...new Map(found.map(item => [item.id, item])).values()]); shelf.deep.set(address, Date.now());
+  })().finally(() => running.delete(address));
+  running.set(address, work);
+  await Promise.race([work.catch(() => {}), wait(8000)]);
+}
+/** Fragment lets a gift move between profiles only a few times a day. One that was put up for rent less than a day ago may have used
+ *  them up and would reach the buyer's profile a day late, so it waits. */
+const present = (address: string) => (shelf.kinds.get(address) ?? []).filter(item => (taken.get(item.id) ?? 0) < Date.now() - 6 * fresh && item.since < Date.now() - DAY * 1000);
+
+export type RentFilter = { kind: string; model: string; backdrop: string; band: string; sort: string; search: string; page: number };
+const PAGE = 30;
+const names = (items: Kept[], of: 'model' | 'backdrop') => [...new Set(items.map(item => item[of]).filter(Boolean))].sort();
+const bare = ({ id, name, picture, perDay, from, to, model, backdrop }: Kept): RentItem => ({ id, name, picture, perDay, from, to, model, backdrop });
+
+/** One page of the gifts that fit the filter, each at the price of its shortest rental. */
+export async function rentPage(shop: AppConfig, filter: RentFilter): Promise<RentPage> {
+  const [terms] = await Promise.all([rentTerms(shop), ready()]);
+  const chosen = filter.kind && shelf.order.find(address => shelf.kinds.get(address)?.[0]?.kind === filter.kind);
+  if (chosen) await deepen(chosen);
+  const [, , low, high] = rentBands.find(([name]) => name === filter.band) ?? rentBands[0], search = filter.search.trim().toLowerCase().replace(/^#/, '');
+  const priced = shelf.order.map((address, place) => present(address).map(item => ({ item, place, price: rentPrice(item.perDay, item.from, terms) }))
+    .filter(({ price }) => price <= terms.max).sort((a, b) => a.price - b.price || a.item.perDay - b.item.perDay));
+  const inKind = filter.kind ? priced.flat().filter(({ item }) => item.kind === filter.kind) : priced.flat();
+  // Each kind's cheapest first, then each kind's second: the shelf begins with a bit of everything.
+  const ranked = priced.flatMap(list => list.map((entry, rank) => ({ ...entry, rank })));
+  const found = ranked.filter(({ item, price }) => (!filter.kind || item.kind === filter.kind) && (!filter.model || item.model === filter.model) && (!filter.backdrop || item.backdrop === filter.backdrop)
+    && price >= low && price <= high && (!search || item.name.toLowerCase().includes(search)));
+  found.sort(filter.sort === 'cheap' ? (a, b) => a.price - b.price || a.place - b.place : filter.sort === 'dear' ? (a, b) => b.price - a.price || a.place - b.place : (a, b) => a.rank - b.rank || a.place - b.place);
+  const loading = !shelf.at;
+  return {
+    open: loading || priced.some(list => list.length), loading, terms, total: found.length, items: found.slice(filter.page * PAGE, (filter.page + 1) * PAGE).map(({ item }) => bare(item)),
+    kinds: filter.page ? [] : priced.filter(list => list.length).map(list => ({ name: list[0].item.kind, count: list.length })),
+    models: filter.page || !filter.kind ? [] : names(inKind.map(({ item }) => item), 'model'), backdrops: filter.page ? [] : names(inKind.map(({ item }) => item), 'backdrop'),
+  };
 }
 
-/** The cheapest gift of each kind, the best known kinds first. */
-export async function rentOffers(shop: AppConfig): Promise<RentOffer[]> {
-  const [{ listings, at }, rate] = await Promise.all([shelf(), tonPrice(shop.tonRate)]);
-  return listings.flatMap(items => items?.filter(item => (taken.get(item.nft_address) ?? 0) < at).flatMap(item => offerOf(item, rate, shop) ?? []).sort((a, b) => a.perDay - b.perDay)[0] ?? []);
+/** A gift by its address, while it is on the shelf. */
+export async function findRent(id: string): Promise<RentItem | null> {
+  await ready();
+  for (const address of shelf.order) { const item = present(address).find(item => item.id === id); if (item) return bare(item); }
+  return null;
 }
 
 type Connection = { status: 'waiting' | 'consumed' | 'refresh' | 'confirmed' | 'ready'; link?: string | null; telegram?: { id?: number | null; username?: string } | null };
@@ -143,7 +200,7 @@ export const showRented = (nft: string, userId: number) => ask<{ displayed: stri
 /** For the admin: whether the token works, what is on offer and what the wallet can pay. */
 export async function testRent(shop: AppConfig) {
   await ask('/v1/rent/my-rented/?limit=1').catch(error => { throw new UserError(error instanceof MarketError && [401, 403].includes(error.status) ? 'MARKETAPP_TOKEN noto‘g‘ri yoki eskirgan' : 'Marketapp javob bermadi. Birozdan keyin urinib ko‘ring.', 503); });
-  const offers = await rentOffers(shop).catch(() => { throw new UserError('Ijaradagi NFT’lar ro‘yxatini olib bo‘lmadi', 503); });
-  const cheapest = [...offers].sort((a, b) => a.terms[0].price - b.terms[0].price)[0];
-  return { count: offers.length, cheapest: cheapest ? { name: cheapest.name, ...cheapest.terms[0] } : null };
+  const { items, total, terms, kinds, loading } = await rentPage(shop, { kind: '', model: '', backdrop: '', band: 'all', sort: 'cheap', search: '', page: 0 }).catch(() => { throw new UserError('Ijaradagi NFT’lar ro‘yxatini olib bo‘lmadi', 503); });
+  const [cheapest] = items;
+  return { count: total, kinds: kinds.length, loading, cheapest: cheapest && terms ? { name: cheapest.name, days: cheapest.from, price: rentPrice(cheapest.perDay, cheapest.from, terms) } : null };
 }

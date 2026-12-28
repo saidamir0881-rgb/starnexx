@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeWorld, market, walletAddress, world, worldEnv } from './fake-fragment.mjs';
+import { longestRent, rentPrice } from '../src/app/rent.ts'; // What the shop itself counts with.
 
 const TOKEN = '1:test', SECRET = 'test-secret', ADMIN = 900, OUTSIDER = 666, PORT = Number(process.env.TEST_PORT || 3111);
 const databaseUrl = process.env.TEST_DATABASE_URL || '';
@@ -935,57 +936,74 @@ const tests = {
     assert.equal(status, 429); assert.equal((await me(97)).status, 200);
   },
   async 'NFT rentals go only to the buyer’s own profile, are paid once, and give the money back when they fail'() {
-    const pepe = 'EQBG-g6ahkAUGWpefWbx-D_9sQ8oWbvy6puuq78U2c4NUDFS', tama = 'EQA_kx2WOydXWzYUYO1DP80aHl4yhlLGYhxjPAtRPNjMgfYM', address = n => `0:${String(n).repeat(64)}`, day = 86400;
-    const item = (n, collection, name, ton, more) => ({ nft_address: address(n), collection, nft_name: name, min_duration: day, max_duration: 90 * day, price_per_day: String(ton * 1e9), is_sellable_during_rent: false, ...more });
+    const pepe = 'EQBG-g6ahkAUGWpefWbx-D_9sQ8oWbvy6puuq78U2c4NUDFS', tama = 'EQA_kx2WOydXWzYUYO1DP80aHl4yhlLGYhxjPAtRPNjMgfYM', address = n => `0:${String(n).repeat(64)}`, fresh = `0:${'f'.repeat(64)}`, many = `0:${'e'.repeat(64)}`, day = 86400;
+    const item = (n, collection, name, ton, more) => ({ nft_address: address(n), collection, nft_name: name, min_duration: day, max_duration: 90 * day, price_per_day: String(Math.round(ton * 1e9)), is_sellable_during_rent: false, ...more });
     const gone = new Set(); // Rented here before, so the market no longer offers them.
-    const stock = () => { market.items = [item(1, pepe, 'Plush Pepe #1719', 2.5), item(2, pepe, 'Plush Pepe #7', 9), item(3, tama, 'Tama Gadget #1', 0.005, { is_sellable_during_rent: true }), item(4, tama, 'Tama Gadget #24612', 0.01, { max_duration: 25 * day }), item(5, tama, 'Tama Gadget #5', 0.02), item(6, tama, 'Tama Gadget #6', 0.03)].filter(({ nft_address }) => !gone.has(nft_address)); };
-    const list = async id => (await call(id, '/api/rent')).items, link = (id, action = 'link') => call(id, '/api/rent', { action });
+    const stock = () => { market.items = [item(1, pepe, 'Plush Pepe #1719', 2.5), item(2, pepe, 'Plush Pepe #7', 9), item(3, tama, 'Tama Gadget #1', 0.005, { is_sellable_during_rent: true }), item(4, tama, 'Tama Gadget #24612', 0.01, { max_duration: 25 * day }), item(5, tama, 'Tama Gadget #5', 0.02), item(6, tama, 'Tama Gadget #6', 0.03, { listed_at: Math.floor(Date.now() / 1000) - 25 * 3600 }), item(7, fresh, 'New Thing #3', 0.05, { attributes: [{ trait_type: 'Model', value: 'Gold' }, { trait_type: 'Backdrop', value: 'Black' }] }),
+      item(9, tama, 'Tama Gadget #9', 0.001, { listed_at: Math.floor(Date.now() / 1000) - 23 * 3600 }), // Too new: it might not reach a profile today.
+      ...Array.from({ length: 250 }, (_, i) => ({ ...item(8, many, `Lol Pop #${i + 1}`, 1 + i / 100), nft_address: `0:${String(i).padStart(64, 'a')}` }))].filter(({ nft_address }) => !gone.has(nft_address)); };
+    const page = (id, query = '') => call(id, `/api/rent?${query}`), names = async query => (await page(ADMIN, query)).items.map(({ name }) => name), list = async id => (await page(id)).items, link = (id, action = 'link') => call(id, '/api/rent', { action });
     const order = (id, n, days, unitPrice, requestId) => call(id, '/api/orders', { kind: 'nft', nft: address(n), days, method: 'balance', unitPrice, requestId });
     const reach = async (id, made, state) => { let found; for (const end = Date.now() + 30_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 150))) { found = (await me(id)).orders.find(o => o.id === made.id); if (found.delivery === state) return found; } assert.fail(`rental is ${found.delivery}, expected ${state}`); };
-    const relist = async () => { stock(); await new Promise(resolve => setTimeout(resolve, 700)); await list(ADMIN); await new Promise(resolve => setTimeout(resolve, 300)); };
+    const relist = async () => { stock(); await new Promise(resolve => setTimeout(resolve, 1900)); await list(ADMIN); await new Promise(resolve => setTimeout(resolve, 400)); };
     Object.assign(world, { network: 'accept', drops: 0, rate: 8000, balance: 500_000_000_000n, secondDown: false, down: false }); stock();
     await setChannel(ADMIN); await shop({ channelRequired: 0, channelPosts: 1, autoDelivery: 0, tonRate: 0, cashbackPercent: 1 });
-    // Hidden from customers at first. The cheapest of each kind; dear ones from 5 days, the rest from 10; nothing above the limit, nothing that may be sold meanwhile.
+    // Hidden from customers at first. Every kind that the market has, also a new one; nothing that may be sold meanwhile.
     assert.deepEqual(await list(120), []);
-    assert.deepEqual((await list(ADMIN)).map(({ name, terms }) => [name, ...terms.map(({ days, price }) => `${days}:${price}`)]), [['Plush Pepe #1719', '5:116000', '10:231000'], ['Tama Gadget #24612', '10:2800', '20:4600']]);
-    assert.equal((await admin({ action: 'test_rent' })).test.cheapest.price, 2800);
+    const { items, terms, total, kinds, open } = await page(ADMIN); assert.equal(open, true); assert.equal(items.length, 30); assert.equal(total, 106); assert.equal(kinds.length, 4);
+    assert.deepEqual(items.slice(0, 5).map(({ name }) => name), ['Plush Pepe #1719', 'Tama Gadget #24612', 'New Thing #3', 'Lol Pop #1', 'Plush Pepe #7']);
+    // From one day to as many as the owner, the shop's limit or the buyer's money allows; the cashback and a dearer TON are in the price.
+    const cost = (n, days) => rentPrice(items[n].perDay, days, terms); assert.deepEqual([cost(1, 1), cost(1, 10), cost(0, 1), cost(0, 5)], [1200, 2900, 24_300, 117_200]);
+    assert.equal(longestRent(items[1], terms), 25); assert.equal(longestRent(items[0], terms), 90); assert.equal(longestRent(items[0], terms, 500_000), 21); assert.equal(longestRent(items[0], terms, 24_000), 0);
+    assert.ok(cost(0, 21) <= 500_000 && cost(0, 22) > 500_000);
+    for (const perDay of [1e6, 1e7, 3e8, 2.5e9, 4e10]) for (const days of [1, 2, 7, 30, 90]) { const price = rentPrice(perDay, days, terms); assert.ok(price * 0.99 >= (perDay / 1e9 * days + 0.066) * 8000 + 100 * days, `${perDay} for ${days} days`); }
+    assert.equal(rentPrice(1e7, 1, { ...terms, rate: 40_000, fee: 2640 }) > 3000, true);
+    // Filters, sorting and the pages, further than the first hundred once somebody looks into a kind.
+    assert.deepEqual((await names('sort=cheap')).slice(0, 3), ['Tama Gadget #24612', 'Tama Gadget #5', 'Tama Gadget #6']); assert.equal((await names('sort=dear'))[0], 'Plush Pepe #7');
+    assert.deepEqual(await names('backdrop=Black'), ['New Thing #3']); assert.deepEqual(await names('q=%2324612'), ['Tama Gadget #24612']); assert.deepEqual(await names('band=a'), ['Tama Gadget #24612', 'New Thing #3', 'Tama Gadget #5', 'Tama Gadget #6']);
+    assert.equal((await page(ADMIN, 'kind=Lol+Pop')).total, 250); assert.equal((await names('kind=Lol+Pop&page=8')).length, 10); assert.deepEqual((await page(ADMIN, 'kind=New+Thing')).models, ['Gold']); assert.deepEqual(await names('kind=New+Thing&model=Red'), []);
+    assert.equal((await page(ADMIN, `id=${encodeURIComponent(address(5))}`)).one.name, 'Tama Gadget #5');
+    { const { cheapest, kinds } = (await admin({ action: 'test_rent' })).test; assert.equal(cheapest.price, 1200); assert.equal(kinds, 4); }
     for (const id of [120, 121, ADMIN]) await me(id);
     await fund(120, 500_000); await fund(121, 500_000); await fund(ADMIN, 10_000);
-    assert.equal((await order(120, 4, 10, 2800)).status, 409);
+    assert.equal((await order(120, 4, 10, 2900)).status, 409);
     // Only the buyer's own account counts.
-    assert.match((await link(ADMIN)).link, /^https:\/\/t\.me\/oauth/); assert.equal((await order(ADMIN, 4, 10, 2800)).status, 409);
+    assert.match((await link(ADMIN)).link, /^https:\/\/t\.me\/oauth/); assert.equal((await order(ADMIN, 4, 10, 2900)).status, 409);
     market.links.get(String(ADMIN)).telegram = { id: 777, username: 'friend' };
     const wrong = await link(ADMIN, 'look'); assert.equal(wrong.status, 403); assert.match(wrong.error, /o‘z profilingizga/); assert.equal(market.links.has(String(ADMIN)), false);
     assert.equal((await link(ADMIN, 'send')).ready, false); assert.ok(await heard(ADMIN, 'NFT profilingizga'));
     market.links.get(String(ADMIN)).telegram = { id: ADMIN, username: '' }; assert.equal((await link(ADMIN, 'look')).ready, true);
     const paid = world.payments.length, posts = () => sent.filter(m => m.body.chat_id === channel.id && m.body.text?.includes('Tama Gadget')).length;
-    const trial = await order(ADMIN, 4, 10, 2800); assert.equal(trial.status, 201); await reach(ADMIN, trial.order, 'done');
+    const trial = await order(ADMIN, 4, 10, 2900); assert.equal(trial.status, 201); await reach(ADMIN, trial.order, 'done');
     assert.equal(world.payments.at(-1).amount, 200_000_000n); assert.deepEqual(market.shown.at(-1), { nft: address(4), to: ADMIN });
     assert.ok(await heard(ADMIN, 'Tama Gadget #24612, 10 kun', 'profilingizga chiqdi', 'gacha turadi')); assert.equal(posts(), 0); // Not a sale yet.
     // On sale for everybody: a lost answer pays nothing twice, and nobody else gets the same gift.
     await shop({ rentOn: 2 }); gone.add(address(4)); await relist();
-    assert.equal((await list(120)).length, 2); await link(120); await link(121); for (const id of [120, 121]) market.links.get(String(id)).telegram = { id };
-    assert.equal((await order(120, 1, 5, 100_000)).status, 409); assert.equal((await order(120, 1, 3, 116_000)).status, 409); assert.equal((await order(120, 2, 5, 999_000)).status, 409);
-    const requestId = crypto.randomUUID(), pepeOrder = await order(120, 1, 5, 116_000, requestId);
-    assert.equal(pepeOrder.status, 201); assert.equal((await order(120, 1, 5, 116_000, requestId)).order.id, pepeOrder.order.id); assert.equal((await order(121, 1, 5, 116_000)).status, 409);
+    assert.equal((await list(120)).length, 30); await link(120); await link(121); for (const id of [120, 121]) market.links.get(String(id)).telegram = { id };
+    assert.equal((await order(120, 1, 5, 100_000)).status, 409); assert.equal((await order(120, 1, 91, 2_999_000)).status, 409); assert.equal((await order(120, 1, 22, 999_000)).status, 409);
+    const requestId = crypto.randomUUID(), pepeOrder = await order(120, 1, 5, 117_200, requestId);
+    assert.equal(pepeOrder.status, 201); assert.equal((await order(120, 1, 5, 117_200, requestId)).order.id, pepeOrder.order.id); assert.equal((await order(121, 1, 5, 117_200)).status, 409);
     const done = await reach(120, pepeOrder.order, 'done'); assert.ok(Math.abs(Date.parse(done.rentEndsAt) - Date.now() - 5 * day * 1000) < 60_000);
-    assert.equal((await me(120)).balance, 500_000 - 116_000 + 1160); assert.equal(world.payments.length, paid + 2);
-    assert.ok(await heard(channel.id, 'Plush Pepe #1719, 5 kun', '116')); assert.equal(sent.some(m => m.body.chat_id === channel.id && m.body.text?.includes('user120')), false);
-    // The market refuses or asks too much, or the wallet is empty: no money leaves and the buyer has theirs back.
-    const before = (await me(121)).balance, failures = [['gone', () => { market.trouble = 'gone'; }], ['greedy', () => { market.trouble = 'greedy'; }], ['empty', () => { market.trouble = null; world.balance = 100_000_000n; }]];
-    for (const [, spoil] of failures) {
-      gone.add(address(1)); await relist(); spoil(); const made = await order(121, 5, 10, 3600); assert.equal(made.status, 201);
-      assert.equal((await reach(121, made.order, 'failed')).status, 'refunded'); assert.equal((await me(121)).balance, before);
+    assert.equal((await me(120)).balance, 500_000 - 117_200 + 1172); assert.equal(world.payments.length, paid + 2);
+    assert.ok(await heard(channel.id, 'Plush Pepe #1719, 5 kun', '117')); assert.equal(sent.some(m => m.body.chat_id === channel.id && m.body.text?.includes('user120')), false);
+    // The gift is gone, the market asks too much or the wallet cannot pay: the buyer hears so before any money is taken.
+    const before = (await me(121)).balance, made = (await me(121)).orders.length;
+    for (const [spoil, words] of [[() => { market.trouble = 'gone'; }, 'olib qo‘yishdi'], [() => { market.trouble = 'greedy'; }, 'olib qo‘yishdi'], [() => { world.balance = 100_000_000n; }, 'zaxirasi']]) {
+      gone.add(address(1)); await relist(); spoil(); const refused = await order(121, 5, 10, 3700); assert.equal(refused.status, 409); assert.ok(refused.error.includes(words), refused.error);
+      assert.equal((await me(121)).orders.length, made); assert.equal((await me(121)).balance, before); market.trouble = null; world.balance = 500_000_000_000n;
     }
-    assert.ok(told(121, 'balansingizga qaytarildi')); assert.equal(world.payments.length, paid + 2); market.trouble = null; world.balance = 500_000_000_000n;
+    // Somebody was faster by a second, after the payment: the money comes back by itself.
+    await relist(); market.trouble = 'late'; market.until = market.pays + 1; const slow = await order(121, 5, 10, 3700); assert.equal(slow.status, 201);
+    assert.equal((await reach(121, slow.order, 'failed')).status, 'refunded'); assert.equal((await me(121)).balance, before);
+    assert.ok(told(121, 'balansingizga qaytarildi')); assert.equal(world.payments.length, paid + 2); market.trouble = null;
     // Rented, but the profile refuses it: shown later without paying again. Nobody else can ask for that.
     await relist(); market.refuse = [400, 'Telegram session expired. Connect Telegram again.'];
-    const late = await order(121, 5, 10, 3600); const stuck = await reach(121, late.order, 'failed'); assert.equal(stuck.status, 'paid'); assert.ok(stuck.rentEndsAt); assert.ok(await heard(121, 'Profilga chiqarish'));
+    const late = await order(121, 5, 10, 3700); const stuck = await reach(121, late.order, 'failed'); assert.equal(stuck.status, 'paid'); assert.ok(stuck.rentEndsAt); assert.ok(await heard(121, 'Profilga chiqarish'));
     market.refuse = null; const again = id => call(id, '/api/rent', { action: 'show', order: late.order.id });
     assert.equal((await again(120)).status, 404); assert.equal((await again(121)).status, 200); await reach(121, late.order, 'done'); assert.equal(world.payments.length, paid + 3); assert.equal(market.shown.at(-1).to, 121);
     // Paid, but the market knows nothing: the admin has to look, rentals stop, and a restart pays nothing more.
     gone.add(address(5)); await relist(); market.trouble = 'silent'; market.rented = [];
-    const lost = await order(121, 6, 10, 4400); await reach(121, lost.order, 'review'); assert.ok(await heard(ADMIN, 'NFT ijara to‘xtatildi'));
+    const lost = await order(121, 6, 10, 4500); await reach(121, lost.order, 'review'); assert.ok(await heard(ADMIN, 'NFT ijara to‘xtatildi'));
     assert.equal(world.payments.length, paid + 4); assert.equal((await call(ADMIN, '/api/admin')).settings.rentOn, 0); assert.deepEqual(await list(120), []);
     stopApp(); await new Promise(resolve => setTimeout(resolve, 1500)); startApp(); await untilReady(); await new Promise(resolve => setTimeout(resolve, 2000));
     assert.equal(world.payments.length, paid + 4); await admin({ action: 'refund', id: lost.order.id }); assert.equal((await me(121)).orders.find(o => o.id === lost.order.id).status, 'refunded');
