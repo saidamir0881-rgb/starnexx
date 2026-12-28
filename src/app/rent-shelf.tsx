@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Clock3, Copy, Info, Minus, Plus, Search, SlidersHorizontal, Wallet } from 'lucide-react';
-import { api, money } from './client';
+import { api, formatDate, money } from './client';
 import { longestRent, rentBands, rentPrice, rentSorts, type RentItem, type RentLink, type RentPage, type RentTerms } from './rent';
 
 function RentPicture({ item, size }: { item: RentItem; size: number }) {
@@ -53,8 +53,8 @@ export function RentShelf({ first, onPick }: { first: RentPage; onPick: (item: R
 }
 
 /** Telegram's own confirmation, which lets the rented gift appear on this profile. No password or code is asked for here. */
-function useTelegramLink(openLink: Helpers['openLink'], flash: (text: string) => void, resume: boolean) {
-  const [state, setState] = useState<{ ready: boolean; waiting: boolean; link: string | null }>({ ready: false, waiting: resume, link: null });
+function useTelegramLink(openLink: Helpers['openLink'], flash: (text: string) => void, resume: boolean, linked = false) {
+  const [state, setState] = useState<{ ready: boolean; waiting: boolean; link: string | null }>({ ready: linked, waiting: resume, link: null });
   const [busy, setBusy] = useState(false);
   const begin = useCallback(async () => {
     setBusy(true);
@@ -67,9 +67,9 @@ function useTelegramLink(openLink: Helpers['openLink'], flash: (text: string) =>
   // Whoever has confirmed before, or came back from the chat, does not have to press anything.
   useEffect(() => {
     let current = true;
-    if (!resume) api<RentLink>('/api/rent', { action: 'look' }).then(({ ready }) => { if (current && ready) setState(now => ({ ...now, ready, waiting: false })); }).catch(() => {});
+    if (!resume && !linked) api<RentLink>('/api/rent', { action: 'look' }).then(({ ready }) => { if (current && ready) setState(now => ({ ...now, ready, waiting: false })); }).catch(() => {});
     return () => { current = false; };
-  }, [resume]);
+  }, [resume, linked]);
   useEffect(() => {
     if (!state.waiting) return;
     let asking = false;
@@ -94,23 +94,24 @@ function LinkStep({ link }: { link: Link }) {
 }
 
 type Helpers = { /** Opens the page in the phone's or computer's own browser. */ openLink: (url: string) => void; flash: (text: string) => void };
-export function RentOrder({ item, terms, balance, busy, resume, openLink, flash, onTopup, onPay }: Helpers & { item: RentItem; terms: RentTerms; balance: number; busy: boolean; resume: boolean; onTopup: (short: number) => void; onPay: (days: number, price: number) => void }) {
+/** `endsAt`: the gift is on the profile already and gets more days. */
+export function RentOrder({ item, terms, balance, busy, resume, endsAt, openLink, flash, onTopup, onPay }: Helpers & { endsAt?: string; item: RentItem; terms: RentTerms; balance: number; busy: boolean; resume: boolean; onTopup: (short: number) => void; onPay: (days: number, price: number) => void }) {
   const most = Math.max(item.from, longestRent(item, terms)), enough = longestRent(item, terms, balance);
   const [chosen, setChosen] = useState(() => { try { return resume && Number(localStorage.getItem('rent-days')) || item.from; } catch { return item.from; } });
   const days = Math.min(most, Math.max(item.from, chosen)), price = rentPrice(item.perDay, days, terms), short = price - balance;
-  const set = (value: number) => { const next = Math.min(most, Math.max(item.from, value)); setChosen(next); try { localStorage.setItem('rent-days', String(next)); } catch { /* storage may be blocked */ } };
+  const set = (value: number) => { const next = Math.min(most, Math.max(item.from, value)); setChosen(next); if (!endsAt) try { localStorage.setItem('rent-days', String(next)); } catch { /* storage may be blocked */ } };
   const quick = [...new Set([item.from, 7, 30, most])].filter(n => n >= item.from && n <= most).slice(0, 4);
-  const link = useTelegramLink(openLink, flash, resume);
-  return <><div className="buy-hero"><span className="gift-hero rent-hero"><RentPicture item={item} size={176}/></span><h2>{item.name}</h2><span>{[item.model, item.backdrop].filter(Boolean).join(', ') || 'NFT sovg‘a, ijaraga'}</span></div>
-    <span className="field-label">Necha kunga? ({item.from === most ? most : `${item.from}–${most}`} kun)</span>
+  const link = useTelegramLink(openLink, flash, resume, Boolean(endsAt));
+  return <><div className="buy-hero"><span className="gift-hero rent-hero"><RentPicture item={item} size={176}/></span><h2>{item.name}</h2><span>{[item.model, item.backdrop].filter(Boolean).join(', ') || (endsAt ? `${formatDate(endsAt)} da tugaydi` : 'NFT sovg‘a, ijaraga')}</span></div>
+    <span className="field-label">{endsAt ? 'Yana necha kunga?' : 'Necha kunga?'} ({item.from === most ? most : `${item.from}–${most}`} kun)</span>
     <div className="rent-days"><button aria-label="Bir kun kam" disabled={days <= item.from} onClick={() => set(days - 1)}><Minus size={20}/></button><strong>{days} kun</strong><button aria-label="Bir kun ko‘p" disabled={days >= most} onClick={() => set(days + 1)}><Plus size={20}/></button></div>
     {most > item.from && <><input className="rent-slider" type="range" aria-label="Necha kunga" min={item.from} max={most} value={days} style={{ '--part': `${(days - item.from) / (most - item.from) * 100}%` } as React.CSSProperties} onChange={event => set(Number(event.target.value))}/>
       <div className="preset-grid rent-terms" style={{ '--count': quick.length } as React.CSSProperties}>{quick.map(n => <button key={n} className={n === days ? 'selected' : ''} aria-pressed={n === days} onClick={() => set(n)}>{n} kun</button>)}</div></>}
     {enough > item.from && <button className="edit-amount rent-enough" onClick={() => set(enough)}><Wallet size={16}/> Balansingiz {enough} kunga yetadi</button>}
     <div className="review-list"><div><span>Kuniga</span><strong>{money(Math.ceil(price / days))}</strong></div><div><span>Balansingiz</span><strong>{money(balance)}</strong></div><div className="review-total"><span>Narx</span><strong>{money(price)}</strong></div></div>
-    <p className="rent-rule">NFT o‘z profilingizda turadi va {days} kundan keyin o‘zi ketadi. Sotib yoki birovga berib bo‘lmaydi. Ijara boshlangach, pul qaytarilmaydi.</p>
+    <p className="rent-rule">{endsAt ? <>NFT <b>{formatDate(new Date(Date.parse(endsAt) + days * 86_400_000).toISOString())}</b> gacha profilingizda turadi. Telegram’ni qayta ulash kerak emas. To‘langach, pul qaytarilmaydi.</> : <>NFT o‘z profilingizda turadi va {days} kundan keyin o‘zi ketadi. Sotib yoki birovga berib bo‘lmaydi. Ijara boshlangach, pul qaytarilmaydi.</>}</p>
     {short > 0 ? <><div className="service-note warning"><Wallet size={17}/><span>Balansingizda {money(short)} yetmaydi. Avval balansni to‘ldiring.</span></div><button className="primary-button shine" onClick={() => onTopup(short)}><Plus size={18}/> Balansni to‘ldirish</button></>
-      : link.ready ? <><div className="service-note success-pop"><Check size={18}/><span>Telegram ulandi. Endi to‘lashingiz mumkin.</span></div><button className="primary-button shine" disabled={busy} onClick={() => onPay(days, price)}>{busy ? 'Kuting…' : 'Balansdan to‘lash'} <ArrowRight size={18}/></button></>
+      : link.ready ? <>{!endsAt && <div className="service-note success-pop"><Check size={18}/><span>Telegram ulandi. Endi to‘lashingiz mumkin.</span></div>}<button className="primary-button shine" disabled={busy} onClick={() => onPay(days, price)}>{busy ? 'Kuting…' : 'Balansdan to‘lash'} <ArrowRight size={18}/></button></>
         : <LinkStep link={link}/>}</>;
 }
 

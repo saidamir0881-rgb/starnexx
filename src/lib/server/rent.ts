@@ -54,13 +54,14 @@ export async function rentTerms(shop: AppConfig): Promise<RentTerms> {
   return { rate, fee: Math.max(shop.rentFee, Math.ceil(FEE_TON * rate)), daily: shop.rentDaily, percent: shop.rentPercent, cashback: shop.cashbackPercent, max: shop.rentMax };
 }
 
+const pictureOf = (kind: string, number: string) => `https://nft.fragment.com/gift/${kind.toLowerCase().replace(/[^a-z0-9]/g, '')}-${number}.medium.jpg`;
 function keep(listing: Listing): Kept | null {
   const perDay = Number(listing.price_per_day), name = String(listing.nft_name).slice(0, 60), [, kind, number] = name.match(/^(.+?)\s*#(\d+)$/) ?? [];
   const from = Math.max(1, Math.ceil(listing.min_duration / DAY)), to = Math.floor(listing.max_duration / DAY);
   // A gift that may be sold while it is rented could vanish from the buyer's profile early.
   if (listing.is_sellable_during_rent || !kind || !Number.isSafeInteger(perDay) || perDay <= 0 || !(to >= from)) return null;
   const trait = (type: string) => String(listing.attributes?.find(item => item.trait_type === type)?.value ?? '').slice(0, 40);
-  return { id: listing.nft_address, name, kind, picture: `https://nft.fragment.com/gift/${kind.toLowerCase().replace(/[^a-z0-9]/g, '')}-${number}.medium.jpg`, perDay, from, to, since: (listing.listed_at ?? 0) * 1000, model: trait('Model'), backdrop: trait('Backdrop') };
+  return { id: listing.nft_address, name, kind, picture: pictureOf(kind, number), perDay, from, to, since: (listing.listed_at ?? 0) * 1000, model: trait('Model'), backdrop: trait('Backdrop') };
 }
 
 type Shelf = { kinds: Map<string, Kept[]>; order: string[]; /** When the last full reading ended; 0 while the first is on its way. */ at: number; /** Kinds that somebody looked into: read further than the cheapest hundred. */ deep: Map<string, number> };
@@ -183,10 +184,10 @@ export async function linkTelegram(user: TelegramWebAppUser, begin: boolean): Pr
   return { ready: true, link: null };
 }
 
-/** The payment that starts the rent. Marketapp prepares it, so everything in it is checked before the wallet signs. */
-export async function rentPayment(nft: string, perDay: number, days: number): Promise<Payment & { validUntil: number }> {
+/** The payment that starts the rent, or with `extend` gives a running one more days. Marketapp prepares it, so everything in it is checked before the wallet signs. */
+export async function rentPayment(nft: string, perDay: number, days: number, extend = false): Promise<Payment & { validUntil: number }> {
   const { transaction } = await ask<{ transaction: { validUntil: number; messages: { address: string; amount: string; payload: string | null; stateInit?: string | null }[] } }>(
-    `/v1/rent/${encodeURIComponent(nft)}/pay/`, { duration: days * DAY, price_per_day: String(perDay), sale_during_rent: false })
+    `/v1/rent/${encodeURIComponent(nft)}/${extend ? 'extend' : 'pay'}/`, { duration: days * DAY, price_per_day: String(perDay), ...(extend ? {} : { sale_during_rent: false }) })
     .catch(error => { throw error instanceof MarketError ? new DeliveryError(error.passing ? error.message : `Marketapp rad etdi: ${error.message}`, error.passing) : error; });
   const [message, ...more] = transaction?.messages ?? [];
   if (!message?.payload || more.length || message.stateInit || !/^\d+$/.test(message.amount) || !sameAddress(message.address, message.address)) throw new DeliveryError('Marketapp to‘lovi kutilgandek emas');
@@ -195,10 +196,28 @@ export async function rentPayment(nft: string, perDay: number, days: number): Pr
   return { to: message.address, amount, payload: message.payload, validUntil: Number(transaction.validUntil) || 0 };
 }
 
+type Rented = { nft_address: string; nft_name: string; end_time: number; price_per_day: string; extend_duration: number };
+/** A gift that the shop rents now. The market lists the last touched first, so `pages` matters only for older ones. */
+async function rentedNow(nft: string, pages: number): Promise<Rented | null> {
+  let cursor: string | null = null;
+  for (let page = 0; page < pages; page += 1) {
+    const answer: { items: Rented[]; cursor?: string | null } = await ask(`/v1/rent/my-rented/?${new URLSearchParams({ limit: '100', ...(cursor ? { cursor } : {}) })}`);
+    const found = answer.items.find(item => sameAddress(item.nft_address, nft));
+    if (found) return found;
+    cursor = answer.cursor ?? null;
+    if (!cursor || !answer.items.length) break;
+  }
+  return null;
+}
 /** When the rent that the shop has paid for ends, or null when the market does not know of it yet. */
-export async function rentedUntil(nft: string): Promise<number | null> {
-  const { items } = await ask<{ items: { nft_address: string; end_time: number }[] }>('/v1/rent/my-rented/?limit=100');
-  return items.find(item => sameAddress(item.nft_address, nft))?.end_time ?? null;
+export const rentedUntil = async (nft: string): Promise<number | null> => (await rentedNow(nft, 1))?.end_time ?? null;
+
+/** What more days of a running rental cost and how many its owner still allows (`to` may be 0); null when the rental is over. */
+export async function moreDays(nft: string): Promise<{ item: RentItem; endsAt: number } | null> {
+  const rented = await rentedNow(nft, 20), perDay = Number(rented?.price_per_day);
+  if (!rented || rented.end_time * 1000 < Date.now() + 10 * 60_000 || !Number.isSafeInteger(perDay) || perDay <= 0) return null;
+  const name = String(rented.nft_name).slice(0, 60), [, kind, number] = name.match(/^(.+?)\s*#(\d+)$/) ?? [];
+  return { item: { id: nft, name, picture: kind ? pictureOf(kind, number) : '', perDay, from: 1, to: Math.max(0, Math.floor((rented.extend_duration || 0) / DAY)), model: '', backdrop: '' }, endsAt: rented.end_time };
 }
 
 /** Shows the rented gift on the buyer's profile. The market allows three tries an hour for a gift. */

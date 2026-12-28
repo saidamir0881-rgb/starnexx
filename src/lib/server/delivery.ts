@@ -4,6 +4,7 @@ import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccoun
 import { MarketError, missingRentSettings, rentedUntil, rentPayment, showRented } from './rent';
 import { canPay, claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getRental, getShopConfig, markRented, returnRental, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
 import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet, announceRentReturned } from './telegram';
+import { watchRentals } from './watch';
 import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletAddress, walletState } from './ton';
 
 /*
@@ -192,9 +193,9 @@ async function giveUp(delivery: Delivery, reason: string) {
 
 /** Rents the gift for the buyer. What the wallet pays goes to the gift's owner; the buyer only ever sees the gift on the profile. */
 async function rentNft(delivery: Delivery) {
-  const { nft, perDay, rentedAt } = await getRental(delivery.orderId);
-  if (rentedAt) return showNft(delivery, nft);
-  const [payment, wallet, rate] = await Promise.all([rentPayment(nft, perDay, delivery.quantity), walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate))]);
+  const { nft, perDay, rentedAt, endsBefore } = await getRental(delivery.orderId);
+  if (rentedAt) return showNft(delivery, endsBefore ? null : nft);
+  const [payment, wallet, rate] = await Promise.all([rentPayment(nft, perDay, delivery.quantity, endsBefore !== null), walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate))]);
   // About 0.045 TON of what is sent comes back at once.
   const cost = Math.ceil(nano(payment.amount - 40_000_000n) * rate);
   if (cost > delivery.income) throw new DeliveryError(`Zarar bo‘ladi: tannarx ${cost} so‘m, tushum ${delivery.income} so‘m`);
@@ -209,9 +210,9 @@ async function rentNft(delivery: Delivery) {
   void warnLowWallet(wallet, payment.amount).catch(error => console.error('Low wallet check failed:', error instanceof Error ? error.message : error));
 }
 
-/** Puts the rented gift on the buyer's profile. The rent is paid, so a failure here never leads to a second payment. */
-async function showNft(delivery: Delivery, nft: string) {
-  for (let attempt = 1; ; attempt += 1) {
+/** Puts the rented gift on the buyer's profile, unless it is there already (null). The rent is paid, so a failure here never leads to a second payment. */
+async function showNft(delivery: Delivery, nft: string | null) {
+  for (let attempt = 1; nft; attempt += 1) {
     try { await showRented(nft, delivery.userId); break; }
     catch (error) {
       if (!(error instanceof MarketError)) throw error;
@@ -220,17 +221,20 @@ async function showNft(delivery: Delivery, nft: string) {
     }
   }
   const result = await finishDelivery(delivery);
-  step('NFT shown');
+  if (nft) step('NFT shown');
   console.info('Delivery steps:', steps.text.join(', '));
+  watchRentals();
   if (result) tell(result);
 }
 
 async function confirmRent(delivery: Delivery) {
   const rental = await getRental(delivery.orderId);
-  const until = rental.rentedAt ? null : await rentedUntil(rental.nft).catch(() => null);
+  const seen = rental.rentedAt ? null : await rentedUntil(rental.nft).catch(() => null);
+  // More days have arrived only when the end has moved by as many as were paid for.
+  const least = rental.endsBefore ? new Date(rental.endsBefore).getTime() / 1000 + delivery.quantity * 86_400 - 3600 : 0, until = seen && seen >= least ? seen : null;
   if (until) { await markRented(delivery.orderId, until); step('rented'); }
-  if (until || rental.rentedAt) return showNft(delivery, rental.nft);
-  if (now() > delivery.landedAt + ticks(48)) return doubt(delivery, 'Pul yuborildi, lekin ijara Marketapp’da ko‘rinmayapti');
+  if (until || rental.rentedAt) return showNft(delivery, rental.endsBefore ? null : rental.nft);
+  if (now() > delivery.landedAt + ticks(48)) return doubt(delivery, rental.endsBefore ? 'Pul yuborildi, lekin Marketapp’da ijara muddati kutilgandek uzaymadi' : 'Pul yuborildi, lekin ijara Marketapp’da ko‘rinmayapti');
   await wait(Math.min(tick, 2500));
 }
 

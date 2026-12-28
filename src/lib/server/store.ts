@@ -19,6 +19,10 @@ export type Order = {
   outOfStock: boolean;
   /** When a rented NFT gift leaves the profile; null until the rent has begun. */
   rentEndsAt: Date | null;
+  /** Bought more days for a running rental. */
+  extension: boolean;
+  /** The rental still runs, and this order says when it ends. */
+  extendable: boolean;
 };
 export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type AdminOrder = Order & { buyerUsername: string | null; buyerName: string | null };
@@ -28,12 +32,16 @@ export class UserError extends Error {
   constructor(message: string, readonly status = 409) { super(message); }
 }
 
+/** The order that tells when a running rental ends: neither more days nor another payment came after it. */
+const lastRental = `o.kind = 'nft' and o.status = 'completed' and exists(select 1 from starnex.rentals r where r.order_id = o.id and r.rented_at is not null and r.ends_at > now()
+  and not exists(select 1 from starnex.rentals r2 join starnex.orders o2 on o2.id = r2.order_id where r2.nft = r.nft and o2.id <> o.id and o2.user_id = o.user_id and (o2.status = 'paid' or (o2.status = 'completed' and r2.ends_at > r.ends_at))))`;
 const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.gift_label as "giftLabel", o.method, o.recipient, o.quantity, o.unit_price as "unitPrice", o.total,
   o.payment_amount as "paymentAmount", o.status, o.cashback_percent as "cashbackPercent", o.created_at as "createdAt",
   o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.check_at as "checkAt", o.rejected_at as "rejectedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
   (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery,
   exists(select 1 from starnex.deliveries d where d.order_id = o.id and d.state = 'failed' and d.error like 'Hamyonda pul yetmaydi%') as "outOfStock",
-  (select r.ends_at from starnex.rentals r where r.order_id = o.id) as "rentEndsAt"`;
+  (select r.ends_at from starnex.rentals r where r.order_id = o.id) as "rentEndsAt",
+  exists(select 1 from starnex.rentals r where r.order_id = o.id and r.extended_from is not null) as extension, (${lastRental}) as extendable`;
 const weekStart = `(date_trunc('week', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
 const MAX_OPEN_ORDERS = 3, MAX_UNPAID = 12;
 
@@ -135,7 +143,7 @@ async function reserveAmount(q: Query, total: number) {
 
 type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number }
   | { kind: 'premium'; months: PremiumMonths; method: 'card' | 'balance'; recipient: string; unitPrice?: number; /** What it costs the shop now. */ cost: number | null }
-  | { kind: 'nft'; nft: string; name: string; days: number; price: number; perDay: number; method: 'balance'; recipient: string; unitPrice?: number }
+  | { kind: 'nft'; nft: string; name: string; days: number; price: number; perDay: number; method: 'balance'; recipient: string; unitPrice?: number; /** The running rental that gets these days, and when it ends without them (Unix time). */ more?: { order: string; endsAt: number } }
   | { kind: 'gift'; gift: string; method: 'card' | 'balance'; recipient: string; unitPrice?: number } | { kind: 'balance'; amount: number };
 
 /** `requestId` becomes the order's id: a request repeated after a lost answer finds the first order instead of paying again. */
@@ -163,7 +171,8 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
     if (input.kind === 'nft') {
       if (config.rentOn < (config.adminIds.includes(user.id) ? 1 : 2)) throw new UserError('NFT ijara hozir sotuvda yo‘q');
       await q('select pg_advisory_xact_lock(746109)');
-      if ((await q(`select 1 from starnex.rentals r join starnex.orders o on o.id = r.order_id where r.nft = $1 and (o.status = 'paid' or r.ends_at > now()) limit 1`, [input.nft])).length) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+      if (input.more) await runningRental(q, user.id, input.more.order);
+      else if ((await q(`select 1 from starnex.rentals r join starnex.orders o on o.id = r.order_id where r.nft = $1 and (o.status = 'paid' or r.ends_at > now()) limit 1`, [input.nft])).length) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
     }
     const unitPrice = input.kind === 'nft' ? input.price : input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar;
     if (input.kind === 'stars') {
@@ -193,8 +202,8 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
       (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label, cost_guess)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13, $14, $15) returning ${columns}`,
     [id, user.id, input.kind, method, input.kind === 'balance' ? '' : input.recipient, quantity, input.kind === 'balance' ? 1 : unitPrice, total, paymentAmount,
-      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, input.kind === 'nft' ? input.nft : gift?.id ?? null, input.kind === 'nft' ? rentLabel(input.name, input.days) : gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null, input.kind === 'premium' ? input.cost : null]);
-    if (input.kind === 'nft') await q('insert into starnex.rentals(order_id, nft, per_day) values ($1,$2,$3)', [id, input.nft, input.perDay]);
+      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, input.kind === 'nft' ? input.nft : gift?.id ?? null, input.kind === 'nft' ? rentLabel(input.name, input.days, Boolean(input.more)) : gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null, input.kind === 'premium' ? input.cost : null]);
+    if (input.kind === 'nft') await q('insert into starnex.rentals(order_id, nft, per_day, extended_from, ends_before) values ($1,$2,$3,$4,to_timestamp($5))', [id, input.nft, input.perDay, input.more?.order ?? null, input.more?.endsAt ?? null]);
     if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
     return { order: await queueDelivery(q, order), repeated: false };
   });
@@ -452,8 +461,31 @@ export async function failDelivery(delivery: Delivery, reason: string): Promise<
   });
 }
 
-export type Rental = { nft: string; perDay: number; rentedAt: Date | null; endsAt: Date | null };
-export const getRental = (orderId: string) => transaction(async q => (await q<Rental>('select nft, per_day as "perDay", rented_at as "rentedAt", ends_at as "endsAt" from starnex.rentals where order_id = $1', [orderId]))[0]);
+/** The gift of a running rental that may get more days. */
+async function runningRental(q: Query, userId: number, id: string): Promise<string> {
+  const [found] = await q<{ nft: string }>(`select o.gift as nft from starnex.orders o where o.id = $1 and o.user_id = $2 and ${lastRental}`, [id, userId]);
+  if (!found) throw new UserError('Bu ijarani uzaytirib bo‘lmaydi: u tugagan yoki uzaytirilyapti.');
+  return found.nft;
+}
+export const getRunningRental = (userId: number, id: string) => transaction(q => runningRental(q, userId, id));
+/** Customers may buy more days once that has worked with real money for the admin. */
+export const extendingWorks = () => transaction(async q => (await q('select 1 from starnex.rentals where extended_from is not null and rented_at is not null limit 1')).length > 0);
+
+/** Rentals that end within a day (those of a single day: within four hours) and whose renter has not been told, each once. `next`: seconds until another one is due. */
+export async function takeEndingRentals(): Promise<{ ending: Order[]; next: number | null }> {
+  return transaction(async q => {
+    const due = `r.ends_at - case when o.quantity > 1 then interval '1 day' else interval '4 hours' end`, open = `from starnex.rentals r join starnex.orders o on o.id = r.order_id where r.reminded_at is null and ${lastRental}`;
+    const ids = (await q<{ id: string }>(`select o.id ${open} and ${due} <= now() for update of r`)).map(({ id }) => id);
+    if (ids.length) await q('update starnex.rentals set reminded_at = now() where order_id = any($1::uuid[])', [ids]);
+    const ending = ids.length ? await q<Order>(`select ${columns} from starnex.orders o where o.id = any($1::uuid[])`, [ids]) : [];
+    const [{ next }] = await q<{ next: number | null }>(`select ceil(extract(epoch from min(${due}) - now()))::int as next ${open}`);
+    return { ending, next };
+  });
+}
+
+/** `endsBefore`: set when the order only adds days to a rental. */
+export type Rental = { nft: string; perDay: number; rentedAt: Date | null; endsAt: Date | null; endsBefore: Date | null };
+export const getRental = (orderId: string) => transaction(async q => (await q<Rental>('select nft, per_day as "perDay", rented_at as "rentedAt", ends_at as "endsAt", ends_before as "endsBefore" from starnex.rentals where order_id = $1', [orderId]))[0]);
 /** The market has confirmed the rent: from now on the gift only has to be shown, never paid for again. */
 export const markRented = (orderId: string, endsAt: number) => transaction(async q => { await q('update starnex.rentals set rented_at = coalesce(rented_at, now()), ends_at = to_timestamp($2) where order_id = $1', [orderId, endsAt]); });
 /** No money left the wallet and nobody can rent it by hand, so the buyer gets the money back at once. Null when somebody else has settled it. */

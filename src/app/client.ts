@@ -15,7 +15,7 @@ export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' 
 export type Order = {
   id: string; userId: number; kind: 'stars' | 'gift' | 'premium' | 'nft' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null; checkAt: string | null; rejectedAt: string | null;
-  paidAt: string | null; delivery: DeliveryState | null; outOfStock: boolean; rentEndsAt: string | null;
+  paidAt: string | null; delivery: DeliveryState | null; outOfStock: boolean; rentEndsAt: string | null; /** Bought more days for a running rental. */ extension: boolean; /** The rental still runs and this order says when it ends. */ extendable: boolean;
 };
 /** A paid order that the shop is not delivering by itself: the admin sends it. */
 export const isByHand = (order: Order) => order.status === 'paid' && !['queued', 'preparing', 'sending', 'landed', 'done'].includes(order.delivery ?? '');

@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { runDeliveries } from '@/lib/server/delivery';
 import { limitUser, readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
-import { findRent, linkTelegram, missingRentSettings, rentPage } from '@/lib/server/rent';
-import { getShopConfig, showRentalAgain, UserError } from '@/lib/server/store';
-import { sendRentLink } from '@/lib/server/telegram';
+import { findRent, linkTelegram, missingRentSettings, moreDays, rentPage, rentTerms } from '@/lib/server/rent';
+import { getRunningRental, getShopConfig, showRentalAgain, UserError } from '@/lib/server/store';
+import { mayExtend, sendRentLink } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,9 +21,19 @@ export function GET(request: Request) {
   return respond(async () => {
     const user = requireUser(request), shop = await openFor(user.id);
     const closed = { open: false, loading: false, items: [], total: 0, terms: null, kinds: [], models: [], backdrops: [] };
+    const params = new URL(request.url).searchParams, extend = params.get('extend');
+    if (extend) {
+      limitUser(user.id, 30, 'rent-more');
+      if (!shop || !z.string().uuid().safeParse(extend).success || !await mayExtend(user.id)) throw new UserError('Ijarani uzaytirish hozir ishlamayapti', 503);
+      const nft = await getRunningRental(user.id, extend);
+      const [more, terms] = await Promise.all([moreDays(nft), rentTerms(shop)]).catch(() => { throw new UserError('Hozir narxni bilib bo‘lmadi. Birozdan keyin qayta bosing.', 503); });
+      if (!more) throw new UserError('Bu ijara tugagan yoki hozir tugaydi');
+      if (!more.item.to) throw new UserError('Bu NFT’ni egasi boshqa uzaytirishga ruxsat bermagan. Muddati tugagach, boshqasini olishingiz mumkin.');
+      return { item: more.item, terms, endsAt: new Date(more.endsAt * 1000).toISOString() };
+    }
     if (!shop) return closed;
     limitUser(user.id, 120, 'rent-list');
-    const params = new URL(request.url).searchParams, word = (name: string) => (params.get(name) ?? '').slice(0, 60), page = Number(params.get('page'));
+    const word = (name: string) => (params.get(name) ?? '').slice(0, 60), page = Number(params.get('page'));
     // Without the market the rest of the shop goes on as usual.
     const answer = await rentPage(shop, { kind: word('kind'), model: word('model'), backdrop: word('backdrop'), band: word('band'), sort: word('sort'), search: word('q'), page: Number.isInteger(page) && page > 0 ? page : 0 })
       .catch(error => { console.error('Could not read the rentals:', error instanceof Error ? error.message : error); return closed; });

@@ -8,7 +8,7 @@ import { noteStart } from './growth';
 import { addWords, mayAsk, rate, showReview } from './reviews';
 import { audit } from './stats';
 import { watchWaiting } from './watch';
-import { attachCheck, completeOrder, confirmByReceipt, confirmManually, findByReceipt, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
+import { attachCheck, completeOrder, confirmByReceipt, confirmManually, extendingWorks, findByReceipt, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
 type TelegramFile = { file_id: string; file_unique_id: string; mime_type?: string };
@@ -105,9 +105,21 @@ const rentLines = (order: Order) => `NFT: ${itemLabel(order)}\nMijoz: ${order.re
 export const sendRentLink = (userId: number, link: string) => notify(userId, '🖼 NFT profilingizga chiqishi uchun Telegram’ni ulang: tugma brauzerda sahifa ochadi, u yerda “Telegram’da tasdiqlash”ni bosing. Havola 2 daqiqa ishlaydi.\n\nTasdiqlagach, do‘konga qaytib davom eting. Buni siz so‘ramagan bo‘lsangiz, bosmang.', [[{ text: '✅ Telegram’ni ulash', url: link }]]);
 /** The rent did not begin and no money left the wallet: the buyer already has the money back. */
 export const announceRentReturned = (order: Order, reason: string) => Promise.all([
-  notify(order.userId, `↩️ ${itemLabel(order)}: ijara olib bo‘lmadi. ${som(order.total)} balansingizga qaytarildi, boshqa NFT tanlashingiz mumkin.`),
+  notify(order.userId, order.extension ? `↩️ ${itemLabel(order)}: ijara uzaytirilmadi. ${som(order.total)} balansingizga qaytarildi. NFT avvalgi muddatigacha profilingizda turadi.`
+    : `↩️ ${itemLabel(order)}: ijara olib bo‘lmadi. ${som(order.total)} balansingizga qaytarildi, boshqa NFT tanlashingiz mumkin.`),
   notifyAdmins(`⚠️ NFT ijara olinmadi, mijozga pul qaytarildi\n\nSabab: ${reason}\nHamyondan pul yechilmagan.\n\n${rentLines(order)}`),
 ]);
+/** Whether this buyer may add days to a rental now. */
+export async function mayExtend(userId: number) {
+  const { rentOn, adminIds } = await getShopConfig(), admin = adminIds.includes(userId);
+  return rentOn >= (admin ? 1 : 2) && (admin || await extendingWorks());
+}
+export async function remindRental(order: Order) {
+  const ends = new Date(order.rentEndsAt!).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const more = await mayExtend(order.userId).catch(() => false);
+  await notify(order.userId, `⏰ ${itemLabel(order).replace(/, (yana )?\d+ kun$/, '')} ijarasi ${ends} da tugaydi va NFT profilingizdan ketadi.${more ? '\n\nQolsin desangiz: Do‘kon → Tarix → shu buyurtma → “Ijarani uzaytirish”.' : ''}`,
+    [[{ text: '🖼 Do‘konni ochish', web_app: { url: getConfig().openUrl } }]]);
+}
 export const announceDeliveryProblem = (order: Order, reason: string): Promise<unknown> => order.kind === 'nft'
   ? Promise.all([
     order.rentEndsAt && notify(order.userId, `🖼 ${itemLabel(order)}: ijara boshlandi, lekin profilingizga hali chiqmadi.\n\nDo‘kon → Tarix → shu buyurtmani ochib, “Profilga chiqarish”ni bosing.`),
@@ -177,7 +189,7 @@ async function ratingButtons(order: Order) {
 async function announceDone(order: Order, cashback: number) {
   const buttons = await ratingButtons(order);
   const ends = order.kind === 'nft' && order.rentEndsAt ? ` ${new Date(order.rentEndsAt).toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent' })} gacha turadi.` : '';
-  return notify(order.userId, `🎉 ${itemLabel(order)} ${order.kind === 'nft' ? `profilingizga chiqdi!${ends}` : `@${order.recipient} hisobiga yuborildi!`}${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}${buttons ? '\n\nXizmatimizni baholang:' : ''}`, buttons);
+  return notify(order.userId, `🎉 ${itemLabel(order)} ${order.kind === 'nft' ? `${order.extension ? 'qo‘shildi!' : 'profilingizga chiqdi!'}${ends}` : `@${order.recipient} hisobiga yuborildi!`}${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}${buttons ? '\n\nXizmatimizni baholang:' : ''}`, buttons);
 }
 
 async function handleRating(user: TelegramUser, stars: number, id: string) {

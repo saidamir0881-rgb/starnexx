@@ -6,7 +6,7 @@ import { BankCard } from './bank-card';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
 import type { PremiumPlan } from './premium';
-import type { RentItem, RentPage, RentTerms } from './rent';
+import type { RentItem, RentMore, RentPage, RentTerms } from './rent';
 import { RentAgain, RentOrder, RentShelf } from './rent-shelf';
 import { Reviews, type ShopReviews } from './reviews';
 import { PremiumArt, PremiumNews, PremiumShelf } from './premium-shelf';
@@ -38,7 +38,7 @@ function RecipientCheck({ username, own, premium, complete, wrong, checked }: { 
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
-type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
+type Account = { /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
 type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; season: number; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; stars: number; isMe: boolean }> };
@@ -64,7 +64,7 @@ export default function Home() {
   const [shelf, setShelf] = useState<Shelf>('stars');
   const [rents, setRents] = useState<RentPage | null>(null);
   /** `resume`: the shop was reloaded while the buyer confirmed in Telegram. */
-  const [rent, setRent] = useState<{ item: RentItem; terms: RentTerms; resume: boolean } | null>(null);
+  const [rent, setRent] = useState<{ item: RentItem; terms: RentTerms; resume: boolean; /** The running rental that gets more days. */ more?: { order: string; endsAt: string } } | null>(null);
   const [premiumSeen, setPremiumSeen] = useState(true);
   useEffect(() => { try { setPremiumSeen(localStorage.getItem('premium-seen') === '1'); } catch { /* storage may be blocked */ } }, []);
   const [username, setUsername] = useState('');
@@ -244,6 +244,7 @@ export default function Home() {
     if (config?.closed && !account?.isAdmin) return flash(config.closed);
     setRent({ item, terms, resume: false }); setModal('rent');
   };
+  const askMore = (order: string) => api<RentMore>(`/api/rent?extend=${order}`).then(({ item, terms, endsAt }) => ({ item, terms, resume: false, more: { order, endsAt } }));
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -254,7 +255,7 @@ export default function Home() {
   const submit = (body: object) => run(async () => {
     const key = JSON.stringify(body);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID?.() };
-    const { order } = await api<{ order: Order }>('/api/orders', { ...body, requestId: attempt.current.id }).catch(error => { void loadConfig(); void refresh(); if ('nft' in body) void loadRents(String(body.nft)); throw error; });
+    const { order } = await api<{ order: Order }>('/api/orders', { ...body, requestId: attempt.current.id }).catch(error => { void loadConfig(); void refresh(); if ('extend' in body && body.extend) { const id = String(body.extend); askMore(id).then(fresh => setRent(now => now?.more?.order === id ? fresh : now), () => {}); } else if ('nft' in body) void loadRents(String(body.nft)); throw error; });
     attempt.current = null;
     setAccount(current => current && { ...current, orders: [order, ...current.orders.filter(other => other.id !== order.id)] });
     setPayOrderId(order.id); setModal('pay');
@@ -314,7 +315,7 @@ export default function Home() {
     flash(fresh.join ? 'Hali obuna bo‘lmadingiz. Kanalga qo‘shilib, qayta bosing.' : 'Rahmat! Endi xarid qilishingiz mumkin.');
   });
 
-  const modalTitle = modal === 'rent' ? 'NFT ijara' : modal === 'buy' ? (plan ? 'Telegram Premium' : gift ? 'Sovg‘a yuborish' : 'Stars xarid qilish')
+  const modalTitle = modal === 'rent' ? (rent?.more ? 'Ijarani uzaytirish' : 'NFT ijara') : modal === 'buy' ? (plan ? 'Telegram Premium' : gift ? 'Sovg‘a yuborish' : 'Stars xarid qilish')
     : modal === 'topup' ? 'Balansni to‘ldirish' : modal === 'pay' ? (payOrder ? statusLabel(payOrder) : 'Buyurtma') : modal === 'profile' ? 'Profil' : 'Yordam markazi';
 
   return <main className="app-shell">
@@ -376,16 +377,17 @@ export default function Home() {
         {short > 0 ? <><div className="service-note warning"><Wallet size={17}/><span>Balansingizda {money(short)} yetmaydi. Avval balansni to‘ldiring, keyin xarid qilasiz.</span></div><button className="primary-button shine" onClick={() => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))}><Plus size={18}/> Balansni to‘ldirish</button></>
         : <button className="primary-button shine" disabled={busy || (!gift && !plan && !quantityOk(quantity)) || !checked || checked.status === 'missing' || (plan !== null && checked.status !== 'found')} onClick={() => submit(plan ? { kind: 'premium', months: plan.months, method: 'balance', recipient: username, unitPrice: plan.price } : gift ? { kind: 'gift', gift: gift.id, method: 'balance', recipient: username, unitPrice: total } : { kind: 'stars', method: 'balance', recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : username ? 'Balansdan to‘lash' : 'Avval username kiriting'} <ArrowRight size={18}/></button>}
         {!gift && !plan && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
-      {modal === 'rent' && rent && <RentOrder key={rent.item.id} item={rent.item} terms={rent.terms} balance={balance} busy={busy} resume={rent.resume} openLink={openConfirm} flash={flash}
-        onTopup={short => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))} onPay={(days, price) => submit({ kind: 'nft', nft: rent.item.id, days, method: 'balance', unitPrice: price })}/>}
+      {modal === 'rent' && rent && <RentOrder key={rent.more?.order ?? rent.item.id} endsAt={rent.more?.endsAt} item={rent.item} terms={rent.terms} balance={balance} busy={busy} resume={rent.resume} openLink={openConfirm} flash={flash}
+        onTopup={short => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))} onPay={(days, price) => submit({ kind: 'nft', nft: rent.item.id, days, method: 'balance', unitPrice: price, extend: rent.more?.order })}/>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so‘m)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so‘m</span></div><div className="form-hint">10 000 dan 10 000 000 so‘mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
       {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi, balansingizga esa <b>{money(payOrder.total)}</b> tushadi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><BankCard number={account?.card ?? ''} name={account?.cardName ?? ''} onCopy={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}/>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>{payOrder.checkAt ? 'Chekingiz adminda, tekshirilyapti. Natija bot orqali keladi.' : 'To‘lov chekini botga yuboring: admin tekshirib, tasdiqlaydi.'}</span></div>}</div>{payOrder.claimedAt && !payOrder.checkAt && <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Chekni botga yuborish <ArrowRight size={18}/></button>}{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘ladim <Check size={18}/></button></div>}</>
         : <>{payOrder.kind !== 'balance' && (payOrder.status === 'paid' || payOrder.status === 'completed') && <DeliveryTrack order={payOrder} star={<Stars size={30}/>}/>}<div className="review-list"><div><span>Buyurtma</span><strong>{orderLabel(payOrder)}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>
           {payOrder.kind === 'nft' && payOrder.status === 'paid' && payOrder.delivery === 'failed' && payOrder.rentEndsAt && <RentAgain order={payOrder.id} openLink={openConfirm} flash={flash} onDone={() => void refresh()}/>}
+          {payOrder.extendable && account?.extending && <button className="primary-button shine rent-more" disabled={busy} onClick={() => run(async () => { setRent(await askMore(payOrder.id)); setModal('rent'); })}><Clock3 size={18}/> {busy ? 'Kuting…' : 'Ijarani uzaytirish'}</button>}
           {payOrder.kind === 'balance' && payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>Balansingizga {money(payOrder.total)} qo‘shildi.</span></div>}
           {payOrder.status === 'expired' && <div className="service-note warning"><Info size={17}/><span>To‘lov vaqti tugadi, endi pul o‘tkazmang. {payOrder.checkAt ? 'Chekingiz tekshirilmoqda.' : 'Agar pul o‘tkazgan bo‘lsangiz, chekni botga yuboring.'}</span></div>}
           {payOrder.rejectedAt && payOrder.status === 'cancelled' && <div className="service-note warning"><Info size={17}/><span>Admin bunday kirimni topmadi. Pul haqiqatan ketgan bo‘lsa, chek bilan yordamga yozing.</span></div>}
-          {payOrder.status === 'expired' && !payOrder.checkAt ? <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Pul o‘tkazganman, chek yuboraman</button> : <button className="primary-button" onClick={() => setModal(null)}>Yopish</button>}</>)}
+          {payOrder.status === 'expired' && !payOrder.checkAt ? <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Pul o‘tkazganman, chek yuboraman</button> : <button className={payOrder.extendable && account?.extending ? 'edit-amount' : 'primary-button'} onClick={() => setModal(null)}>Yopish</button>}</>)}
       {modal === 'pay' && payOrder && <button className="support-link" onClick={() => openSupport(payOrder.id)}><Headphones size={15}/> Muammo bormi? Yordamga yozing</button>}
       {modal === 'profile' && <><div className="profile-panel"><UserAvatar identity={identity} large/><div><span>Telegram akkaunt</span><strong>{profileName}</strong><small>{account ? 'Telegram orqali tasdiqlandi' : authError || 'Telegram tasdiqlanmoqda…'}</small></div></div><div className="profile-menu"><button onClick={() => { setModal(null); setTab('Tarix'); }}><History/>Buyurtmalar tarixi<ChevronRight/></button><button onClick={() => openSupport()}><Headphones/>Yordam xizmati<ChevronRight/></button></div></>}
       {modal === 'help' && <><div className="help-box"><span className="help-star">⭐</span><div><strong>Telegram Stars nima?</strong><p>Stars — Telegram ichidagi raqamli mahsulotlar, bot va mini applarda ishlatiladigan virtual valyuta.</p></div></div><div className="help-box"><Zap/><div><strong>Qanday buyurtma beraman?</strong><p>Avval balansni to‘ldiring: ko‘rsatilgan summani aynan o‘tkazing, u avtomatik tushadi. Tushmasa, “To‘ladim”ni bosib, chekni botga yuboring. Keyin miqdor va username’ni kiritib, balansdan to‘laysiz.</p></div></div><div className="help-box"><Headphones/><div><strong>Muammo bo‘ldimi?</strong><p>Qanday savol bo‘lsa ham @{supportName} ga yozing. To‘lov chekini ham yuborsangiz, tezroq hal bo‘ladi.</p></div></div><button className="primary-button" onClick={() => openSupport()}>Yordam xizmatiga yozish <Headphones size={18}/></button></>}

@@ -8,8 +8,8 @@ import { DeliveryError } from './delivery-error';
 import { checkLogin } from './fragment';
 import { missingGiftSettings } from './gift-account';
 import { dayOf, getStats, shiftDay } from './stats';
-import { countWaiting, getShopConfig, returnMorning, saveWalletDay, takeLateOrders, takeMorning, usernameOf } from './store';
-import { notifyAdmins, telegramCall } from './telegram';
+import { countWaiting, getShopConfig, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, usernameOf } from './store';
+import { notifyAdmins, remindRental, telegramCall } from './telegram';
 import { walletState } from './ton';
 
 /** Keeps an eye on the shop for its owner: orders that wait too long, the morning report and the state of every part. */
@@ -33,6 +33,20 @@ export function watchWaiting(after = 1000) {
     } catch (error) { console.error('Could not check the waiting orders:', message(error)); watchWaiting(minute); }
   }, after);
   timer.unref();
+}
+
+let rentalTimer: NodeJS.Timeout | undefined;
+/** Tells renters a day before their gift leaves the profile. Sleeps until the next one is due, so the database can rest. */
+export function watchRentals(after = 1000) {
+  clearTimeout(rentalTimer);
+  rentalTimer = setTimeout(async () => {
+    try {
+      const { ending, next } = await takeEndingRentals();
+      for (const order of ending) await remindRental(order);
+      if (next !== null) watchRentals(Math.min(12 * 60 * minute, Math.max(1000, next * 1000 + 500)));
+    } catch (error) { console.error('Could not check the rentals:', message(error)); watchRentals(5 * minute); }
+  }, after);
+  rentalTimer.unref();
 }
 
 const change = (now: number, before: number) => before ? ` (${now >= before ? '+' : '−'}${Math.abs(Math.round((now - before) / before * 100))}%)` : '';

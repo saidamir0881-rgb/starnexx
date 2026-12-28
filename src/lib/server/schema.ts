@@ -218,6 +218,8 @@ create table if not exists starnex.rentals (
   ends_at timestamptz
 );
 create index if not exists rentals_nft on starnex.rentals(nft);
+-- More days for a running rental are an order of their own. 'ends_before': when the rental would have ended without them. 'reminded_at': the renter was told that the end is near.
+alter table starnex.rentals add column if not exists extended_from uuid references starnex.orders(id), add column if not exists ends_before timestamptz, add column if not exists reminded_at timestamptz;
 
 create table if not exists starnex.last_notice (
   id boolean primary key default true check (id),

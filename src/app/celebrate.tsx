@@ -9,7 +9,7 @@ const PARTY_MS = 5200;
 const COUNT_MS = 1100;
 /** Money that came without an order: from the admin, or a weekly bonus. */
 export type Credit = { id: number; amount: number };
-export type Party = { id: string; kind: 'topup' | 'paid' | 'late' | 'stars' | 'gift'; orderId?: string; outOfStock?: boolean; amount: number; recipient: string; label?: string; rent?: boolean };
+export type Party = { id: string; kind: 'topup' | 'paid' | 'late' | 'stars' | 'gift'; orderId?: string; outOfStock?: boolean; amount: number; recipient: string; label?: string; rent?: boolean; extension?: boolean };
 
 /** `late`: paid, but the admin has to send it. */
 type Stage = OrderStatus | 'late';
@@ -19,7 +19,7 @@ function partyFor(order: Order, before: Stage | undefined): Party | null {
   const stage = stageOf(order);
   // An order seen for the first time is not news: it was just created, or belongs to another device.
   if (!before || before === stage) return null;
-  const base = { id: `${order.id}:${stage}`, orderId: order.id, outOfStock: order.outOfStock, recipient: order.recipient, rent: order.kind === 'nft', label: order.kind === 'stars' ? undefined : itemLabel(order) };
+  const base = { id: `${order.id}:${stage}`, orderId: order.id, outOfStock: order.outOfStock, recipient: order.recipient, rent: order.kind === 'nft', extension: order.extension, label: order.kind === 'stars' ? undefined : itemLabel(order) };
   if (order.kind === 'balance') return order.status === 'completed' ? { ...base, kind: 'topup', amount: order.total } : null;
   if (order.status === 'completed') return { ...base, kind: order.kind === 'stars' ? 'stars' : 'gift', amount: order.quantity };
   if (stage === 'late' && order.kind === 'nft') return null; // Its window says what to do.
@@ -97,7 +97,7 @@ export function Celebration({ party, star, onClose }: { party: Party; star: Reac
     topup: [<>+<CountUp value={party.amount}/> so‘m</>, 'Balansingizga tushdi'],
     paid: ['To‘lov qabul qilindi', `${item} yo‘lga chiqdi`],
     late: ['10 daqiqa ichida tushadi', `${party.outOfStock ? 'Do‘kon zaxirasi vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} ${item} ni admin o‘zi yuboradi.`],
-    gift: ['Rahmat!', party.rent ? `${item} profilingizga chiqdi` : `${item} @${party.recipient} ga yetib bordi`],
+    gift: ['Rahmat!', party.rent ? `${item} ${party.extension ? 'qo‘shildi' : 'profilingizga chiqdi'}` : `${item} @${party.recipient} ga yetib bordi`],
     stars: ['Rahmat!', <><CountUp value={party.amount}/> Stars @{party.recipient} ga yetib bordi</>],
   }[party.kind];
   return <div className={`party ${party.kind}`} role="status" onClick={onClose}>
@@ -117,10 +117,10 @@ export function DeliveryTrack({ order, star }: { order: Order; star: React.React
   const done = order.status === 'completed', late = isByHand(order), overdue = late && minutesSincePaid(order) > 15;
   const item = order.kind !== 'stars' ? itemLabel(order) : `${order.quantity.toLocaleString('ru-RU')} Stars`;
   const state = done ? 'done' : late ? 'late' : 'going';
-  const rent = order.kind !== 'nft' ? null : done ? ['Rahmat!', `${item} profilingizga chiqdi.${order.rentEndsAt ? ` ${new Date(order.rentEndsAt).toLocaleDateString('ru-RU')} gacha turadi.` : ''}`]
+  const rent = order.kind !== 'nft' ? null : done ? ['Rahmat!', `${item} ${order.extension ? 'qo‘shildi' : 'profilingizga chiqdi'}.${order.rentEndsAt ? ` ${new Date(order.rentEndsAt).toLocaleDateString('ru-RU')} gacha turadi.` : ''}`]
     : order.delivery === 'failed' && order.rentEndsAt ? ['Profilga hali chiqmadi', 'Ijara boshlandi. Pastdagi tugma bilan Telegram’ni qayta ulang, NFT profilingizga chiqadi.']
       : late ? ['Admin tekshiryapti', 'Buyurtmangiz saqlangan, qayta to‘lamang. Natija bot orqali keladi.']
-        : ['Ijara olinyapti…', `${item} bir daqiqacha ichida profilingizga chiqadi. Oynani yopsangiz ham bo‘ladi.`];
+        : order.extension ? ['Uzaytirilyapti…', 'Bir daqiqacha vaqt oladi, NFT profilingizda turaveradi. Oynani yopsangiz ham bo‘ladi.'] : ['Ijara olinyapti…', `${item} bir daqiqacha ichida profilingizga chiqadi. Oynani yopsangiz ham bo‘ladi.`];
   const [title, text] = rent ?? (done ? ['Rahmat!', `${item} @${order.recipient} ga yetib bordi.`]
     : overdue ? ['Biroz kechikyapti', 'Buyurtmangiz saqlangan, admin yuboradi. Shoshilinch bo‘lsa, pastdagi yordamga yozing.']
       : late ? ['10 daqiqa ichida tushadi', `${order.outOfStock ? 'Do‘kon zaxirasi vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} Admin o‘zi yuboradi.`]

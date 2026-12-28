@@ -3,6 +3,8 @@ import { requireUser, respond } from '@/lib/server/http';
 import { getAccount, getShopConfig } from '@/lib/server/store';
 import { getReferral } from '@/lib/server/growth';
 import { noteVisit } from '@/lib/server/stats';
+import { missingRentSettings } from '@/lib/server/rent';
+import { mayExtend } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +14,7 @@ export function GET(request: Request) {
     const [account, join, { card, cardName, adminIds, referralBonus }] = await Promise.all([getAccount(user), channelToJoin(user.id), getShopConfig()]);
     // After the account, which makes sure the customer is known.
     await noteVisit(user.id).catch(error => console.error('Could not count a visit:', error instanceof Error ? error.message : error));
-    return { ...account, join, referral: referralBonus ? await getReferral(user.id, referralBonus).catch(() => null) : null, card, cardName, isAdmin: adminIds.includes(user.id) };
+    const extending = account.orders.some(({ extendable }) => extendable) && !missingRentSettings().length && await mayExtend(user.id);
+    return { ...account, extending, join, referral: referralBonus ? await getReferral(user.id, referralBonus).catch(() => null) : null, card, cardName, isAdmin: adminIds.includes(user.id) };
   });
 }

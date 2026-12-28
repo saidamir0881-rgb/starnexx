@@ -7,33 +7,38 @@ import { allow, readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
 import { longestRent, rentPrice } from '@/app/rent';
 import { DeliveryError } from '@/lib/server/delivery-error';
-import { findRent, hideRent, linkTelegram, missingRentSettings, rentPayment, rentTerms } from '@/lib/server/rent';
+import { findRent, hideRent, linkTelegram, missingRentSettings, moreDays, rentPayment, rentTerms } from '@/lib/server/rent';
 import { findRecipient, premiumCosts } from '@/lib/server/recipient';
 import type { TelegramWebAppUser } from '@/lib/server/telegram-auth';
 import { tonPrice, walletState } from '@/lib/server/ton';
-import { createOrder, getShopConfig, madeBefore, UserError } from '@/lib/server/store';
-import { announceLowWallet, announcePaidOrder, ensureTelegramWebhook } from '@/lib/server/telegram';
+import { createOrder, getRunningRental, getShopConfig, madeBefore, UserError } from '@/lib/server/store';
+import { announceLowWallet, announcePaidOrder, ensureTelegramWebhook, mayExtend } from '@/lib/server/telegram';
 
 /** Kept with the order, so that the profit is known also when the admin delivers it by hand. */
 const premiumCost = (months: number, tonRate: number) => Promise.all([premiumCosts(), tonPrice(tonRate)]).then(([ton, rate]) => Math.ceil(ton[months] * rate)).catch(() => null);
 
-/** Checks what a buyer wants to rent. The money is taken only after this, so the gift has to be there and the profile linked. */
-async function rental(user: TelegramWebAppUser, { nft, days, unitPrice }: { nft: string; days: number; unitPrice: number }, config: AppConfig) {
+/** Checks what a buyer wants to rent, or with `extend` which running rental gets more days. The money is taken only after this, so the gift has to be there and the profile linked. */
+async function rental(user: TelegramWebAppUser, { nft: wanted, days, unitPrice, extend }: { nft: string; days: number; unitPrice: number; extend?: string }, config: AppConfig) {
   if (config.rentOn < (config.adminIds.includes(user.id) ? 1 : 2) || missingRentSettings().length) throw new UserError('NFT ijara hozir sotuvda yo‘q');
   const busy = () => { throw new UserError('Hozir ijara olib bo‘lmayapti. Birozdan keyin urinib ko‘ring.', 503); };
-  const [offer, terms] = await Promise.all([findRent(nft), rentTerms(config)]).catch(busy);
-  if (!offer) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+  if (extend && !await mayExtend(user.id)) throw new UserError('Ijarani uzaytirish hozir ishlamayapti');
+  const nft = extend ? await getRunningRental(user.id, extend) : wanted;
+  const [found, terms] = await Promise.all([extend ? moreDays(nft) : findRent(nft).then(item => item && { item, endsAt: 0 }), rentTerms(config)]).catch(busy);
+  const offer = found?.item;
+  if (extend && !offer) throw new UserError('Bu ijara tugagan yoki hozir tugaydi');
+  if (!found || !offer) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
   if (days < offer.from || days > longestRent(offer, terms)) throw new UserError('Bu NFT’ni buncha kunga olib bo‘lmaydi. Kunini o‘zgartiring.');
   const now = rentPrice(offer.perDay, days, terms);
   // The rate of TON moves every minute: within 3% the buyer pays what they saw, or less when it has become cheaper.
   if (unitPrice < now * 0.97) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
-  if (!(await linkTelegram(user, true)).ready) throw new UserError('Avval Telegram’ni ulang');
+  if (!extend && !(await linkTelegram(user, true)).ready) throw new UserError('Avval Telegram’ni ulang');
   // Asked before the buyer's money is touched: whether the gift is still there, and whether the shop's wallet can pay for it.
-  const payment = await rentPayment(nft, offer.perDay, days).catch((error): never => {
+  const payment = await rentPayment(nft, offer.perDay, days, Boolean(extend)).catch((error): never => {
     if (!(error instanceof DeliveryError)) throw error;
     console.warn('Rental refused before paying:', offer.name, days, 'days,', offer.perDay, 'a day:', error.message);
     if (error.retry) return busy();
     if (config.adminIds.includes(user.id)) throw new UserError(`${error.message} (buni faqat admin ko‘radi, pul yechilmadi)`);
+    if (extend) throw new UserError('Bu muddatga uzaytirib bo‘lmadi, pul yechilmadi. Kunini o‘zgartirib ko‘ring.');
     hideRent(nft);
     throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
   });
@@ -42,7 +47,7 @@ async function rental(user: TelegramWebAppUser, { nft, days, unitPrice }: { nft:
     if (allow('rent-wallet', 1)) void announceLowWallet(Number(wallet.balance) / 1e9, wallet.address);
     throw new UserError('Do‘kon zaxirasi bu ijaraga hozir yetmaydi. Kamroq kun yoki arzonroq NFT tanlang.');
   }
-  return { kind: 'nft' as const, nft, name: offer.name, days, price: Math.min(unitPrice, now), perDay: offer.perDay, method: 'balance' as const, recipient: user.username ?? '' };
+  return { kind: 'nft' as const, nft, name: offer.name, days, price: Math.min(unitPrice, now), perDay: offer.perDay, method: 'balance' as const, recipient: user.username ?? '', more: extend ? { order: extend, endsAt: found.endsAt } : undefined };
 }
 
 export function POST(request: Request) {
@@ -55,7 +60,7 @@ export function POST(request: Request) {
       z.object({ kind: z.literal('stars'), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), quantity: z.number().int().min(1).max(1_000_000), unitPrice: z.number().int().optional() }).extend(requestId.shape),
       z.object({ kind: z.literal('gift'), gift: z.string().max(30), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
       z.object({ kind: z.literal('premium'), months: z.union([z.literal(3), z.literal(6), z.literal(12)]), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
-      z.object({ kind: z.literal('nft'), nft: z.string().max(80), days: z.number().int().positive(), method: z.literal('balance'), unitPrice: z.number().int().positive() }).extend(requestId.shape),
+      z.object({ kind: z.literal('nft'), nft: z.string().max(80), days: z.number().int().positive(), method: z.literal('balance'), unitPrice: z.number().int().positive(), extend: z.string().uuid().optional() }).extend(requestId.shape),
       z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }).extend(requestId.shape),
     ]).safeParse(await readJson(request));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
