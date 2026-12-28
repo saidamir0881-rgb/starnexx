@@ -175,7 +175,7 @@ const tests = {
     assert.equal((await me(1)).balance, 10100);
     assert.equal(await statusOf(1, order), 'completed');
     const { leaders } = await call(1, '/api/leaderboard');
-    assert.deepEqual(leaders, [{ name: 'U1', stars: 50, isMe: true }]);
+    assert.deepEqual(leaders, [{ name: 'U1', amount: 20_000, isMe: true }, { name: 'U7', amount: 10_000, isMe: false }]);
   },
   async 'a purchase repeated after a lost answer is paid once'() {
     await me(35); await fund(35, 50_000);
@@ -482,14 +482,18 @@ const tests = {
     await shop({ autoDelivery: 0 });
   },
   async 'weekly prizes differ by place and are paid once'() {
-    assert.deepEqual((await call(1, '/api/config')).weeklyPrizes, [10000, 5000, 3000]);
+    { const { ranking, weeklyPrizes } = await call(1, '/api/config'); assert.deepEqual([ranking, weeklyPrizes], [false, []]); } // Hidden until the admin switches it on.
+    await shop({ rankingOn: 1 }); { const { ranking, weeklyPrizes } = await call(1, '/api/config'); assert.deepEqual([ranking, weeklyPrizes], [true, [10000, 5000, 3000]]); }
     const places = [71, 72, 73, 74];
     for (const [i, id] of places.entries()) {
       await me(id);
-      await admin({ action: 'adjust', userId: id, amount: 100000, note: '', requestId: crypto.randomUUID() });
+      await business((await topup(id, 100_000 - i * 10_000)).paymentAmount);
       const { order } = await stars(id, 'balance', 400 - i * 50);
       assert.equal((await admin({ action: 'complete', id: order.id })).status, 200);
     }
+    // Money paid by card counts, not Stars: also what the admin confirmed by a receipt, but not what the admin added.
+    await me(75); await fund(75, 900_000); const byHand = await topup(75, 75_000); await press(ADMIN, `paid:${byHand.id}`); assert.equal((await me(75)).balance, 975_000);
+    const { leaders } = await call(72, '/api/leaderboard'); assert.deepEqual(leaders.filter(({ name }) => /^U7[1-5]$/.test(name)).map(({ name, amount, isMe }) => [name, amount, isMe]), [['U71', 100_000, false], ['U72', 90_000, true], ['U73', 80_000, false], ['U75', 75_000, false], ['U74', 70_000, false]]);
     const slow = await topup(37, 10000); // Its time runs out before the buyer sends the picture.
     // Only a direct change of the database can move these purchases to last week.
     stopApp(); await new Promise(resolve => setTimeout(resolve, 1000));
@@ -780,6 +784,7 @@ const tests = {
   },
   async 'promo codes, invitations and links bring customers, each reward once'() {
     const grow = (body, id = ADMIN) => call(id, '/api/admin/growth', body), redeem = (id, code) => call(id, '/api/promo', { code });
+    const promoShown = async () => (await call(1, '/api/config')).promo; assert.equal(await promoShown(), false); await shop({ promoOn: 1 }); assert.equal(await promoShown(), true); await shop({ promoOn: 0 });
     const begin = (id, link) => hook({ message: { message_id: 1, date: now(), chat: { id, type: 'private' }, from: { id, first_name: `U${id}`, username: `user${id}` }, text: `/start${link ? ` ${link}` : ''}` } });
     const promo = { action: 'promo', code: 'YANGI', amount: 2000, uses: 2, days: 7, newOnly: true };
     assert.equal((await grow(promo, 1)).status, 403); assert.equal((await call(1, '/api/admin/growth')).status, 403);

@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Clock3, Copy, Info, Minus, Plus, Search, SlidersHorizontal, Wallet } from 'lucide-react';
 import { api, formatDate, money } from './client';
+import { NftArt } from './nft-art';
 import { longestRent, rentBands, rentPrice, rentSorts, type RentItem, type RentLink, type RentPage, type RentTerms } from './rent';
 
 function RentPicture({ item, size }: { item: RentItem; size: number }) {
   const [broken, setBroken] = useState(false);
-  return <span className="rent-picture" style={{ width: size, height: size }}>{broken || !item.picture ? '🖼' : <img src={item.picture} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)}/>}</span>;
+  return <span className="rent-picture" style={{ width: size, height: size }}>{broken || !item.picture ? <NftArt size={Math.round(size / 2)}/> : <img src={item.picture} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)}/>}</span>;
 }
 
+export const RentWait = () => <div className="shelf-grid" aria-hidden="true">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>;
 const everything = { kind: '', model: '', backdrop: '', band: 'all', sort: 'mix', q: '' };
 /** `first`: the unfiltered beginning, read together with the shop. */
 export function RentShelf({ first, onPick }: { first: RentPage; onPick: (item: RentItem, terms: RentTerms) => void }) {
@@ -30,9 +32,10 @@ export function RentShelf({ first, onPick }: { first: RentPage; onPick: (item: R
   }, [filter]);
   useEffect(() => { if (begun.current || filter !== everything) void load(0); begun.current = true; }, [filter, first, load]);
   useEffect(() => { const timer = window.setTimeout(() => setFilter(now => now.q === search.trim() ? now : { ...now, q: search.trim() }), 400); return () => window.clearTimeout(timer); }, [search]);
+  const { items, total, terms, kinds, models, backdrops } = shown;
   // The first list of the day is still being read: more gifts come in a few seconds.
-  useEffect(() => { if (!shown.loading || page) return; const timer = window.setTimeout(() => void load(0), 4000); return () => window.clearTimeout(timer); }, [shown, page, load]);
-  const { items, total, terms, kinds, models, backdrops } = shown, chosen = [filter.kind, filter.model, filter.backdrop, filter.band === 'all' ? '' : filter.band].filter(Boolean).length;
+  useEffect(() => { if (!shown.loading || page) return; const timer = window.setTimeout(() => void load(0), items.length ? 4000 : 1500); return () => window.clearTimeout(timer); }, [shown, page, load, items.length]);
+  const chosen = [filter.kind, filter.model, filter.backdrop, filter.band === 'all' ? '' : filter.band].filter(Boolean).length;
   const pick = (label: string, value: string, options: readonly (readonly [string, string])[], onChange: (value: string) => void) =>
     <label><span>{label}</span><select value={value} onChange={event => onChange(event.target.value)}>{options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>;
   const all = (list: string[], none: string) => [['', none] as const, ...list.map(name => [name, name] as const)];
@@ -48,6 +51,7 @@ export function RentShelf({ first, onPick }: { first: RentPage; onPick: (item: R
     <div className="shelf-note"><span>{shown.loading ? 'Ro‘yxat to‘lyapti…' : `${total.toLocaleString('ru-RU')} ta NFT, o‘z profilingizda turadi`}</span></div>
     {terms && <div className={`shelf-grid${busy ? ' rent-busy' : ''}`}>{items.map((item, i) => <button className="shelf-card gift-card rent-card" key={item.id} style={{ '--i': Math.min(i % 30, 8) } as React.CSSProperties} onClick={() => onPick(item, terms)}>
       <RentPicture item={item} size={124}/><span className="card-name"><strong>{item.name.replace(/\s*#\d+$/, '')}</strong><small>{item.name.match(/#\d+$/)?.[0]}, {item.from} kun</small></span><span className="card-price">{money(rentPrice(item.perDay, item.from, terms))}</span></button>)}</div>}
+    {!items.length && shown.loading && <RentWait/>}
     {!items.length && !shown.loading && !busy && <p className="rent-none">Bunday NFT topilmadi. Filtrni o‘zgartirib ko‘ring.</p>}
     {items.length < total && <button className="edit-amount" disabled={busy} onClick={() => void load(page + 1)}>{busy ? 'Yuklanmoqda…' : 'Yana ko‘rsatish'}</button>}</>;
 }

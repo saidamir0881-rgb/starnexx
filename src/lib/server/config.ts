@@ -37,7 +37,7 @@ export const settingLimits = {
   /** The shop's look: 0 follows the calendar, 1–4 is winter, spring, summer or autumn. */
   season: [0, 4],
   /** Buyers are asked for a rating, and the shop shows what they said. */
-  reviewsOn: [0, 1],
+  reviewsOn: [0, 1], promoOn: [0, 1], rankingOn: [0, 1],
 } as const satisfies Record<string, readonly [number, number]>;
 export type SettingName = keyof typeof settingLimits;
 
@@ -89,6 +89,8 @@ export function getConfig() {
     rentMax: 3_000_000,
     season: 0,
     reviewsOn: 1,
+    promoOn: 0,
+    rankingOn: 0,
     premiumOn: 0,
     autoPremium: 0,
     dailyPremium: 10,

@@ -167,6 +167,15 @@ function GiftSettings({ data, say, onChanged }: { data: Overview; say: Say; onCh
 }
 
 type ChannelSetting = 'channelPosts' | 'channelReport' | 'channelRequired';
+function RankingSwitch({ settings, say, onChanged }: { settings: Settings; say: Say; onChanged: () => void }) {
+  const on = settings.rankingOn === 1;
+  const toggle = async () => {
+    try { await api('/api/admin', { action: 'settings', values: { rankingOn: on ? 0 : 1 } }); say(on ? 'Reyting do‘kondan yashirildi.' : 'Reyting va sovrinlar endi do‘konda ko‘rinadi.'); onChanged(); }
+    catch (error) { say(error instanceof Error ? error.message : 'Xatolik', true); }
+  };
+  return <div className="config-row"><div><strong className={on ? 'auto-on' : ''}>Haftalik reyting {on ? 'yoqilgan' : 'o‘chirilgan'}</strong><span>Karta orqali eng ko‘p pul kiritganlar ro‘yxati</span></div><Confirm key={String(on)} className={`admin-action${on ? '' : ' complete'}`} label={on ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>;
+}
+
 function ChannelSettings({ data, say, onChanged }: { data: Overview; say: Say; onChanged: () => void }) {
   const toggle = async (name: ChannelSetting) => {
     try { await api('/api/admin', { action: 'settings', values: { [name]: data.settings[name] ? 0 : 1 } }); say('Saqlandi.'); onChanged(); }
@@ -262,6 +271,7 @@ export default function AdminPage() {
         <ChannelSettings data={data} say={say} onChanged={load}/>
         <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>To‘lov va bonus</h2></div></div>
           <div className="config-row"><div><strong>Avtomatik tasdiqlash</strong><span>{data.notice ? `Oxirgi HUMO xabari: ${formatDate(data.notice.receivedAt)}` : 'Telegram Business orqali HUMO xabari hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div>
+          <RankingSwitch settings={data.settings} say={say} onChanged={load}/>
           {data.settings.weeklyBonus + data.settings.weeklyBonus2 + data.settings.weeklyBonus3 > 0 && <div className="config-row"><div><strong>O‘tgan hafta top-3 bonusi</strong><span>🥇 {money(data.settings.weeklyBonus)} · 🥈 {money(data.settings.weeklyBonus2)} · 🥉 {money(data.settings.weeklyBonus3)}</span></div><Confirm disabled={busy} label="Bonusni berish" onConfirm={() => act({ action: 'weekly_bonus' })}/></div>}
         </section></>}
     </>}

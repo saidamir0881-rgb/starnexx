@@ -632,17 +632,19 @@ export async function requestDelivery(id: string) {
   });
 }
 
-type Rank = { userId: number; name: string | null; stars: number };
-const ranking = (q: Query, from: string, to: string, limit: number) => q<Rank>(`select o.user_id as "userId", u.first_name as name, sum(o.quantity)::int as stars
+type Rank = { userId: number; name: string | null; amount: number };
+/** Who paid the most money in by card, whether the bank's notice or the admin with a receipt confirmed it. What the admin added by hand, bonuses and cashback do not count.
+ *  Until 28 December 2026 the ranking counted Stars, and the prizes of those weeks go by that. */
+const ranking = (q: Query, from: string, to: string, limit: number, byStars = false) => q<Rank>(`select o.user_id as "userId", u.first_name as name, sum(${byStars ? 'o.quantity' : 'o.total'})::bigint as amount
   from starnex.orders o join starnex.users u on u.id = o.user_id
-  where o.kind = 'stars' and o.status = 'completed' and o.completed_at >= ${from} and o.completed_at < ${to}
-  group by o.user_id, u.first_name order by stars desc, max(o.completed_at) limit ${limit}`);
+  where ${byStars ? "o.kind = 'stars'" : "o.kind = 'balance' and o.method = 'card'"} and o.status = 'completed' and o.completed_at >= ${from} and o.completed_at < ${to}
+  group by o.user_id, u.first_name order by amount desc, max(o.completed_at) limit ${limit}`);
 
 export async function getLeaderboard(userId: number) {
   return transaction(async q => {
     const rows = await ranking(q, weekStart, `${weekStart} + interval '7 days'`, 20);
     const [week] = await q<{ endsAt: Date }>(`select ${weekStart} + interval '7 days' as "endsAt"`);
-    return { endsAt: week.endsAt, leaders: rows.map(row => ({ name: row.name || 'Xaridor', stars: row.stars, isMe: row.userId === userId })) };
+    return { endsAt: week.endsAt, leaders: rows.map(row => ({ name: row.name || 'Xaridor', amount: row.amount, isMe: row.userId === userId })) };
   });
 }
 
@@ -653,7 +655,7 @@ export async function payWeeklyBonus() {
     await q('select pg_advisory_xact_lock(746103)');
     const prefix = `weekly:${week.key}:`;
     if ((await q('select 1 from starnex.ledger where key like $1 limit 1', [`${prefix}%`])).length) throw new UserError('O‘tgan hafta bonusi allaqachon berilgan');
-    const leaders = await ranking(q, `${weekStart} - interval '7 days'`, weekStart, prizes.length);
+    const leaders = await ranking(q, `${weekStart} - interval '7 days'`, weekStart, prizes.length, week.key < '2026-12-28');
     const winners = leaders.map(({ userId }, i) => ({ userId, place: i + 1, amount: prizes[i] })).filter(winner => winner.amount > 0);
     if (!winners.length) throw new UserError('O‘tgan hafta uchun g‘oliblar yo‘q');
     for (const winner of winners) await changeBalance(q, { key: `${prefix}${winner.userId}`, userId: winner.userId, orderId: null, type: 'weekly_bonus', amount: winner.amount });

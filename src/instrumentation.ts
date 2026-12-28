@@ -14,6 +14,8 @@ export async function register() {
     watchWaiting(0);
     watchRentals(0);
     (await import('./lib/server/gift-list')).watchGifts();
+    const [{ warmRents }, { getShopConfig }] = await Promise.all([import('./lib/server/rent'), import('./lib/server/store')]);
+    void getShopConfig().then(warmRents).catch(error => console.error('Could not read the rentals:', error instanceof Error ? error.message : error));
     (await import('./lib/server/growth')).runBroadcasts(); // Goes on with a message that a restart interrupted.
   }
 }

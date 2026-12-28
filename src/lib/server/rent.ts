@@ -100,13 +100,15 @@ async function load() {
   if (!answers) throw refused;
   shelf.at = Date.now();
 }
+const old = () => Date.now() - shelf.at >= 6 * fresh;
+/** Reads the list when the server starts, before the first customer asks for it. */
+export async function warmRents(shop: AppConfig) { if (shop.rentOn && !missingRentSettings().length) await ready(60_000); }
 /** Makes sure there is something to show. Later readings go on behind the customer's back: a gift that is gone is refused before any money moves. */
-async function ready() {
+async function ready(patience: number) {
   if (Date.now() - shelf.at < fresh) return;
   const loading = shared.starnexRentLoad ??= load().finally(() => { shared.starnexRentLoad = undefined; });
-  if (Date.now() - shelf.at < 6 * fresh) return void loading.catch(() => {});
-  if (!shelf.at) return void await Promise.race([loading, wait(6000)]); // The first customer sees what has been read so far.
-  await loading;
+  if (!old()) return void loading.catch(() => {});
+  await Promise.race([loading, wait(patience)]); // The first customer sees what is there so far, and the rest a moment later.
 }
 /** Up to a thousand of one kind, for whoever looks into it. */
 async function deepen(address: string) {
@@ -136,7 +138,7 @@ const bare = ({ id, name, picture, perDay, from, to, model, backdrop }: Kept): R
 
 /** One page of the gifts that fit the filter, each at the price of its shortest rental. */
 export async function rentPage(shop: AppConfig, filter: RentFilter): Promise<RentPage> {
-  const [terms] = await Promise.all([rentTerms(shop), ready()]);
+  const [terms] = await Promise.all([rentTerms(shop), ready(1200)]);
   const chosen = filter.kind && shelf.order.find(address => shelf.kinds.get(address)?.[0]?.kind === filter.kind);
   if (chosen) await deepen(chosen);
   const [, , low, high] = rentBands.find(([name]) => name === filter.band) ?? rentBands[0], search = filter.search.trim().toLowerCase().replace(/^#/, '');
@@ -148,7 +150,7 @@ export async function rentPage(shop: AppConfig, filter: RentFilter): Promise<Ren
   const found = ranked.filter(({ item, price }) => (!filter.kind || item.kind === filter.kind) && (!filter.model || item.model === filter.model) && (!filter.backdrop || item.backdrop === filter.backdrop)
     && price >= low && price <= high && (!search || item.name.toLowerCase().includes(search)));
   found.sort(filter.sort === 'cheap' ? (a, b) => a.price - b.price || a.place - b.place : filter.sort === 'dear' ? (a, b) => b.price - a.price || a.place - b.place : (a, b) => a.rank - b.rank || a.place - b.place);
-  const loading = !shelf.at;
+  const loading = old();
   return {
     open: loading || priced.some(list => list.length), loading, terms, total: found.length, items: found.slice(filter.page * PAGE, (filter.page + 1) * PAGE).map(({ item }) => bare(item)),
     kinds: filter.page ? [] : priced.filter(list => list.length).map(list => ({ name: list[0].item.kind, count: list.length })),
@@ -158,7 +160,7 @@ export async function rentPage(shop: AppConfig, filter: RentFilter): Promise<Ren
 
 /** A gift by its address, while it is on the shelf. */
 export async function findRent(id: string): Promise<RentItem | null> {
-  await ready();
+  await ready(6000);
   for (const address of shelf.order) { const item = present(address).find(item => item.id === id); if (item) return bare(item); }
   return null;
 }

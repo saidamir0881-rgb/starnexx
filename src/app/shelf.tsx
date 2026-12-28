@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { money } from './client';
 import type { Gift } from './gifts';
+import { NftArt } from './nft-art';
 import { PremiumArt } from './premium-shelf';
 
 export function Stars({ size = 26 }: { size?: number }) {
@@ -17,7 +18,7 @@ export function ShelfSwitch({ shelf, shelves, fresh, onChange }: { shelf: Shelf;
     <button role="tab" aria-selected={shelf === 'stars'} onClick={() => onChange('stars')}><Stars size={22}/> Stars</button>
     {shelves.includes('premium') && <button role="tab" aria-selected={shelf === 'premium'} onClick={() => onChange('premium')}><PremiumArt size={22}/> Premium{fresh && <em className="switch-new">Yangi</em>}</button>}
     {shelves.includes('gifts') && <button role="tab" aria-selected={shelf === 'gifts'} onClick={() => onChange('gifts')}><span className="switch-gift">🎁</span> Sovg‘alar</button>}
-    {shelves.includes('rent') && <button role="tab" aria-selected={shelf === 'rent'} onClick={() => onChange('rent')}><span className="switch-gift">🖼</span> Ijara</button>}</div>;
+    {shelves.includes('rent') && <button role="tab" aria-selected={shelf === 'rent'} onClick={() => onChange('rent')}><NftArt size={24}/> Ijara</button>}</div>;
 }
 
 export function StarShelf({ amounts, price, onPick, onHelp }: { amounts: number[]; price: number; onPick: (amount: number) => void; onHelp: () => void }) {

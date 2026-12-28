@@ -22,7 +22,7 @@ const menu = (channelUrl?: string | null) => ({ inline_keyboard: [
 const back = (screen: Screen) => ({ inline_keyboard: [[screen === 'support' ? writeButton() : shopButton()], [...(screen === 'orders' || screen === 'help' ? [{ text: '💬 Yordam', callback_data: 'show:support' }] : []), { text: '◀️ Bosh menyu', callback_data: 'show:start' }]] });
 
 async function welcome(user: User) {
-  const config = await getShopConfig(), prizes = weeklyPrizes(config);
+  const config = await getShopConfig(), prizes = config.rankingOn ? weeklyPrizes(config) : [];
   const { pricePerStar, minStars, cashbackPercent } = config;
   return [
     `Salom, ${(user.first_name || 'do‘stim').slice(0, 64)}! 👋`, '',

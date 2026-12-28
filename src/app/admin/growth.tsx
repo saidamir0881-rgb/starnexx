@@ -57,7 +57,14 @@ function Links({ data, say, reload }: { data: Data; say: Say; reload: () => Prom
     <p className="muted" style={{ fontSize: 12 }}>Faqat botga birinchi marta kirganlar hisoblanadi.</p></section>;
 }
 
-function Promos({ data, say, reload }: { data: Data; say: Say; reload: () => Promise<void> }) {
+function Promos({ data, settings, say, reload, onChanged }: { data: Data; settings: Settings; say: Say; reload: () => Promise<void>; onChanged: () => void }) {
+  const [switching, setSwitching] = useState(false), shown = settings.promoOn === 1;
+  const toggle = async () => {
+    setSwitching(true);
+    try { await api('/api/admin', { action: 'settings', values: { promoOn: shown ? 0 : 1 } }); say(shown ? 'Promokod joyi do‘kondan yashirildi.' : 'Promokod joyi endi Bonuslar bo‘limida ko‘rinadi.'); onChanged(); }
+    catch (error) { say(problem(error), true); }
+    setSwitching(false);
+  };
   const [draft, setDraft] = useState({ code: '', amount: '2000', uses: '50', days: '7' });
   const [newOnly, setNewOnly] = useState(true);
   const amount = Number(draft.amount), uses = Number(draft.uses), days = Number(draft.days);
@@ -66,6 +73,7 @@ function Promos({ data, say, reload }: { data: Data; say: Say; reload: () => Pro
   const run = async (body: object, done: string) => { try { await api('/api/admin/growth', body); say(done); } catch (error) { say(problem(error), true); } await reload(); };
   const field = (name: 'amount' | 'uses' | 'days', label: string, hint: string) => <label className="config-row"><div><strong>{label}</strong><span>{hint}</span></div><input type="number" inputMode="numeric" value={draft[name]} onChange={event => setDraft({ ...draft, [name]: event.target.value })}/></label>;
   return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Promokod</h2><p>Mijoz uni do‘kondagi Bonuslar bo‘limiga yozadi</p></div></div>
+    <div className="config-row"><div><strong className={shown ? 'auto-on' : ''}>Do‘konda {shown ? 'ko‘rinadi' : 'yashirilgan'}</strong><span>{shown ? 'Mijozlar kod yoza oladi' : 'Kod tarqatishdan oldin yoqing'}</span></div><Confirm key={String(shown)} className={`admin-action${shown ? '' : ' complete'}`} disabled={switching} label={shown ? 'Yashirish' : 'Ko‘rsatish'} onConfirm={toggle}/></div>
     <input className="note-input" aria-label="Promokod" maxLength={20} placeholder="Kod, masalan: YANGI2027" value={draft.code} onChange={event => setDraft({ ...draft, code: event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '') })}/>
     {field('amount', 'Bir kishiga', 'so‘m, balansiga tushadi')}{field('uses', 'Necha kishiga', 'har kim bir marta')}{field('days', 'Muddati', 'kun')}
     <label className="check-line"><input type="checkbox" checked={newOnly} onChange={event => setNewOnly(event.target.checked)}/> Faqat hali xarid qilmaganlarga</label>
@@ -101,7 +109,7 @@ export function Growth({ settings, say, onChanged }: { settings: Settings; say: 
   const sending = data?.broadcasts.some(item => item.state === 'sending');
   useEffect(() => { if (!sending) return; const timer = window.setInterval(() => void reload(), 3000); return () => window.clearInterval(timer); }, [sending, reload]);
   if (!data) return <div className="admin-empty">Yuklanmoqda…</div>;
-  return <><Send data={data} say={say} reload={reload}/><Links data={data} say={say} reload={reload}/><Promos data={data} say={say} reload={reload}/><Reviews data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/>
+  return <><Send data={data} say={say} reload={reload}/><Links data={data} say={say} reload={reload}/><Promos data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/><Reviews data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/>
     <SettingsForm title="Do‘st taklif qilish" hint={settings.referralBonus ? `${count(data.invited.people)} kishi taklif bilan keldi, ${money(data.invited.paid)} bonus berildi` : 'Hozir o‘chiq. Bonus summasini yozsangiz, do‘konda chiqadi'} fields={[['referralBonus', 'Taklif uchun bonus', 'so‘m, do‘sti birinchi xaridini olgach. 0 — o‘chirilgan']]} settings={settings} say={say} onChanged={onChanged}>
       <p className="muted" style={{ margin: 0, fontSize: 12 }}>Bonus 50 ⭐ dan qoladigan foydadan kichik bo‘lsin, aks holda soxta takliflar zarar keltiradi.</p></SettingsForm></>;
 }
