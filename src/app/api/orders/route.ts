@@ -29,10 +29,11 @@ async function rental(user: TelegramWebAppUser, { nft, days, unitPrice }: { nft:
   if (unitPrice < now * 0.97) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
   if (!(await linkTelegram(user, true)).ready) throw new UserError('Avval Telegram’ni ulang');
   // Asked before the buyer's money is touched: whether the gift is still there, and whether the shop's wallet can pay for it.
-  const payment = await rentPayment(nft, offer.perDay, days).catch(error => {
+  const payment = await rentPayment(nft, offer.perDay, days).catch((error): never => {
     if (!(error instanceof DeliveryError)) throw error;
-    console.warn('Rental refused before paying:', error.message);
+    console.warn('Rental refused before paying:', offer.name, days, 'days,', offer.perDay, 'a day:', error.message);
     if (error.retry) return busy();
+    if (config.adminIds.includes(user.id)) throw new UserError(`${error.message} (buni faqat admin ko‘radi, pul yechilmadi)`);
     hideRent(nft);
     throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
   });

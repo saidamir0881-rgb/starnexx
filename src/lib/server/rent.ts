@@ -17,6 +17,12 @@ export class MarketError extends Error {
   get passing() { return this.status === 0 || this.status === 429 || this.status >= 500; }
 }
 
+/** The market words its refusals in more than one way. */
+function reason(data: unknown) {
+  const { detail, reason, message, error } = (data ?? {}) as Record<string, unknown>, found = [detail, reason, message, error].find(Boolean) ?? data;
+  return (typeof found === 'string' ? found : JSON.stringify(found) ?? '').slice(0, 300);
+}
+
 async function ask<T>(path: string, body?: unknown, seconds = 20): Promise<T> {
   const { token, base } = env();
   const response = await fetch(base + path, {
@@ -24,7 +30,7 @@ async function ask<T>(path: string, body?: unknown, seconds = 20): Promise<T> {
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(seconds * 1000), cache: 'no-store',
   }).catch(() => { throw new MarketError(0, 'Marketapp javob bermadi'); });
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new MarketError(response.ok ? 0 : response.status, typeof data?.detail === 'string' ? data.detail.slice(0, 200) : `Marketapp javobi: ${response.status}`, Number(response.headers.get('retry-after')) || 0);
+  if (!response.ok || !data) throw new MarketError(response.ok ? 0 : response.status, data ? reason(data) : `Marketapp javobi: ${response.status}`, Number(response.headers.get('retry-after')) || 0);
   return data as T;
 }
 

@@ -111,7 +111,7 @@ function rentals(request, path, query, body) {
   if (path.endsWith('/pay/')) {
     market.pays += 1;
     const item = market.items.find(item => item.nft_address === nft);
-    if (!item || market.trouble === 'gone' || (market.trouble === 'late' && market.pays > market.until) || body.price_per_day !== item.price_per_day) return [400, { detail: 'NFT is not available for rent' }];
+    if (!item || market.trouble === 'gone' || (market.trouble === 'late' && market.pays > market.until) || body.price_per_day !== item.price_per_day) return [400, { reason: 'NFT is not available for rent' }];
     const invoice = { id: `rent${world.invoices.size}`, nft, duration: body.duration, amount: BigInt(item.price_per_day) * BigInt(body.duration / 86400) + (market.trouble === 'greedy' ? 5_000_000_000n : 100_000_000n) };
     invoice.payload = beginCell().storeUint(7, 32).storeStringTail(invoice.id).endCell(); world.invoices.set(invoice.id, invoice);
     return [200, { transaction: { validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: FRAGMENT_WALLET.toString(), amount: String(invoice.amount), payload: invoice.payload.toBoc().toString('base64'), stateInit: null }] } }];
