@@ -146,7 +146,8 @@ export default function Home() {
   useEffect(() => {
     if (!known) return;
     let left: string | null = null;
-    try { left = sessionStorage.getItem('renting'); sessionStorage.removeItem('renting'); } catch { /* storage may be blocked */ }
+    // The buyer closed the shop to confirm in the bot's chat, or it was reloaded meanwhile.
+    try { const [id, at] = (localStorage.getItem('renting') ?? '').split(' '); if (Date.now() - Number(at) < 5 * 60_000) left = id; localStorage.removeItem('renting'); } catch { /* storage may be blocked */ }
     void loadRents(left).then(page => { if (page?.one && page.terms) { setShelf('rent'); setRent({ item: page.one, terms: page.terms, resume: true }); setModal('rent'); } });
   }, [known, loadRents]);
 
@@ -257,6 +258,7 @@ export default function Home() {
     attempt.current = null;
     setAccount(current => current && { ...current, orders: [order, ...current.orders.filter(other => other.id !== order.id)] });
     setPayOrderId(order.id); setModal('pay');
+    if (order.kind === 'nft') try { localStorage.removeItem('renting'); } catch { /* storage may be blocked */ }
     if (order.kind === 'nft') void loadRents(); // Nobody else can take this one now.
     void refresh();
   });
@@ -296,9 +298,9 @@ export default function Home() {
   };
   const openRef = useRef(openLink);
   openRef.current = openLink;
-  const openConfirm = useCallback((url: string) => {
-    try { if (modal === 'rent' && rent && sessionStorage.getItem('waited') === '1') sessionStorage.setItem('renting', rent.item.id); } catch { /* storage may be blocked */ }
-    openRef.current(url, true);
+  const openConfirm = useCallback((url: string, stay = true) => {
+    try { if (modal === 'rent' && rent) localStorage.setItem('renting', `${rent.item.id} ${Date.now()}`); } catch { /* storage may be blocked */ }
+    openRef.current(url, stay);
   }, [modal, rent]);
   const openChannel = (url: string) => { openLink(url); void api('/api/join', {}).catch(() => {}); };
   const openSupport = (orderId?: string) => openLink(supportUrl(orderId));

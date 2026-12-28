@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Clock3, Info, Minus, Plus, Search, Send, SlidersHorizontal, Wallet } from 'lucide-react';
+import { ArrowRight, Check, Clock3, Copy, Info, Minus, Plus, Search, Send, SlidersHorizontal, Wallet } from 'lucide-react';
 import { api, money } from './client';
 import { longestRent, rentBands, rentPrice, rentSorts, type RentItem, type RentLink, type RentPage, type RentTerms } from './rent';
 
@@ -53,47 +53,53 @@ export function RentShelf({ first, onPick }: { first: RentPage; onPick: (item: R
 }
 
 /** Telegram's own confirmation, which lets the rented gift appear on this profile. No password or code is asked for here. */
-function useTelegramLink(openLink: (url: string) => void, flash: (text: string) => void, resume: boolean) {
-  const [state, setState] = useState<{ ready: boolean; waiting: boolean; link: string | null }>({ ready: false, waiting: resume, link: null });
+function useTelegramLink(openLink: Helpers['openLink'], flash: (text: string) => void, resume: boolean) {
+  const [state, setState] = useState<{ ready: boolean; waiting: boolean; link: string | null; chat: string }>({ ready: false, waiting: resume, link: null, chat: '' });
   const [busy, setBusy] = useState(false);
-  const ask = useCallback(async (action: 'link' | 'send') => {
+  const begin = useCallback(async () => {
     setBusy(true);
     try {
-      const { ready, link } = await api<RentLink>('/api/rent', { action });
-      setState({ ready, waiting: !ready, link });
-      if (action === 'send') flash('Havola bot chatiga yuborildi. Chatda bosib, tasdiqlang.');
-      else if (link) openLink(link);
-      return ready;
-    } catch (error) { flash(error instanceof Error ? error.message : 'Xatolik'); return false; } finally { setBusy(false); }
+      const { ready, link, chat = '' } = await api<RentLink>('/api/rent', { action: 'link' });
+      setState({ ready, waiting: !ready, link, chat });
+      if (link) openLink(link);
+    } catch (error) { flash(error instanceof Error ? error.message : 'Xatolik'); } finally { setBusy(false); }
   }, [openLink, flash]);
+  // Whoever has confirmed before, or came back from the chat, does not have to press anything.
+  useEffect(() => {
+    let current = true;
+    if (!resume) api<RentLink>('/api/rent', { action: 'look' }).then(({ ready }) => { if (current && ready) setState(now => ({ ...now, ready, waiting: false })); }).catch(() => {});
+    return () => { current = false; };
+  }, [resume]);
   useEffect(() => {
     if (!state.waiting) return;
     let asking = false;
     const timer = window.setInterval(() => {
       if (document.hidden || asking) return;
       asking = true;
-      api<RentLink>('/api/rent', { action: 'look' }).then(({ ready, link }) => setState(now => ({ ready, waiting: !ready, link: link ?? now.link })))
-        .catch(error => { flash(error.message); setState({ ready: false, waiting: false, link: null }); }).finally(() => { asking = false; });
+      api<RentLink>('/api/rent', { action: 'look' }).then(({ ready, link, chat }) => setState(now => ({ ready, waiting: !ready, link: link ?? now.link, chat: chat ?? now.chat })))
+        .catch(error => { flash(error.message); setState({ ready: false, waiting: false, link: null, chat: '' }); }).finally(() => { asking = false; });
     }, 2200);
     return () => window.clearInterval(timer);
   }, [state.waiting, flash]);
-  return { ...state, busy, begin: () => ask('link'), send: () => ask('send') };
+  const copy = () => { if (state.link) navigator.clipboard.writeText(state.link).then(() => flash('Nusxalandi. Istalgan chatga qo‘yib, ustiga bosing.'), () => flash('Nusxalab bo‘lmadi.')); };
+  return { ...state, busy, begin, copy, openChat: () => openLink(state.chat, false) };
 }
 type Link = ReturnType<typeof useTelegramLink>;
 
 function LinkStep({ link }: { link: Link }) {
-  return <>{link.waiting ? <div className="service-note"><Clock3 size={17}/><span>Telegram’da chiqqan oynada <b>shu akkauntingizni</b> tasdiqlang, keyin shu yerga qayting. O‘zi davom etadi.</span></div>
+  return <>{link.waiting ? <div className="service-note"><Clock3 size={17}/><span>{link.chat ? <>Bot chatiga <b>“✅ Telegram’ni ulash”</b> tugmasi keldi. Uni bosib tasdiqlang, keyin do‘konga qayting: shu joydan davom etasiz. Havola 2 daqiqa ishlaydi.</> : <>Telegram’da chiqqan oynada <b>shu akkauntingizni</b> tasdiqlang, keyin shu yerga qayting. O‘zi davom etadi.</>}</span></div>
     : <div className="service-note"><Info size={17}/><span>NFT profilingizga chiqishi uchun Telegram’da bir marta tasdiqlaysiz. Parol va kod so‘ralmaydi, pul hali yechilmaydi.</span></div>}
-    <button className="primary-button shine" disabled={link.busy} onClick={() => void link.begin()}>{link.busy ? 'Kuting…' : link.waiting ? 'Oynani qayta ochish' : 'Telegram’ni ulash'} <ArrowRight size={18}/></button>
-    {link.waiting && <button className="edit-amount" disabled={link.busy} onClick={() => void link.send()}><Send size={16}/> Ochilmadimi? Havolani botdan oling</button>}</>;
+    {link.waiting && link.chat ? <button className="primary-button shine" onClick={link.openChat}><Send size={18}/> Bot chatiga o‘tish</button>
+      : <button className="primary-button shine" disabled={link.busy} onClick={() => void link.begin()}>{link.busy ? 'Kuting…' : link.waiting ? 'Oynani qayta ochish' : 'Telegram’ni ulash'} <ArrowRight size={18}/></button>}
+    {link.waiting && link.link && <button className="edit-amount" onClick={link.copy}><Copy size={16}/> Havolani nusxalash</button>}</>;
 }
 
-type Helpers = { openLink: (url: string) => void; flash: (text: string) => void };
+type Helpers = { /** `stay`: the shop's window is kept open on a computer. */ openLink: (url: string, stay?: boolean) => void; flash: (text: string) => void };
 export function RentOrder({ item, terms, balance, busy, resume, openLink, flash, onTopup, onPay }: Helpers & { item: RentItem; terms: RentTerms; balance: number; busy: boolean; resume: boolean; onTopup: (short: number) => void; onPay: (days: number, price: number) => void }) {
   const most = Math.max(item.from, longestRent(item, terms)), enough = longestRent(item, terms, balance);
-  const [chosen, setChosen] = useState(() => { try { return resume && Number(sessionStorage.getItem('rent-days')) || item.from; } catch { return item.from; } });
+  const [chosen, setChosen] = useState(() => { try { return resume && Number(localStorage.getItem('rent-days')) || item.from; } catch { return item.from; } });
   const days = Math.min(most, Math.max(item.from, chosen)), price = rentPrice(item.perDay, days, terms), short = price - balance;
-  const set = (value: number) => { const next = Math.min(most, Math.max(item.from, value)); setChosen(next); try { sessionStorage.setItem('rent-days', String(next)); } catch { /* storage may be blocked */ } };
+  const set = (value: number) => { const next = Math.min(most, Math.max(item.from, value)); setChosen(next); try { localStorage.setItem('rent-days', String(next)); } catch { /* storage may be blocked */ } };
   const quick = [...new Set([item.from, 7, 30, most])].filter(n => n >= item.from && n <= most).slice(0, 4);
   const link = useTelegramLink(openLink, flash, resume);
   return <><div className="buy-hero"><span className="gift-hero rent-hero"><RentPicture item={item} size={176}/></span><h2>{item.name}</h2><span>{[item.model, item.backdrop].filter(Boolean).join(', ') || 'NFT sovg‘a, ijaraga'}</span></div>

@@ -12,7 +12,7 @@ export const missingRentSettings = () => [...(env().token ? [] : ['MARKETAPP_TOK
 
 /** `status` 0: no answer at all. */
 export class MarketError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, /** Seconds the market wants to be left alone. */ readonly after = 0) { super(message); }
   /** Worth asking again: nothing was refused. */
   get passing() { return this.status === 0 || this.status === 429 || this.status >= 500; }
 }
@@ -24,7 +24,7 @@ async function ask<T>(path: string, body?: unknown, seconds = 20): Promise<T> {
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(seconds * 1000), cache: 'no-store',
   }).catch(() => { throw new MarketError(0, 'Marketapp javob bermadi'); });
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new MarketError(response.ok ? 0 : response.status, typeof data?.detail === 'string' ? data.detail.slice(0, 200) : `Marketapp javobi: ${response.status}`);
+  if (!response.ok || !data) throw new MarketError(response.ok ? 0 : response.status, typeof data?.detail === 'string' ? data.detail.slice(0, 200) : `Marketapp javobi: ${response.status}`, Number(response.headers.get('retry-after')) || 0);
   return data as T;
 }
 
@@ -163,7 +163,8 @@ export async function linkTelegram(user: TelegramWebAppUser, begin: boolean): Pr
   const found = await (begin ? ask<Connection>('/v1/rent/tg/connect/', customer) : ask<Connection>(`/v1/rent/tg/status/?${new URLSearchParams(customer)}`)).catch(error => {
     if (!(error instanceof MarketError)) throw error;
     console.warn('Telegram link refused:', error.status, error.message);
-    if (error.status === 429) throw new UserError('Ko‘p urinildi. Bir necha daqiqadan keyin qayta bosing.', 429);
+    // Every link that nobody confirms makes the next one wait longer.
+    if (error.status === 429 || error.after) throw new UserError(`Telegram hozir yangi havola bermayapti. ${Math.max(1, Math.ceil(error.after / 60))} daqiqadan keyin qayta bosing.`, 429);
     throw error.passing ? new UserError('Hozir ulab bo‘lmadi. Birozdan keyin qayta bosing.', 503) : new UserError('Tasdiqlanmadi. Qaytadan “Telegram’ni ulash”ni bosing.', 400);
   });
   if (found.status !== 'ready' && found.status !== 'confirmed') return { ready: false, link: found.link?.startsWith('https://t.me/') ? found.link : null };

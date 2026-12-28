@@ -971,7 +971,9 @@ const tests = {
     assert.match((await link(ADMIN)).link, /^https:\/\/t\.me\/oauth/); assert.equal((await order(ADMIN, 4, 10, 2900)).status, 409);
     market.links.get(String(ADMIN)).telegram = { id: 777, username: 'friend' };
     const wrong = await link(ADMIN, 'look'); assert.equal(wrong.status, 403); assert.match(wrong.error, /o‘z profilingizga/); assert.equal(market.links.has(String(ADMIN)), false);
-    assert.equal((await link(ADMIN, 'send')).ready, false); assert.ok(await heard(ADMIN, 'NFT profilingizga'));
+    // The link comes into the chat too, once: not every phone opens it from the shop.
+    const letters = () => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes('NFT profilingizga')).length, had = letters();
+    assert.match((await link(ADMIN)).chat, /^https:\/\/t\.me\/\w+$/); assert.ok((await link(ADMIN)).chat); assert.ok((await link(ADMIN, 'look')).chat); assert.ok(await heard(ADMIN, 'NFT profilingizga')); assert.ok(letters() <= had + 1);
     market.links.get(String(ADMIN)).telegram = { id: ADMIN, username: '' }; assert.equal((await link(ADMIN, 'look')).ready, true);
     const paid = world.payments.length, posts = () => sent.filter(m => m.body.chat_id === channel.id && m.body.text?.includes('Tama Gadget')).length;
     const trial = await order(ADMIN, 4, 10, 2900); assert.equal(trial.status, 201); await reach(ADMIN, trial.order, 'done');

@@ -5,7 +5,7 @@ export type RentTerms = { /** So'm for one TON. */ rate: number; /** The network
 export type RentKind = { name: string; count: number };
 export type RentPage = { open: boolean; /** The market's list is still being read. */ loading: boolean; items: RentItem[]; total: number; terms: RentTerms | null; kinds: RentKind[]; models: string[]; backdrops: string[] };
 /** What the buyer has to do before the gift can be shown on their profile. */
-export type RentLink = { ready: boolean; link: string | null };
+export type RentLink = { ready: boolean; link: string | null; /** The bot's chat, when the link has been sent there as well. */ chat?: string };
 export const rentLabel = (name: string, days: number) => `🖼 ${name}, ${days} kun`;
 
 /** Everything the rental costs the shop, and its share on top, which grows with the days or with the price. What goes back as cashback is counted too. */

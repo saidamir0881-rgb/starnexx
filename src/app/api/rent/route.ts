@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { getBotName } from '@/lib/server/channel';
 import { runDeliveries } from '@/lib/server/delivery';
 import { limitUser, readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
@@ -7,6 +8,9 @@ import { getShopConfig, showRentalAgain, UserError } from '@/lib/server/store';
 import { sendRentLink } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
+
+/** The last link each buyer got in the chat: pressing again does not send the same one twice. */
+const sentLinks = new Map<number, string>();
 
 /** Until the admin puts rentals on sale, only admins see them. */
 async function openFor(userId: number) {
@@ -29,12 +33,12 @@ export function GET(request: Request) {
   });
 }
 
-/** link: begins linking the buyer's Telegram; look: whether they have confirmed; send: the link into the bot's chat; show: puts a rented gift on the profile again. */
+/** link: begins linking the buyer's Telegram; look: whether they have confirmed; show: puts a rented gift on the profile again. */
 export function POST(request: Request) {
   return respond(async () => {
     const user = requireUser(request);
     const input = z.discriminatedUnion('action', [
-      z.object({ action: z.enum(['link', 'look', 'send']) }),
+      z.object({ action: z.enum(['link', 'look']) }),
       z.object({ action: z.literal('show'), order: z.string().uuid() }),
     ]).safeParse(await readJson(request));
     if (!input.success) throw new UserError('So‘rov noto‘g‘ri', 400);
@@ -48,7 +52,15 @@ export function POST(request: Request) {
       return { ok: true };
     }
     const link = await linkTelegram(user, command.action !== 'look');
-    if (command.action === 'send' && link.link && !await sendRentLink(user.id, link.link)) throw new UserError('Bot sizga yoza olmadi. Avval bot chatini oching.');
-    return link;
+    const inChat = async () => { const name = await getBotName().catch(() => ''); return name ? { ...link, chat: `https://t.me/${name}` } : link; };
+    if (command.action === 'look') return !link.ready && sentLinks.has(user.id) ? inChat() : link;
+    if (!link.link) return link;
+    // Some phones do not open such a link from inside the shop, but every one opens it from a chat.
+    if (sentLinks.get(user.id) !== link.link) {
+      if (!await sendRentLink(user.id, link.link)) return link;
+      if (sentLinks.size > 500) sentLinks.clear();
+      sentLinks.set(user.id, link.link);
+    }
+    return inChat();
   });
 }
