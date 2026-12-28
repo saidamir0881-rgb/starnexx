@@ -343,8 +343,9 @@ const tests = {
     assert.equal((await admin({ action: 'write', userId: 9, text: 'Rahmat!' })).status, 200); assert.ok(told(9, 'Rahmat!'));
     await me(33);
     assert.deepEqual([(await admin({ action: 'write', userId: 33, text: 'x' })).status, (await admin({ action: 'write', userId: 987654, text: 'x' })).status], [409, 404]);
+    const copies = () => sent.filter(m => m.method === 'sendDocument' && m.body.form), weekly = copies().length; // On Mondays the shop has already sent its own.
     assert.equal((await admin({ action: 'backup' })).status, 200);
-    const files = sent.filter(m => m.method === 'sendDocument' && m.body.form);
+    const files = copies().slice(weekly);
     assert.equal(files.length, 2); assert.match(files[0].body.form, /starnex-mijozlar-[^]*"user8"/); assert.match(files[1].body.form, /starnex-zaxira-[\d-]+\.json\.gz/);
     for (const file of files) assert.match(file.body.form, new RegExp(`name="chat_id"\\r\\n\\r\\n${ADMIN}\\r`));
   },

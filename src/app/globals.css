@@ -26,7 +26,7 @@
 .balance-bottom .primary-button{width:auto;flex:none;min-height:52px;font-size:16px;padding:0 20px}
 .weekly-card{min-height:62px;margin:12px 0 24px;padding:11px 16px;border-radius:22px;gap:13px}
 .weekly-card>div:nth-child(2){gap:2px}
-.weekly-icon{font-size:25px}
+.weekly-card .weekly-icon{font-size:25px}
 .product-row{min-height:78px;animation:row-in .45s cubic-bezier(.2,.8,.2,1) backwards}
 .product-row:active,.weekly-card:active,.primary-button:active,.bottom-nav button:active{transform:scale(.975)}
 .star-art{display:block;flex:none;filter:drop-shadow(0 2px 3px #a75a0066)}
@@ -241,8 +241,8 @@
 .prizes{display:flex;justify-content:center;gap:8px;width:100%;margin:6px 0 4px}.prizes>div{flex:1;min-width:0;display:grid;justify-items:center;gap:4px;padding:10px 4px;border:1px solid var(--line);border-radius:16px;background:#ffffff08}.prizes b{font-size:24px;line-height:1}.prizes em{font-style:normal;font-weight:700;font-size:13px;white-space:nowrap}
 .join-gate{display:grid;justify-items:center;gap:14px;padding-top:28px;text-align:center}.join-gate h2{margin:0;font-size:22px}.join-gate p{margin:0 0 6px;color:var(--muted);line-height:1.5}.join-gate p b{color:var(--text)}.join-gate .primary-button,.join-gate .back-button{width:100%;justify-content:center;margin:0}.join-gate .back-button{min-height:50px;border-radius:18px;font-size:15px}.join-icon{font-size:46px;line-height:1}
 /* Room for the phone's notch and for Telegram's own buttons, where they lie over the page. */
-:root{--top:max(env(safe-area-inset-top),calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px)))}
-.app-shell,.admin-shell{padding-top:var(--top)}.admin-tabs{top:calc(8px + var(--top))}.modal-backdrop{padding-top:calc(24px + var(--top))}.modal{max-height:min(88vh,calc(100dvh - 48px - var(--top)))}
+:root{--safe:max(env(safe-area-inset-top),calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px)))}
+.app-shell,.admin-shell{padding-top:var(--safe)}.admin-tabs{top:calc(8px + var(--safe))}.modal-backdrop{padding-top:calc(24px + var(--safe))}.modal{max-height:min(88vh,calc(100dvh - 48px - var(--safe)))}
 /* Laptops and tablets: use the width instead of a phone-sized column. */
 @media(min-width:900px){.app-shell{width:min(100%,1120px)}.product-list{display:grid;grid-template-columns:1fr 1fr;gap:12px;overflow:visible;border:0;border-radius:0;background:none}.product-row,.product-row:last-child{border:1px solid #ffffff2e;border-radius:24px;background:#ffffff14;padding:14px 20px}.order-list{grid-template-columns:1fr 1fr}.balance-card{padding:26px 30px 28px}.toast{bottom:125px}}
 @media(min-width:900px) and (hover:hover){.product-row:hover{border-color:#ffb82e70;background:#ffffff14}}
@@ -427,3 +427,10 @@ option{color:#fff;background:rgb(var(--bar))}
 .reviews{margin-top:14px;padding:16px;border:1px solid #ffffff29;border-radius:20px;background:#ffffff17}.reviews-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}.reviews-head span{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:13px;white-space:nowrap}.reviews-head svg,.reviews figcaption svg{color:var(--gold)}.reviews-head b{color:var(--text)}
 .reviews-list{display:flex;gap:10px;margin:12px -16px 0;padding:0 16px 2px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none}.reviews-list::-webkit-scrollbar{display:none}.reviews figure{flex:0 0 min(240px,78%);margin:0;padding:12px 14px;border-radius:16px;background:rgb(var(--inset)/0.34);scroll-snap-align:start;scroll-margin-left:16px}.reviews figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}.reviews figcaption span{display:inline-flex}.reviews blockquote{margin:7px 0 0;color:var(--soft);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 .review-row>div{flex:1;min-width:0}.review-row span{overflow-wrap:anywhere}
+/* The page behind an open window stays where it is. */
+html:has(.modal-backdrop){overflow:hidden}.modal{overscroll-behavior:contain}
+.toast.high{top:calc(16px + var(--safe));bottom:auto}
+.balance-bottom{flex-wrap:wrap}.balance-bottom .primary-button{flex:none;margin-left:auto}
+.order-card .status-pill.completed{background:#12e0a040;color:var(--green)}
+.order-card .status-pill.expired,.order-card .status-pill.cancelled,.order-card .status-pill.refunded{background:#ffffff2b;color:var(--muted)}
+.footer button{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border:0;background:none;color:inherit;font:inherit;cursor:pointer}

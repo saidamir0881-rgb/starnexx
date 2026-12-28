@@ -19,7 +19,7 @@ export type Order = {
 /** A paid order that the shop is not delivering by itself: the admin sends it. */
 export const isByHand = (order: Order) => order.status === 'paid' && !['queued', 'preparing', 'sending', 'landed', 'done'].includes(order.delivery ?? '');
 export const minutesSincePaid = (order: Order) => (Date.now() - Date.parse(order.paidAt ?? order.createdAt)) / 60_000;
-export const money = (n: number) => `${n.toLocaleString('ru-RU')} so'm`;
+export const money = (n: number) => `${n.toLocaleString('ru-RU')} so‘m`;
 export const formatDate = (value: string) => new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 export function statusLabel(order: Pick<Order, 'status' | 'kind'> & { claimedAt: unknown; checkAt: unknown; rejectedAt: unknown }) {
   if (order.checkAt && (order.status === 'awaiting_payment' || order.status === 'expired')) return 'Chek tekshirilmoqda';
