@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#33337f">
+<meta name="robots" content="noindex">
+<title>STARNEX — tasdiqlash</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;text-align:center;color:#f5f5f7;font:16px Manrope,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 50% 36%,#6c69d4,#3b3a90 60%)}
+main{width:100%;max-width:340px}h1{margin:0 0 10px;font-size:24px}p{margin:0 0 20px;line-height:1.5;color:#efeaff}
+a,button{display:block;width:100%;min-height:54px;margin-top:12px;padding:16px;border:0;border-radius:18px;background:#ffb82e;color:#211605;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}
+button{background:#ffffff26;color:#fff}small{display:block;margin-top:18px;line-height:1.5;color:#d7d5f7}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Telegram’ni ulash</h1>
+<p id="text">Pastdagi tugmani bosing. Telegram ochilib, tasdiqlashni so‘raydi: <b>shu akkauntingizni</b> tasdiqlang va do‘konga qayting.</p>
+<a id="open">Telegram’da tasdiqlash</a>
+<button id="copy" hidden>Havolani nusxalash</button>
+<small>Havola 2 daqiqa ishlaydi. Parol va kod so‘ralmaydi. Buni siz so‘ramagan bo‘lsangiz, sahifani yoping.</small>
+</main>
+<script>
+// Telegram takes a login link only from outside itself: pressed in a chat or in the shop, it does nothing. So the shop opens this page in the
+// phone's or computer's own browser, and the page hands the link over. It comes in the hash and is never sent to a server.
+const text = document.getElementById('text'), open = document.getElementById('open'), copy = document.getElementById('copy');
+let path = '';
+try { path = decodeURIComponent(location.hash.slice(1)); } catch { /* Not a link of the shop's. */ }
+const query = new URLSearchParams(path.replace(/^\/oauth\?/, '')), token = query.get('startapp') || query.get('token');
+if (!/^\/oauth\?[\w=&%.~-]+$/.test(path) || !token) {
+  text.textContent = 'Havola eskirgan. Do‘konga qaytib, “Telegram’ni ulash”ni qaytadan bosing.'; open.hidden = true;
+} else {
+  const inside = window.TelegramWebviewProxy || window.TelegramWebview;
+  open.href = query.get('startapp') ? 'tg://resolve?domain=oauth&startapp=' + encodeURIComponent(token) : 'tg://oauth?token=' + encodeURIComponent(token);
+  if (inside) {
+    text.innerHTML = 'Bu sahifa Telegram ichida ochildi, bu yerda tasdiqlab bo‘lmaydi. Yuqoridagi <b>⋮</b> menyudan <b>“Brauzerda ochish”</b>ni tanlang yoki havolani nusxalab, Chrome yoki Safari’ga qo‘ying.';
+    open.hidden = true; copy.hidden = false;
+    copy.onclick = () => navigator.clipboard.writeText(location.href).then(() => { copy.textContent = '✅ Nusxalandi'; }, () => { copy.textContent = 'Nusxalab bo‘lmadi'; });
+  } else location.href = open.href; // Many browsers ask first or wait for a press: the button stays for them.
+}
+</script>
+</body>
+</html>

@@ -102,7 +102,7 @@ const premiumButtons = (order: Order) => [[{ text: 'Fragment’ni ochish', url: 
 const promise = '⏱ Mijozga “10 daqiqa ichida yuboriladi” deb ko‘rsatildi.';
 const rentLines = (order: Order) => `NFT: ${itemLabel(order)}\nMijoz: ${order.recipient ? `@${order.recipient}, ` : ''}ID ${order.userId}\nBuyurtma: ${order.id}`;
 /** Some phones open Telegram's confirmation only from a chat. */
-export const sendRentLink = (userId: number, link: string) => notify(userId, '🖼 NFT profilingizga chiqishi uchun pastdagi tugmani bosib, shu akkauntingizni tasdiqlang. Havola 2 daqiqa ishlaydi.\n\nTasdiqlagach, do‘konga qaytib davom eting. Buni siz so‘ramagan bo‘lsangiz, bosmang.', [[{ text: '✅ Telegram’ni ulash', url: link }]]);
+export const sendRentLink = (userId: number, link: string) => notify(userId, '🖼 NFT profilingizga chiqishi uchun Telegram’ni ulang: tugma brauzerda sahifa ochadi, u yerda “Telegram’da tasdiqlash”ni bosing. Havola 2 daqiqa ishlaydi.\n\nTasdiqlagach, do‘konga qaytib davom eting. Buni siz so‘ramagan bo‘lsangiz, bosmang.', [[{ text: '✅ Telegram’ni ulash', url: link }]]);
 /** The rent did not begin and no money left the wallet: the buyer already has the money back. */
 export const announceRentReturned = (order: Order, reason: string) => Promise.all([
   notify(order.userId, `↩️ ${itemLabel(order)}: ijara olib bo‘lmadi. ${som(order.total)} balansingizga qaytarildi, boshqa NFT tanlashingiz mumkin.`),

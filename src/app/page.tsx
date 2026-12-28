@@ -278,8 +278,7 @@ export default function Home() {
     await refresh(); // The new money announces itself.
   });
   const copy = (text: string, message: string) => navigator.clipboard.writeText(text).then(() => { flash(message); return true; }).catch(() => { flash('Nusxalab bo‘lmadi.'); return false; });
-  /** `stay`: the shop waits for what the buyer does in Telegram, so its window is not closed. */
-  const openLink = (url: string, stay = false) => {
+  const openLink = (url: string) => {
     const webApp = window.Telegram?.WebApp;
     if (!webApp?.openTelegramLink || !webApp.initData) { window.open(url, '_blank', 'noopener'); return; }
     const phone = /^(ios|android)/.test(webApp.platform ?? '');
@@ -289,19 +288,24 @@ export default function Home() {
     try { waited = sessionStorage.getItem('waited') === '1'; if (waited) sessionStorage.setItem('left', '1'); } catch { /* storage may be blocked */ }
     if (config?.waitingPage && waited && window.parent === window) {
       const { pathname, search } = new URL(url);
-      window.location.href = `${config.waitingPage}?${new URLSearchParams({ tg: pathname + search, ...(phone || stay ? {} : { close: '1' }) })}`;
+      window.location.href = `${config.waitingPage}?${new URLSearchParams({ tg: pathname + search, ...(phone ? {} : { close: '1' }) })}`;
       return;
     }
     webApp.openTelegramLink(url);
     // On a computer the chat opens behind this window, so the window has to go or nothing seems to happen.
-    if (!phone && !stay) window.setTimeout(() => webApp.close?.(), 500);
+    if (!phone) window.setTimeout(() => webApp.close?.(), 500);
   };
-  const openRef = useRef(openLink);
-  openRef.current = openLink;
-  const openConfirm = useCallback((url: string, stay = true) => {
+  /** Opens the page that links Telegram in the outside browser: from inside itself Telegram does not take that link. */
+  const openConfirm = useCallback((url: string) => {
     try { if (modal === 'rent' && rent) localStorage.setItem('renting', `${rent.item.id} ${Date.now()}`); } catch { /* storage may be blocked */ }
-    openRef.current(url, stay);
-  }, [modal, rent]);
+    const webApp = window.Telegram?.WebApp;
+    if (!webApp?.openLink || !webApp.initData) { window.open(url, '_blank', 'noopener'); return; }
+    let waited = false;
+    try { waited = sessionStorage.getItem('waited') === '1'; if (waited) sessionStorage.setItem('left', '1'); } catch { /* storage may be blocked */ }
+    // Through the waiting page, for the same reason as in openLink.
+    if (config?.waitingPage && waited && window.parent === window) window.location.href = `${config.waitingPage}?${new URLSearchParams({ ulash: decodeURIComponent(new URL(url).hash.slice(1)) })}`;
+    else webApp.openLink(url, webApp.platform === 'android' ? { try_browser: 'chrome' } : undefined);
+  }, [modal, rent, config?.waitingPage]);
   const openChannel = (url: string) => { openLink(url); void api('/api/join', {}).catch(() => {}); };
   const openSupport = (orderId?: string) => openLink(supportUrl(orderId));
   const checkJoined = () => run(async () => {

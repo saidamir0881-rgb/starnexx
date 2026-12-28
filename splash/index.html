@@ -70,7 +70,18 @@ function openChat(path) {
   if (query.has('close')) setTimeout(() => tell('web_app_close', {}), 500);
   setTimeout(() => { open.hidden = false; history.back(); }, 1500);
 }
-if (/^\/[\w+]/.test(chat || '')) openChat(chat);
+/** The page that links the buyer's Telegram for an NFT rental has to open in the outside browser. */
+function openOutside(path) {
+  const link = shop + '/ulash.html#' + encodeURIComponent(path);
+  text.textContent = 'Brauzer ochilmoqda…';
+  open.href = link; open.textContent = 'Brauzerda ochish';
+  if (!window.TelegramWebviewProxy) return location.replace(link);
+  window.TelegramWebviewProxy.postEvent('web_app_open_link', JSON.stringify({ url: link, ...(/Android/.test(navigator.userAgent) ? { try_browser: 'chrome' } : {}) }));
+  setTimeout(() => { open.hidden = false; history.back(); }, 1500);
+}
+const login = query.get('ulash');
+if (/^\/oauth\?/.test(login || '')) openOutside(login);
+else if (/^\/[\w+]/.test(chat || '')) openChat(chat);
 else (async () => {
   for (;;) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);

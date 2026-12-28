@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { getBotName } from '@/lib/server/channel';
 import { runDeliveries } from '@/lib/server/delivery';
 import { limitUser, readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
@@ -51,16 +50,14 @@ export function POST(request: Request) {
       runDeliveries();
       return { ok: true };
     }
-    const link = await linkTelegram(user, command.action !== 'look');
-    const inChat = async () => { const name = await getBotName().catch(() => ''); return name ? { ...link, chat: `https://t.me/${name}` } : link; };
-    if (command.action === 'look') return !link.ready && sentLinks.has(user.id) ? inChat() : link;
-    if (!link.link) return link;
-    // Some phones do not open such a link from inside the shop, but every one opens it from a chat.
-    if (sentLinks.get(user.id) !== link.link) {
-      if (!await sendRentLink(user.id, link.link)) return link;
+    const { ready, link } = await linkTelegram(user, command.action !== 'look'), { appUrl } = await getShopConfig();
+    if (!link) return { ready, link };
+    const { pathname, search } = new URL(link), page = `${appUrl.replace(/\/$/, '')}/ulash.html#${encodeURIComponent(pathname + search)}`;
+    // On computers it also opens from the chat, in case the shop could not open the browser.
+    if (command.action === 'link' && sentLinks.get(user.id) !== link && await sendRentLink(user.id, page)) {
       if (sentLinks.size > 500) sentLinks.clear();
-      sentLinks.set(user.id, link.link);
+      sentLinks.set(user.id, link);
     }
-    return inChat();
+    return { ready, link: page };
   });
 }

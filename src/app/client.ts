@@ -4,6 +4,7 @@ type TelegramWebApp = {
   initDataUnsafe?: { user?: { id: number; username?: string; first_name?: string; photo_url?: string } };
   ready?: () => void; expand?: () => void; close?: () => void;
   openTelegramLink?: (url: string) => void;
+  openLink?: (url: string, options?: { try_browser?: string }) => void;
   HapticFeedback?: { selectionChanged?: () => void; notificationOccurred?: (type: 'success' | 'warning') => void };
   BackButton?: { show?: () => void; hide?: () => void; onClick?: (fn: () => void) => void; offClick?: (fn: () => void) => void };
 };
