@@ -1,8 +1,9 @@
 import { DeliveryError } from './delivery-error';
 import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, warmFragment, type Invoice, type Purchase } from './fragment';
 import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccount } from './gift-account';
-import { canPay, claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getShopConfig, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
-import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet } from './telegram';
+import { MarketError, missingRentSettings, rentedUntil, rentPayment, showRented } from './rent';
+import { canPay, claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getRental, getShopConfig, markRented, returnRental, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
+import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet, announceRentReturned } from './telegram';
 import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletAddress, walletState } from './ton';
 
 /*
@@ -181,16 +182,67 @@ export async function testGiftAccount() {
   } catch (error) { throw explain(error); } finally { await account?.close(); }
 }
 
+/** Gives an order back after a failure that took no money: to the admin, or for a rental to the buyer's balance. */
+async function giveUp(delivery: Delivery, reason: string) {
+  const returned = delivery.kind === 'nft' ? await returnRental(delivery, reason) : null;
+  if (returned) return void await announceRentReturned(returned, reason);
+  const order = await failDelivery(delivery, reason);
+  if (order) await announceDeliveryProblem(order, reason);
+}
+
+/** Rents the gift for the buyer. What the wallet pays goes to the gift's owner; the buyer only ever sees the gift on the profile. */
+async function rentNft(delivery: Delivery) {
+  const { nft, perDay, rentedAt } = await getRental(delivery.orderId);
+  if (rentedAt) return showNft(delivery, nft);
+  const [payment, wallet, rate] = await Promise.all([rentPayment(nft, perDay, delivery.quantity), walletState(), getShopConfig().then(({ tonRate }) => tonPrice(tonRate))]);
+  // About 0.045 TON of what is sent comes back at once.
+  const cost = Math.ceil(nano(payment.amount - 40_000_000n) * rate);
+  if (cost > delivery.income) throw new DeliveryError(`Zarar bo‘ladi: tannarx ${cost} so‘m, tushum ${delivery.income} so‘m`);
+  if (wallet.balance < payment.amount + FEE) throw new DeliveryError(`Hamyonda pul yetmaydi: ${nano(wallet.balance).toFixed(2)} TON bor, ${nano(payment.amount + FEE).toFixed(2)} TON kerak`);
+  const validUntil = Math.min(payment.validUntil || Infinity, now() + 90);
+  if (validUntil < now() + ticks(4)) throw new DeliveryError('Marketapp to‘lovining muddati tugagan', true);
+  const signed = await signPayment(payment, wallet, validUntil);
+  // From here on the payment may have been sent, whatever happens to this process.
+  if (!await recordSending(delivery, { ...signed, seqno: wallet.seqno, validUntil, payTo: payment.to, payNano: Number(payment.amount), cost, confirm: null })) return;
+  step('prepared');
+  await send(signed.boc);
+  void warnLowWallet(wallet, payment.amount).catch(error => console.error('Low wallet check failed:', error instanceof Error ? error.message : error));
+}
+
+/** Puts the rented gift on the buyer's profile. The rent is paid, so a failure here never leads to a second payment. */
+async function showNft(delivery: Delivery, nft: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try { await showRented(nft, delivery.userId); break; }
+    catch (error) {
+      if (!(error instanceof MarketError)) throw error;
+      if (error.passing && attempt < 3) { await wait(tick); continue; }
+      return giveUp(delivery, `Ijara olindi, lekin profilga chiqmadi: ${error.message}`);
+    }
+  }
+  const result = await finishDelivery(delivery);
+  step('NFT shown');
+  console.info('Delivery steps:', steps.text.join(', '));
+  if (result) tell(result);
+}
+
+async function confirmRent(delivery: Delivery) {
+  const rental = await getRental(delivery.orderId);
+  const until = rental.rentedAt ? null : await rentedUntil(rental.nft).catch(() => null);
+  if (until) { await markRented(delivery.orderId, until); step('rented'); }
+  if (until || rental.rentedAt) return showNft(delivery, rental.nft);
+  if (now() > delivery.landedAt + ticks(48)) return doubt(delivery, 'Pul yuborildi, lekin ijara Marketapp’da ko‘rinmayapti');
+  await wait(Math.min(tick, 2500));
+}
+
 async function start(delivery: Delivery) {
   steps = { at: Date.now(), text: [] };
   try {
-    await (delivery.kind === 'gift' ? giveGift(delivery) : buy(delivery));
+    await (delivery.kind === 'gift' ? giveGift(delivery) : delivery.kind === 'nft' ? rentNft(delivery) : buy(delivery));
   } catch (error) {
     const known = error instanceof DeliveryError;
     if (!known) console.error('Delivery failed:', error instanceof Error ? error.message : error);
     if (known && error.retry && delivery.attempts < 3) return retryDelivery(delivery, ticks(6));
-    const order = await failDelivery(delivery, known ? error.message : 'Kutilmagan xato');
-    if (order) await announceDeliveryProblem(order, known ? error.message : 'Kutilmagan xato');
+    await giveUp(delivery, known ? error.message : 'Kutilmagan xato');
   }
 }
 
@@ -214,9 +266,7 @@ async function settle(delivery: Delivery): Promise<boolean> {
     return early; // Fragment gets a moment to notice a payment it has only just been told about.
   }
   if (found === 'rejected') {
-    const reason = 'Hamyon to‘lovni o‘tkazmadi, pul yechilmadi (balansni tekshiring)';
-    const order = await failDelivery(delivery, reason);
-    if (order) await announceDeliveryProblem(order, reason);
+    await giveUp(delivery, 'Hamyon to‘lovni o‘tkazmadi, pul yechilmadi (balansni tekshiring)');
   } else if (!wallet) {
     return false;
   } else if (now() < delivery.validUntil) {
@@ -224,9 +274,7 @@ async function settle(delivery: Delivery): Promise<boolean> {
   } else if (now() > delivery.validUntil + ticks(12)) {
     // The wallet never used this message, and by now the chain refuses it for good.
     if (wallet.seqno === delivery.seqno && wallet.readAt > delivery.validUntil) {
-      const reason = 'TON tarmog‘i to‘lovni qabul qilmadi, pul yechilmadi';
-      const order = await failDelivery(delivery, reason);
-      if (order) await announceDeliveryProblem(order, reason);
+      await giveUp(delivery, 'TON tarmog‘i to‘lovni qabul qilmadi, pul yechilmadi');
     } else if (wallet.seqno > delivery.seqno) await doubt(delivery, 'To‘lov o‘tgan-o‘tmagani aniqlanmadi');
   }
   return false;
@@ -234,6 +282,7 @@ async function settle(delivery: Delivery): Promise<boolean> {
 
 let mode = 'new';
 async function confirm(delivery: Delivery) {
+  if (delivery.kind === 'nft') return confirmRent(delivery);
   const state = await purchaseFinished(mode, delivery.kind === 'premium' ? 'premium' : 'stars').catch(() => null);
   mode = state?.mode ?? 'new';
   if (state?.done) {
@@ -263,7 +312,7 @@ async function work() {
       if (!askNow) await wait(active.stage === 'gift' ? tick : active.state === 'sending' ? chainPause : fragmentPause);
       continue;
     }
-    const next = await claimDelivery({ stars: missingDeliverySettings().length === 0, premium: missingDeliverySettings().length === 0, gift: missingGiftSettings().length === 0 });
+    const next = await claimDelivery({ stars: missingDeliverySettings().length === 0, premium: missingDeliverySettings().length === 0, gift: missingGiftSettings().length === 0, nft: missingRentSettings().length === 0 });
     if (!next) return;
     if (next === 'later') { await wait(Math.min(tick, 1000)); continue; }
     if ('off' in next) await announceDeliveryProblem(next.off, 'Avtomatik yuborish o‘chirilgan');

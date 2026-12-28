@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, formatDate, money } from '../client';
 import { problem, settingName, type Say } from './parts';
 
-type Totals = { income: number; sales: number; stars: number; gifts: number; premium: number; orders: number; buyers: number; newUsers: number; visitors: number; unpaid: number; refunds: number; refunded: number; cashback: number; bonuses: number; cost: number; guessed: number; profit: number | null };
+type Totals = { income: number; sales: number; stars: number; gifts: number; premium: number; rentals: number; orders: number; buyers: number; newUsers: number; visitors: number; unpaid: number; refunds: number; refunded: number; cashback: number; bonuses: number; cost: number; guessed: number; profit: number | null };
 type Day = { day: string; sales: number; stars: number; gifts: number; orders: number; profit: number | null };
 type Stats = {
   from: string; to: string; today: string; now: Totals; before: Totals; days: Day[]; hours: number[]; visitsSince: string | null; starPrice: number | null;
@@ -69,6 +69,7 @@ export function Monitoring({ say }: { say: Say }) {
         <Tile label="Kartaga tushdi" value={money(now.income)} now={now.income} before={before.income}/>
         <Tile label="Sotilgan Stars" value={`${count(now.stars)} ⭐`} now={now.stars} before={before.stars}/>
         {(now.premium > 0 || before.premium > 0) && <Tile label="Telegram Premium" value={`${count(now.premium)} ta`} now={now.premium} before={before.premium}/>}
+        {(now.rentals > 0 || before.rentals > 0) && <Tile label="NFT ijara" value={`${count(now.rentals)} ta`} now={now.rentals} before={before.rentals}/>}
         <Tile label="Sovg‘alar" value={`${count(now.gifts)} ta`} now={now.gifts} before={before.gifts}/>
         <Tile label="Xaridorlar" value={count(now.buyers)} now={now.buyers} before={before.buyers}/>
         <Tile label="Do‘konga kirgan" value={data.visitsSince && data.visitsSince <= range.to ? count(now.visitors) : '—'} now={now.visitors} before={data.visitsSince && data.visitsSince < range.from ? before.visitors : null} note={data.visitsSince ? `hisob ${short(data.visitsSince)} dan boshlangan` : 'hisob endi boshlanadi'}/>

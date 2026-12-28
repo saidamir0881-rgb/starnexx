@@ -8,6 +8,7 @@ import { DeliveryError } from '@/lib/server/delivery-error';
 import { missingDeliverySettings, runDeliveries, testDelivery, testGiftAccount } from '@/lib/server/delivery';
 import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
+import { missingRentSettings, testRent } from '@/lib/server/rent';
 import { audit } from '@/lib/server/stats';
 import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
@@ -41,6 +42,7 @@ export function GET(request: Request) {
       settings: Object.fromEntries(Object.keys(settingLimits).map(name => [name, config[name as keyof typeof settingLimits]])),
       missingDelivery: missingDeliverySettings(),
       missingGift: missingGiftSettings(),
+      missingRent: missingRentSettings(),
       missing: missingSettings(config),
       webhook: webhook && { registered: Boolean(webhook.url), pending: webhook.pending_update_count ?? 0, lastError: webhook.last_error_message ?? null },
     };
@@ -56,6 +58,7 @@ export function POST(request: Request) {
       z.object({ action: z.literal('test_delivery') }),
       z.object({ action: z.literal('test_gift') }),
       z.object({ action: z.literal('premium_costs') }),
+      z.object({ action: z.literal('test_rent') }),
       z.object({ action: z.literal('adjust'), userId: z.number().int().positive(), amount: z.number().int().min(-10_000_000).max(10_000_000).refine(n => n !== 0), note: z.string().trim().max(200), requestId: z.string().uuid() }),
       z.object({ action: z.literal('card'), card: z.string().trim().max(23), name: z.string().trim().max(60) }),
       z.object({ action: z.literal('close'), closed: z.boolean(), text: z.string().trim().max(300) }),
@@ -75,6 +78,9 @@ export function POST(request: Request) {
       return { ok: true, test: await testDelivery(admin.username).catch(error => { throw error instanceof DeliveryError ? new UserError(error.message) : error; }) };
     } else if (command.action === 'test_gift') {
       return { ok: true, test: await testGiftAccount().catch(error => { throw error instanceof DeliveryError ? new UserError(error.message) : error; }) };
+    } else if (command.action === 'test_rent') {
+      if (missingRentSettings().length) throw new UserError(`Avval Render’ga kiriting: ${missingRentSettings().join(', ')}`, 400);
+      return { ok: true, test: await testRent(await getShopConfig()) };
     } else if (command.action === 'premium_costs') {
       const { tonRate } = await getShopConfig();
       const [ton, rate] = await Promise.all([premiumCosts(), tonPrice(tonRate)]).catch(() => { throw new UserError('Fragment’dan narxni olib bo‘lmadi. Birozdan keyin urinib ko‘ring.', 503); });
@@ -113,12 +119,12 @@ export function POST(request: Request) {
       await sendBackup([admin.id]);
       void audit(admin.id, 'backup');
     } else if (command.action === 'settings') {
-      const missing = [...(command.values.autoDelivery || command.values.autoPremium ? missingDeliverySettings() : []), ...(command.values.autoGift ? missingGiftSettings() : [])];
+      const missing = [...(command.values.autoDelivery || command.values.autoPremium ? missingDeliverySettings() : []), ...(command.values.autoGift ? missingGiftSettings() : []), ...(command.values.rentOn === 2 ? missingRentSettings() : [])];
       if (missing.length) throw new UserError(`Avval Render’ga kiriting: ${missing.join(', ')}`, 400);
       const changed = await saveSettings(command.values, admin.id);
       if (changed.length) void audit(admin.id, 'settings', changed.join(', '));
-      const money = changed.filter(line => /^(pricePerStar|dailyStars|dailyPremium|premium\d+|gift\d+):/.test(line));
-      if (money.length) void notifyAdmins(`⚙️ Admin @${admin.username ?? admin.id} sozlamani o‘zgartirdi\n\n${money.join('\n').replace('pricePerStar', '1 Star narxi').replace('dailyStars', 'Kunlik Stars limiti').replace('dailyPremium', 'Kunlik Premium limiti').replace(/^premium(\d+)/gm, 'Premium $1 oy').replace(/^gift(\d+)/gm, '$1 ⭐ sovg‘a narxi')}\n\nBuni siz qilmagan bo‘lsangiz, darhol tekshiring.`);
+      const money = changed.filter(line => /^(pricePerStar|dailyStars|dailyPremium|premium\d+|gift\d+|rent\w+):/.test(line));
+      if (money.length) void notifyAdmins(`⚙️ Admin @${admin.username ?? admin.id} sozlamani o‘zgartirdi\n\n${money.join('\n').replace('pricePerStar', '1 Star narxi').replace('dailyStars', 'Kunlik Stars limiti').replace('dailyPremium', 'Kunlik Premium limiti').replace(/^premium(\d+)/gm, 'Premium $1 oy').replace(/^gift(\d+)/gm, '$1 ⭐ sovg‘a narxi').replace(/^rent(\w+)/gm, 'NFT ijara, $1')}\n\nBuni siz qilmagan bo‘lsangiz, darhol tekshiring.`);
     } else if (command.action === 'confirm') {
       const order = await confirmManually(command.id, admin.id);
       void audit(admin.id, 'confirm', `${command.id.slice(0, 8)} · ${order.paymentAmount}`);

@@ -11,6 +11,8 @@ const FRAGMENT_WALLET = Address.parse('0:852443f8599fe6a5da34fe43049ac4e0beb3071
 export const world = { network: 'accept', drops: 0, balance: 100_000_000_000n, seqno: 0, second: 0, secondDown: false, lifetime: 300, confirms: true, down: false, searches: 0, rate: 8000, loggedIn: true, payments: [], sends: 0, /** Who has Telegram Premium. */ premium: new Set(['crown']), transactions: [], invoices: new Map(), used: new Set(),
   /** The account that gives gifts. `trouble`: lose-reply (paid, but answers an error), down (never arrives), expired (paid, answer lost, then the form is gone), vanish (lost without a trace). */
   account: { balance: 0, username: 'giftshop', given: [], forms: new Map(), trouble: null, refuse: null, arrives: true } };
+/** The rental market. `trouble`: gone (somebody else has it), greedy (asks too much), silent (paid, but it never shows up). `refuse`: what display answers, [status, text]. */
+export const market = { items: [], links: new Map(), rented: [], shown: [], pays: 0, trouble: null, refuse: null, token: 'market-token' };
 const giftPrices = { '5170145012310081615': 15, '5168103777563050263': 25, '5868290979907241513': 50, '5168043875654172773': 100 };
 const tonFor = quantity => BigInt(quantity) * 20_000_000n; // 0.02 TON per Star
 
@@ -29,6 +31,7 @@ function accept(boc) {
   const paid = bodies(message.body);
   const invoice = [...world.invoices.values()].find(({ payload }) => paid.includes(payload.hash().toString('hex')));
   world.payments.push(invoice); world.balance -= invoice.amount;
+  if (invoice.nft && market.trouble !== 'silent') { market.rented.push({ nft_address: invoice.nft, end_time: Math.floor(Date.now() / 1000) + invoice.duration }); market.items = market.items.filter(item => item.nft_address !== invoice.nft); }
   if (invoice.recipient === world.account.username && world.account.arrives) world.account.balance += invoice.quantity;
   const wallet = message.info.dest;
   const out = { info: { type: 'internal', ihrDisabled: true, bounce: false, bounced: false, src: wallet, dest: FRAGMENT_WALLET, value: { coins: invoice.amount }, ihrFee: 0n, forwardFee: 0n, createdLt: 2n, createdAt: 1 }, body: invoice.payload };
@@ -92,6 +95,26 @@ function fragment(url, form, request, response) {
   return { ok: true };
 }
 
+function rentals(request, path, query, body) {
+  if (request.headers.authorization !== market.token) return [401, { detail: 'Authorization header is required' }];
+  const id = body?.customer_id ?? query.get('customer_id'), link = market.links.get(id), nft = decodeURIComponent(path.split('/').at(-3) ?? '');
+  if (path === 'v1/rent/gifts/') return [200, { items: market.items.filter(item => item.collection === query.get('collection_address')) }];
+  if (path === 'v1/rent/my-rented/') return [200, { items: market.rented }];
+  if (path === 'v1/rent/tg/connect/') { if (link?.telegram) return [200, { status: 'ready', telegram: link.telegram }]; market.links.set(id, { telegram: null }); return [200, { status: 'waiting', link: `https://t.me/oauth?token=${id}` }]; }
+  if (path === 'v1/rent/tg/status/') return link ? [200, link.telegram ? { status: 'confirmed', telegram: link.telegram } : { status: 'waiting', link: `https://t.me/oauth?token=${id}` }] : [400, { detail: 'Confirmation timed out. Connect again.' }];
+  if (path === 'v1/rent/tg/disconnect/') { market.links.delete(id); return [200, { status: 'ok' }]; }
+  if (path.endsWith('/display/')) { if (market.refuse) return [market.refuse[0], { detail: market.refuse[1] }]; market.shown.push({ nft, to: link.telegram.id }); return [200, { slug: 'x', displayed: 'x', message: 'ok' }]; }
+  if (path.endsWith('/pay/')) {
+    market.pays += 1;
+    const item = market.items.find(item => item.nft_address === nft);
+    if (!item || market.trouble === 'gone' || body.price_per_day !== item.price_per_day) return [400, { detail: 'NFT is not available for rent' }];
+    const invoice = { id: `rent${world.invoices.size}`, nft, duration: body.duration, amount: BigInt(item.price_per_day) * BigInt(body.duration / 86400) + (market.trouble === 'greedy' ? 5_000_000_000n : 100_000_000n) };
+    invoice.payload = beginCell().storeUint(7, 32).storeStringTail(invoice.id).endCell(); world.invoices.set(invoice.id, invoice);
+    return [200, { transaction: { validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: FRAGMENT_WALLET.toString(), amount: String(invoice.amount), payload: invoice.payload.toBoc().toString('base64'), stateInit: null }] } }];
+  }
+  return [404, { detail: 'no such path' }];
+}
+
 const refuse = (code, text) => { throw Object.assign(new Error(text), { refusal: { code, text } }); };
 function telegramAccount(request) {
   const { account } = world, id = name => String(1000 + [...name].reduce((sum, letter) => sum + letter.charCodeAt(0), 0));
@@ -145,6 +168,7 @@ const server = createServer((request, response) => {
       const url = new URL(request.url, 'http://x'), [, area, ...rest] = url.pathname.split('/');
       if (area === 'rate') return response.end(JSON.stringify({ rates: { TON: { prices: { UZS: world.rate } } } }));
       if (area === 'fragment') { const answer = fragment(`/${rest.join('/')}`, new URLSearchParams(raw), request, response); return response.end(typeof answer === 'string' ? answer : JSON.stringify(answer)); }
+      if (area === 'market') { const [status, answer] = rentals(request, rest.join('/'), url.searchParams, raw && JSON.parse(raw)); response.statusCode = status; return response.end(JSON.stringify(answer)); }
       if (area === 'account') return response.end(JSON.stringify({ result: telegramAccount(JSON.parse(raw)) }));
       if (area === 'tonapi') { // The second service: a list of raw transactions, and the same sending.
         world.second += 1;
@@ -165,4 +189,4 @@ const base = `http://localhost:${server.address().port}`;
 export const closeWorld = () => { server.close(); server.closeAllConnections(); };
 export const worldEnv = { FRAGMENT_URL: `${base}/fragment`, TONCENTER_URL: `${base}/ton`, TONAPI_URL: `${base}/tonapi`, TON_RATE_URL: `${base}/rate`, DELIVERY_TICK_MS: '250', DELIVERY_WATCH_MS: '400',
   TON_WALLET_WORDS: words, TON_WALLET_VERSION: 'v5r1', FRAGMENT_STEL_TOKEN: 'test', FRAGMENT_STEL_TON_TOKEN: 'test',
-  GIFT_ACCOUNT_URL: `${base}/account`, GIFT_ACCOUNT: `1:${'a'.repeat(32)}:test` };
+  MARKETAPP_URL: `${base}/market`, MARKETAPP_TOKEN: market.token, RENT_CHECK_MS: '300', GIFT_ACCOUNT_URL: `${base}/account`, GIFT_ACCOUNT: `1:${'a'.repeat(32)}:test` };

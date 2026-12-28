@@ -1,3 +1,4 @@
+import { rentLabel } from '@/app/rent';
 import { premiumLabel, type PremiumMonths } from '@/app/premium';
 import { giftName, giftSizes, type GiftSize } from '@/app/gifts';
 import { closedNote, supportName } from '@/app/support';
@@ -9,13 +10,15 @@ import type { TelegramWebAppUser } from './telegram-auth';
 
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
-  id: string; userId: number; kind: 'stars' | 'gift' | 'premium' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
+  id: string; userId: number; kind: 'stars' | 'gift' | 'premium' | 'nft' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   unitPrice: number; total: number; paymentAmount: number; status: OrderStatus; cashbackPercent: number;
   createdAt: Date; expiresAt: Date; claimedAt: Date | null; checkAt: Date | null; rejectedAt: Date | null; paidAt: Date | null; completedAt: Date | null;
   /** Where the automatic delivery stands; null when the order is delivered by hand. */
   delivery: DeliveryState | null;
   /** The shop's wallet was too empty to deliver it automatically. */
   outOfStock: boolean;
+  /** When a rented NFT gift leaves the profile; null until the rent has begun. */
+  rentEndsAt: Date | null;
 };
 export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type AdminOrder = Order & { buyerUsername: string | null; buyerName: string | null };
@@ -29,7 +32,8 @@ const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.gift_label as "g
   o.payment_amount as "paymentAmount", o.status, o.cashback_percent as "cashbackPercent", o.created_at as "createdAt",
   o.expires_at as "expiresAt", o.claimed_at as "claimedAt", o.check_at as "checkAt", o.rejected_at as "rejectedAt", o.paid_at as "paidAt", o.completed_at as "completedAt",
   (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery,
-  exists(select 1 from starnex.deliveries d where d.order_id = o.id and d.state = 'failed' and d.error like 'Hamyonda pul yetmaydi%') as "outOfStock"`;
+  exists(select 1 from starnex.deliveries d where d.order_id = o.id and d.state = 'failed' and d.error like 'Hamyonda pul yetmaydi%') as "outOfStock",
+  (select r.ends_at from starnex.rentals r where r.order_id = o.id) as "rentEndsAt"`;
 const weekStart = `(date_trunc('week', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
 const MAX_OPEN_ORDERS = 3, MAX_UNPAID = 12;
 
@@ -89,7 +93,7 @@ export async function blockCustomer(id: number, blocked: boolean) {
   });
 }
 
-const isAutomatic = (shop: AppConfig, kind: Order['kind']) => (kind === 'stars' && shop.autoDelivery === 1) || (kind === 'gift' && shop.autoGift === 1) || (kind === 'premium' && shop.autoPremium === 1);
+const isAutomatic = (shop: AppConfig, kind: Order['kind']) => (kind === 'stars' && shop.autoDelivery === 1) || (kind === 'gift' && shop.autoGift === 1) || (kind === 'premium' && shop.autoPremium === 1) || kind === 'nft'; // A rental cannot be delivered by hand.
 
 /** Hands a paid order to the automatic delivery when it is switched on. */
 async function queueDelivery(q: Query, order: Order): Promise<Order> {
@@ -131,6 +135,7 @@ async function reserveAmount(q: Query, total: number) {
 
 type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number }
   | { kind: 'premium'; months: PremiumMonths; method: 'card' | 'balance'; recipient: string; unitPrice?: number; /** What it costs the shop now. */ cost: number | null }
+  | { kind: 'nft'; nft: string; name: string; days: number; price: number; perDay: number; method: 'balance'; recipient: string; unitPrice?: number }
   | { kind: 'gift'; gift: string; method: 'card' | 'balance'; recipient: string; unitPrice?: number } | { kind: 'balance'; amount: number };
 
 /** `requestId` becomes the order's id: a request repeated after a lost answer finds the first order instead of paying again. */
@@ -155,7 +160,12 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
       await q('select pg_advisory_xact_lock(746108)');
       if ((await q(`select 1 from starnex.orders where kind = 'premium' and lower(recipient) = lower($1) and (status = 'paid' or (status = 'completed' and completed_at > now() - interval '15 minutes')) limit 1`, [input.recipient])).length) throw new UserError(`@${input.recipient} uchun Premium allaqachon olingan`);
     }
-    const unitPrice = input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar;
+    if (input.kind === 'nft') {
+      if (config.rentOn < (config.adminIds.includes(user.id) ? 1 : 2)) throw new UserError('NFT ijara hozir sotuvda yo‘q');
+      await q('select pg_advisory_xact_lock(746109)');
+      if ((await q(`select 1 from starnex.rentals r join starnex.orders o on o.id = r.order_id where r.nft = $1 and (o.status = 'paid' or r.ends_at > now()) limit 1`, [input.nft])).length) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+    }
+    const unitPrice = input.kind === 'nft' ? input.price : input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar;
     if (input.kind === 'stars') {
       if (input.quantity < config.minStars || input.quantity > config.maxStars) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
     }
@@ -165,8 +175,8 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
     }
     await expireOrders(q);
     const id = requestId ?? randomUUID();
-    const quantity = input.kind === 'stars' ? input.quantity : input.kind === 'premium' ? input.months : gift?.stars ?? 0;
-    const total = input.kind === 'balance' ? input.amount : gift || input.kind === 'premium' ? unitPrice : quantity * unitPrice;
+    const quantity = input.kind === 'stars' ? input.quantity : input.kind === 'premium' ? input.months : input.kind === 'nft' ? input.days : gift?.stars ?? 0;
+    const total = input.kind === 'balance' ? input.amount : gift || input.kind === 'premium' || input.kind === 'nft' ? unitPrice : quantity * unitPrice;
     const method = input.kind === 'balance' ? 'card' : input.method;
     let paymentAmount = total;
     if (method === 'balance') {
@@ -183,11 +193,15 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
       (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label, cost_guess)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13, $14, $15) returning ${columns}`,
     [id, user.id, input.kind, method, input.kind === 'balance' ? '' : input.recipient, quantity, input.kind === 'balance' ? 1 : unitPrice, total, paymentAmount,
-      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, gift?.id ?? null, gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null, input.kind === 'premium' ? input.cost : null]);
+      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, input.kind === 'nft' ? input.nft : gift?.id ?? null, input.kind === 'nft' ? rentLabel(input.name, input.days) : gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null, input.kind === 'premium' ? input.cost : null]);
+    if (input.kind === 'nft') await q('insert into starnex.rentals(order_id, nft, per_day) values ($1,$2,$3)', [id, input.nft, input.perDay]);
     if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
     return { order: await queueDelivery(q, order), repeated: false };
   });
 }
+
+/** An order this buyer has already made with the same request, whose answer was lost. */
+export const madeBefore = (userId: number, id: string) => transaction(async q => (await q<Order>(`select ${columns} from starnex.orders o where o.id = $1 and o.user_id = $2`, [id, userId]))[0] ?? null);
 
 export async function getAccount(user: TelegramWebAppUser) {
   return transaction(async q => {
@@ -336,14 +350,14 @@ export async function refundOrder(id: string, adminId: number) {
 }
 
 export type Delivery = {
-  orderId: string; state: DeliveryState; attempts: number; kind: 'stars' | 'gift' | 'premium'; gift: string; recipient: string; quantity: number;
+  orderId: string; state: DeliveryState; attempts: number; userId: number; kind: 'stars' | 'gift' | 'premium' | 'nft'; gift: string; recipient: string; quantity: number;
   /** Of a gift: what is being paid now, and how many Stars were bought for it. */
   stage: 'topup' | 'gift' | null; bought: number | null; formId: string; sentAt: number;
   /** What the shop keeps from the order after cashback. */
   income: number;
   boc: string; bodyHash: string; seqno: number; validUntil: number; payTo: string; payNano: number; confirm: unknown; landedAt: number;
 };
-const deliveryColumns = `d.order_id as "orderId", d.state, d.attempts, o.kind, o.gift, o.recipient, o.quantity,
+const deliveryColumns = `d.order_id as "orderId", d.state, d.attempts, o.user_id as "userId", o.kind, o.gift, o.recipient, o.quantity,
   d.stage, d.bought, d.form_id as "formId", extract(epoch from d.sent_at)::bigint as "sentAt",
   (o.payment_amount - o.total * o.cashback_percent / 100)::bigint as income, d.boc, d.body_hash as "bodyHash", d.seqno, d.valid_until as "validUntil",
   d.pay_to as "payTo", d.pay_nano as "payNano", d.confirm, extract(epoch from d.landed_at)::bigint as "landedAt"`;
@@ -379,6 +393,7 @@ export async function claimDelivery(ready: Record<Delivery['kind'], boolean>): P
 async function allowPayment(q: Query, delivery: Delivery, quantity: number) {
   const shop = await readShop(q);
   if (!isAutomatic(shop, delivery.kind)) throw new DeliveryError('Avtomatik yuborish o‘chirilgan');
+  if (delivery.kind === 'nft') { if (!shop.rentOn) throw new DeliveryError('NFT ijara o‘chirilgan'); return; }
   if (delivery.kind === 'premium') {
     const [{ sent }] = await q<{ sent: number }>(`select count(*)::int as sent from ${deliveryJoin} where o.kind = 'premium' and ${sentToday}`);
     if (sent >= shop.dailyPremium) throw new DeliveryError(`Kunlik limit tugadi: bugun ${sent} ta Premium yuborildi`);
@@ -420,7 +435,7 @@ export async function recordSending(delivery: Delivery, payment: { boc: string; 
 
 const sentToday = `d.state in ('sending','landed','done','review') and d.sent_at >= (date_trunc('day', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
 const starsSentToday = async (q: Query) => (await q<{ stars: number }>(`select coalesce(sum(greatest(o.quantity, d.bought)), 0)::int as stars from ${deliveryJoin}
-  where o.kind <> 'premium' and ${sentToday}`))[0].stars;
+  where o.kind not in ('premium','nft') and ${sentToday}`))[0].stars;
 
 /** Moves a delivery on, unless somebody else already did. */
 const move = (q: Query, delivery: Delivery, state: DeliveryState, extra = '', params: unknown[] = []) =>
@@ -437,13 +452,39 @@ export async function failDelivery(delivery: Delivery, reason: string): Promise<
   });
 }
 
+export type Rental = { nft: string; perDay: number; rentedAt: Date | null; endsAt: Date | null };
+export const getRental = (orderId: string) => transaction(async q => (await q<Rental>('select nft, per_day as "perDay", rented_at as "rentedAt", ends_at as "endsAt" from starnex.rentals where order_id = $1', [orderId]))[0]);
+/** The market has confirmed the rent: from now on the gift only has to be shown, never paid for again. */
+export const markRented = (orderId: string, endsAt: number) => transaction(async q => { await q('update starnex.rentals set rented_at = coalesce(rented_at, now()), ends_at = to_timestamp($2) where order_id = $1', [orderId, endsAt]); });
+/** No money left the wallet and nobody can rent it by hand, so the buyer gets the money back at once. Null when somebody else has settled it. */
+export async function returnRental(delivery: Delivery, reason: string): Promise<Order | null> {
+  return transaction(async q => {
+    const order = await lockOrder(q, delivery.orderId);
+    if ((await q('select 1 from starnex.rentals where order_id = $1 and rented_at is not null', [order.id])).length) return null;
+    if (!(await move(q, delivery, 'failed', ', error = $5', [reason])).length || order.status !== 'paid') return null;
+    const [updated] = await q<Order>(`update starnex.orders o set status = 'refunded' where o.id = $1 returning ${columns}`, [order.id]);
+    await changeBalance(q, { key: `refund:${order.id}`, userId: order.userId, orderId: order.id, type: 'refund', amount: order.total });
+    return updated;
+  });
+}
+/** The buyer has linked Telegram again and wants the gift they already rented to be shown. */
+export async function showRentalAgain(userId: number, id: string) {
+  await transaction(async q => {
+    const order = await lockOrder(q, id);
+    if (order.userId !== userId || order.kind !== 'nft') throw new UserError('Buyurtma topilmadi', 404);
+    if (!(await q('select 1 from starnex.rentals where order_id = $1 and rented_at is not null', [id])).length) throw new UserError('Ijara hali boshlanmagan');
+  });
+  await requestDelivery(id);
+}
+
 /** The money may be gone: somebody has to look, and nothing more is sent until the admin switches it on again. */
 export async function parkDelivery(delivery: Delivery, reason: string): Promise<Order | null> {
   return transaction(async q => {
     const order = await lockOrder(q, delivery.orderId);
     if (!(await move(q, delivery, 'review', ', error = $5', [reason])).length) return null;
     // A gift's own payment says nothing about the wallet; any other doubt stops everything that the wallet pays for.
-    const stop = [...(delivery.stage === 'gift' ? [] : ['autoDelivery', 'autoPremium']), ...(delivery.kind === 'gift' ? ['autoGift'] : [])];
+    // A rental whose payment did arrive is a matter with the market only.
+    const stop = [...(delivery.kind === 'nft' ? ['rentOn'] : []), ...(delivery.stage === 'gift' || (delivery.kind === 'nft' && delivery.state === 'landed') ? [] : ['autoDelivery', 'autoPremium']), ...(delivery.kind === 'gift' ? ['autoGift'] : [])];
     for (const name of stop) await q(`insert into starnex.settings(name, value, updated_by) values ($1, 0, 0) on conflict (name) do update set value = 0, updated_by = 0, updated_at = now()`, [name]);
     return order;
   });
@@ -491,7 +532,7 @@ export const takeReports = (day: number) => transaction(async q => {
 });
 /** A report could not be posted: this is the last day that was. */
 export const returnReports = (day: number) => transaction(async q => { await q("update starnex.settings set value = $1, updated_at = now() where name = 'reportedDay'", [day]); });
-export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; gifts: number; premium: number; buyers: number }>(`select coalesce(sum(quantity) filter (where kind = 'stars'), 0)::int as stars, count(*) filter (where kind = 'gift')::int as gifts, count(*) filter (where kind = 'premium')::int as premium, count(distinct user_id)::int as buyers
+export const salesOfDay = (from: Date, to: Date) => transaction(async q => (await q<{ stars: number; gifts: number; premium: number; rentals: number; buyers: number }>(`select coalesce(sum(quantity) filter (where kind = 'stars'), 0)::int as stars, count(*) filter (where kind = 'gift')::int as gifts, count(*) filter (where kind = 'premium')::int as premium, count(*) filter (where kind = 'nft')::int as rentals, count(distinct user_id)::int as buyers
   from starnex.orders where kind <> 'balance' and status = 'completed' and completed_at >= $1 and completed_at < $2`, [from.toISOString(), to.toISOString()]))[0]);
 
 /** Paid orders and pictures of transfers that wait for the admin. Each is handed out once; `next` is when the following one is due. */

@@ -11,12 +11,13 @@ export function Stars({ size = 26 }: { size?: number }) {
 }
 export const starCount = (quantity: number) => quantity < 75 ? 1 : quantity < 150 ? 2 : quantity < 350 ? 3 : 4;
 
-export type Shelf = 'stars' | 'gifts' | 'premium';
+export type Shelf = 'stars' | 'gifts' | 'premium' | 'rent';
 export function ShelfSwitch({ shelf, shelves, fresh, onChange }: { shelf: Shelf; shelves: Shelf[]; /** Premium has not been looked at yet. */ fresh: boolean; onChange: (shelf: Shelf) => void }) {
   return <div className={`shelf-switch ${shelf} of-${shelves.length}`} style={{ '--place': shelves.indexOf(shelf) } as React.CSSProperties} role="tablist" aria-label="Bo‘limlar"><i aria-hidden="true"/>
     <button role="tab" aria-selected={shelf === 'stars'} onClick={() => onChange('stars')}><Stars size={22}/> Stars</button>
     {shelves.includes('premium') && <button role="tab" aria-selected={shelf === 'premium'} onClick={() => onChange('premium')}><PremiumArt size={22}/> Premium{fresh && <em className="switch-new">Yangi</em>}</button>}
-    {shelves.includes('gifts') && <button role="tab" aria-selected={shelf === 'gifts'} onClick={() => onChange('gifts')}><span className="switch-gift">🎁</span> Sovg‘alar</button>}</div>;
+    {shelves.includes('gifts') && <button role="tab" aria-selected={shelf === 'gifts'} onClick={() => onChange('gifts')}><span className="switch-gift">🎁</span> Sovg‘alar</button>}
+    {shelves.includes('rent') && <button role="tab" aria-selected={shelf === 'rent'} onClick={() => onChange('rent')}><span className="switch-gift">🖼</span> Ijara</button>}</div>;
 }
 
 export function StarShelf({ amounts, price, onPick, onHelp }: { amounts: number[]; price: number; onPick: (amount: number) => void; onHelp: () => void }) {

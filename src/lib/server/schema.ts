@@ -66,7 +66,7 @@ create table if not exists starnex.gifts (
   updated_at timestamptz not null default now()
 );
 do $$ begin
-  if not exists (select 1 from pg_constraint where conname in ('orders_kind_v2', 'orders_kind_v3')) then
+  if not exists (select 1 from pg_constraint where conname in ('orders_kind_v2', 'orders_kind_v3', 'orders_kind_v4')) then
     alter table starnex.orders drop constraint if exists orders_kind_check;
     alter table starnex.orders add constraint orders_kind_v2 check (kind in ('stars','gift','balance'));
   end if;
@@ -147,7 +147,7 @@ alter table starnex.users add column if not exists blocked boolean not null defa
 -- Telegram Premium: quantity holds the months; cost_guess is what Fragment asked for it at that moment, in so'm.
 alter table starnex.orders add column if not exists cost_guess bigint;
 do $$ begin
-  if not exists (select 1 from pg_constraint where conname = 'orders_kind_v3') then
+  if not exists (select 1 from pg_constraint where conname in ('orders_kind_v3', 'orders_kind_v4')) then
     alter table starnex.orders drop constraint if exists orders_kind_v2;
     alter table starnex.orders add constraint orders_kind_v3 check (kind in ('stars','gift','premium','balance'));
   end if;
@@ -202,6 +202,22 @@ create table if not exists starnex.reviews (
   created_at timestamptz not null default now()
 );
 create index if not exists reviews_user on starnex.reviews(user_id, created_at);
+
+-- A rented NFT gift: the order's quantity holds the days, its gift the address. 'rented_at': the market has confirmed the rent, so it is never paid for again.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'orders_kind_v4') then
+    alter table starnex.orders drop constraint if exists orders_kind_v3;
+    alter table starnex.orders add constraint orders_kind_v4 check (kind in ('stars','gift','premium','nft','balance'));
+  end if;
+end $$;
+create table if not exists starnex.rentals (
+  order_id uuid primary key references starnex.orders(id),
+  nft text not null,
+  per_day bigint not null check (per_day > 0),
+  rented_at timestamptz,
+  ends_at timestamptz
+);
+create index if not exists rentals_nft on starnex.rentals(nft);
 
 create table if not exists starnex.last_notice (
   id boolean primary key default true check (id),

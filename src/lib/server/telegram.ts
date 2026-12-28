@@ -100,13 +100,27 @@ const premiumLines = (order: Order) => `Kimga: @${order.recipient}\nMuddati: ${o
 const premiumButtons = (order: Order) => [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/premium/gift' }], delivered(order)];
 /** What the shop tells the buyer of an order that is delivered by hand (`DeliveryTrack` in src/app/celebrate.tsx). */
 const promise = '⏱ Mijozga “10 daqiqa ichida yuboriladi” deb ko‘rsatildi.';
-export const announceDeliveryProblem = (order: Order, reason: string) => order.kind === 'premium'
+const rentLines = (order: Order) => `NFT: ${itemLabel(order)}\nMijoz: ${order.recipient ? `@${order.recipient}, ` : ''}ID ${order.userId}\nBuyurtma: ${order.id}`;
+/** Some phones open Telegram's confirmation only from a chat. */
+export const sendRentLink = (userId: number, link: string) => notify(userId, '🖼 NFT profilingizga chiqishi uchun pastdagi tugmani bosib, shu akkauntingizni tasdiqlang. Havola 2 daqiqa ishlaydi.\n\nTasdiqlagach, do‘konga qaytib davom eting. Buni siz so‘ramagan bo‘lsangiz, bosmang.', [[{ text: '✅ Telegram’ni ulash', url: link }]]);
+/** The rent did not begin and no money left the wallet: the buyer already has the money back. */
+export const announceRentReturned = (order: Order, reason: string) => Promise.all([
+  notify(order.userId, `↩️ ${itemLabel(order)}: ijara olib bo‘lmadi. ${som(order.total)} balansingizga qaytarildi, boshqa NFT tanlashingiz mumkin.`),
+  notifyAdmins(`⚠️ NFT ijara olinmadi, mijozga pul qaytarildi\n\nSabab: ${reason}\nHamyondan pul yechilmagan.\n\n${rentLines(order)}`),
+]);
+export const announceDeliveryProblem = (order: Order, reason: string): Promise<unknown> => order.kind === 'nft'
+  ? Promise.all([
+    order.rentEndsAt && notify(order.userId, `🖼 ${itemLabel(order)}: ijara boshlandi, lekin profilingizga hali chiqmadi.\n\nDo‘kon → Tarix → shu buyurtmani ochib, “Profilga chiqarish”ni bosing.`),
+    notifyAdmins(`⚠️ NFT ijara mijozga yetmadi\n\nSabab: ${reason}\n\n${rentLines(order)}\n\n${order.rentEndsAt ? 'Ijara puli to‘langan. Mijozga do‘kondan qayta ulash aytildi; bo‘lmasa, admin panelda “Balansga qaytarish”ni bosing.' : 'Admin panelda “Balansga qaytarish”ni bosing.'}`)])
+  : order.kind === 'premium'
   ? notifyAdmins(`⚠️ Telegram Premium avtomatik ketmadi, qo‘lda yuboring\n\nSabab: ${reason}\nPul hamyondan yechilmagan.\n${promise}\n\n${premiumLines(order)}\n\nBu odamda Premium bor bo‘lsa, admin panelda “Balansga qaytarish”ni bosing.`, premiumButtons(order))
   : order.kind === 'gift'
   ? notifyAdmins(`⚠️ Sovg‘a avtomatik ketmadi, qo‘lda yuboring\n\nSabab: ${reason}\nSovg‘a uchun Stars yechilmagan.\n${promise}\n\n${giftLines(order)}`, [openProfile(order), delivered(order)])
   : notifyAdmins(`⚠️ Avtomatik yuborilmadi, qo‘lda yuboring\n\nSabab: ${reason}\nPul hamyondan yechilmagan.\n${promise}\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nBuyurtma: ${order.id}`,
     [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/stars/buy' }], delivered(order)]);
-export const announceDeliveryDoubt = (order: Order, reason: string, stage: string | null) => order.kind === 'premium'
+export const announceDeliveryDoubt = (order: Order, reason: string, stage: string | null) => order.kind === 'nft'
+  ? notifyAdmins(`🛑 NFT ijara to‘xtatildi\n\n${reason}.\nMarketapp → “Мои аренды” va hamyon tarixini tekshiring.\n\n${rentLines(order)}\n\nIjara bo‘lmagan bo‘lsa, admin panelda “Balansga qaytarish”ni bosing. Keyin Sozlamalarda ijarani (va o‘chgan bo‘lsa, avtomatik yuborishni) qayta yoqing.`)
+  : order.kind === 'premium'
   ? notifyAdmins(`🛑 Avtomatik yuborish to‘xtatildi\n\n${reason}.\nQAYTA YUBORMANG: pul yechilgan bo‘lishi mumkin. Avval Fragment tarixidan tekshiring.\n\n${premiumLines(order)}\n\nPremium borgan bo‘lsa “Yetkazildi”ni bosing. Keyin admin panelda avtomatik yuborishni qayta yoqing.`, [[{ text: 'Fragment tarixi', url: 'https://fragment.com/premium/history' }], delivered(order)])
   : order.kind === 'gift'
   ? notifyAdmins(stage === 'gift'
@@ -162,7 +176,8 @@ async function ratingButtons(order: Order) {
 }
 async function announceDone(order: Order, cashback: number) {
   const buttons = await ratingButtons(order);
-  return notify(order.userId, `🎉 ${itemLabel(order)} @${order.recipient} hisobiga yuborildi!${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}${buttons ? '\n\nXizmatimizni baholang:' : ''}`, buttons);
+  const ends = order.kind === 'nft' && order.rentEndsAt ? ` ${new Date(order.rentEndsAt).toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent' })} gacha turadi.` : '';
+  return notify(order.userId, `🎉 ${itemLabel(order)} ${order.kind === 'nft' ? `profilingizga chiqdi!${ends}` : `@${order.recipient} hisobiga yuborildi!`}${cashback ? `\nKeshbek: ${som(cashback)} balansingizga qo‘shildi.` : ''}${buttons ? '\n\nXizmatimizni baholang:' : ''}`, buttons);
 }
 
 async function handleRating(user: TelegramUser, stars: number, id: string) {

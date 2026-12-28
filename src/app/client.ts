@@ -12,9 +12,9 @@ declare global { interface Window { Telegram?: { WebApp?: TelegramWebApp } } }
 export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type OrderStatus = 'awaiting_payment' | 'paid' | 'completed' | 'expired' | 'cancelled' | 'refunded';
 export type Order = {
-  id: string; userId: number; kind: 'stars' | 'gift' | 'premium' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
+  id: string; userId: number; kind: 'stars' | 'gift' | 'premium' | 'nft' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null; checkAt: string | null; rejectedAt: string | null;
-  paidAt: string | null; delivery: DeliveryState | null; outOfStock: boolean;
+  paidAt: string | null; delivery: DeliveryState | null; outOfStock: boolean; rentEndsAt: string | null;
 };
 /** A paid order that the shop is not delivering by itself: the admin sends it. */
 export const isByHand = (order: Order) => order.status === 'paid' && !['queued', 'preparing', 'sending', 'landed', 'done'].includes(order.delivery ?? '');

@@ -6,6 +6,8 @@ import { BankCard } from './bank-card';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
 import type { PremiumPlan } from './premium';
+import type { RentItem } from './rent';
+import { RentAgain, RentOrder, RentShelf } from './rent-shelf';
 import { Reviews, type ShopReviews } from './reviews';
 import { PremiumArt, PremiumNews, PremiumShelf } from './premium-shelf';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
@@ -35,7 +37,7 @@ function RecipientCheck({ username, own, premium, complete, wrong, checked }: { 
 
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
-type Modal = 'buy' | 'topup' | 'pay' | 'profile' | 'help' | null;
+type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
 type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; season: number; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
@@ -60,6 +62,9 @@ export default function Home() {
   const [gift, setGift] = useState<Gift | null>(null);
   const [plan, setPlan] = useState<PremiumPlan | null>(null);
   const [shelf, setShelf] = useState<Shelf>('stars');
+  const [rents, setRents] = useState<RentItem[]>([]);
+  /** `resume`: the shop was reloaded while the buyer confirmed in Telegram. */
+  const [rent, setRent] = useState<{ item: RentItem; resume: boolean } | null>(null);
   const [premiumSeen, setPremiumSeen] = useState(true);
   useEffect(() => { try { setPremiumSeen(localStorage.getItem('premium-seen') === '1'); } catch { /* storage may be blocked */ } }, []);
   const [username, setUsername] = useState('');
@@ -130,6 +135,19 @@ export default function Home() {
     return () => document.removeEventListener('visibilitychange', look);
   }, [refresh, loadConfig]);
 
+  const loadRents = useCallback(() => api<{ items: RentItem[] }>('/api/rent').then(({ items }) => { setRents(items); return items; }).catch(() => []), []);
+  const known = identity !== null;
+  useEffect(() => {
+    if (!known) return;
+    void loadRents().then(items => {
+      try {
+        const left = sessionStorage.getItem('renting'); sessionStorage.removeItem('renting');
+        const item = items.find(({ id }) => id === left);
+        if (item) { setShelf('rent'); setRent({ item, resume: true }); setModal('rent'); }
+      } catch { /* storage may be blocked */ }
+    });
+  }, [known, loadRents]);
+
   useEffect(() => { window.scrollTo(0, 0); }, [tab]);
   // The first answers may be lost while the server wakes up or the phone has no internet: without them the shop is empty.
   const lacking = !config || (!account && !!identity);
@@ -175,7 +193,7 @@ export default function Home() {
   const orders = account?.orders ?? [];
   const gifts = config?.gifts ?? [];
   const plans = config?.premium ?? [];
-  const shelves: Shelf[] = ['stars', ...(plans.length ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : [])];
+  const shelves: Shelf[] = ['stars', ...(plans.length ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : []), ...(rents.length ? ['rent' as const] : [])];
   const shown = shelves.includes(shelf) ? shelf : 'stars';
   const openShelf = (next: Shelf) => {
     window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
@@ -218,6 +236,11 @@ export default function Home() {
     else setTopup(String(amount ?? 10000));
     setModal(next);
   };
+  const startRent = (item: RentItem) => {
+    if (!ready) return flash(authError || 'Yuklanmoqda, biroz kuting.');
+    if (config?.closed && !account?.isAdmin) return flash(config.closed);
+    setRent({ item, resume: false }); setModal('rent');
+  };
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -228,10 +251,11 @@ export default function Home() {
   const submit = (body: object) => run(async () => {
     const key = JSON.stringify(body);
     if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID?.() };
-    const { order } = await api<{ order: Order }>('/api/orders', { ...body, requestId: attempt.current.id }).catch(error => { void loadConfig(); void refresh(); throw error; });
+    const { order } = await api<{ order: Order }>('/api/orders', { ...body, requestId: attempt.current.id }).catch(error => { void loadConfig(); void refresh(); void loadRents(); throw error; });
     attempt.current = null;
     setAccount(current => current && { ...current, orders: [order, ...current.orders.filter(other => other.id !== order.id)] });
     setPayOrderId(order.id); setModal('pay');
+    if (order.kind === 'nft') void loadRents(); // Nobody else can take this one now.
     void refresh();
   });
   const act = (id: string, action: 'claim' | 'cancel') => run(async () => {
@@ -250,7 +274,8 @@ export default function Home() {
     await refresh(); // The new money announces itself.
   });
   const copy = (text: string, message: string) => navigator.clipboard.writeText(text).then(() => { flash(message); return true; }).catch(() => { flash('Nusxalab bo‘lmadi.'); return false; });
-  const openLink = (url: string) => {
+  /** `stay`: the shop waits for what the buyer does in Telegram, so its window is not closed. */
+  const openLink = (url: string, stay = false) => {
     const webApp = window.Telegram?.WebApp;
     if (!webApp?.openTelegramLink || !webApp.initData) { window.open(url, '_blank', 'noopener'); return; }
     const phone = /^(ios|android)/.test(webApp.platform ?? '');
@@ -260,13 +285,19 @@ export default function Home() {
     try { waited = sessionStorage.getItem('waited') === '1'; if (waited) sessionStorage.setItem('left', '1'); } catch { /* storage may be blocked */ }
     if (config?.waitingPage && waited && window.parent === window) {
       const { pathname, search } = new URL(url);
-      window.location.href = `${config.waitingPage}?${new URLSearchParams({ tg: pathname + search, ...(phone ? {} : { close: '1' }) })}`;
+      window.location.href = `${config.waitingPage}?${new URLSearchParams({ tg: pathname + search, ...(phone || stay ? {} : { close: '1' }) })}`;
       return;
     }
     webApp.openTelegramLink(url);
     // On a computer the chat opens behind this window, so the window has to go or nothing seems to happen.
-    if (!phone) window.setTimeout(() => webApp.close?.(), 500);
+    if (!phone && !stay) window.setTimeout(() => webApp.close?.(), 500);
   };
+  const openRef = useRef(openLink);
+  openRef.current = openLink;
+  const openConfirm = useCallback((url: string) => {
+    try { if (modal === 'rent' && rent && sessionStorage.getItem('waited') === '1') sessionStorage.setItem('renting', rent.item.id); } catch { /* storage may be blocked */ }
+    openRef.current(url, true);
+  }, [modal, rent]);
   const openChannel = (url: string) => { openLink(url); void api('/api/join', {}).catch(() => {}); };
   const openSupport = (orderId?: string) => openLink(supportUrl(orderId));
   const checkJoined = () => run(async () => {
@@ -275,7 +306,7 @@ export default function Home() {
     flash(fresh.join ? 'Hali obuna bo‘lmadingiz. Kanalga qo‘shilib, qayta bosing.' : 'Rahmat! Endi xarid qilishingiz mumkin.');
   });
 
-  const modalTitle = modal === 'buy' ? (plan ? 'Telegram Premium' : gift ? 'Sovg‘a yuborish' : 'Stars xarid qilish')
+  const modalTitle = modal === 'rent' ? 'NFT ijara' : modal === 'buy' ? (plan ? 'Telegram Premium' : gift ? 'Sovg‘a yuborish' : 'Stars xarid qilish')
     : modal === 'topup' ? 'Balansni to‘ldirish' : modal === 'pay' ? (payOrder ? statusLabel(payOrder) : 'Buyurtma') : modal === 'profile' ? 'Profil' : 'Yordam markazi';
 
   return <main className="app-shell">
@@ -296,7 +327,7 @@ export default function Home() {
       {plans.length > 0 && !premiumSeen && <PremiumNews onOpen={() => openShelf('premium')}/>}
       {shelves.length > 1 && <ShelfSwitch shelf={shown} shelves={shelves} fresh={!premiumSeen} onChange={openShelf}/>}
       {!config && <div className="shelf-grid" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>}
-      {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'gifts' ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
+      {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' ? <RentShelf items={rents} onPick={startRent}/> : shown === 'gifts' ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
       {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
       {config?.reviews && <Reviews reviews={config.reviews}/>}
@@ -316,7 +347,7 @@ export default function Home() {
 
     {tab === 'Tarix' && <section className="page-content"><PageTitle icon={History} title="Buyurtmalar tarixi" subtitle="Oxirgi 50 ta buyurtmangiz"/><div className="history-filter"><span>Barcha buyurtmalar</span><span className="count-pill">{orders.length}</span></div>
       {orders.length === 0 ? <div className="empty-state"><div className="empty-icon"><History size={30}/></div><strong>{authError || 'Hozircha buyurtmalar yo‘q'}</strong><p>Telegram Stars xarid qilganingizdan so‘ng buyurtmalar shu yerda ko‘rinadi.</p><button className="primary-button" onClick={() => setTab('Do‘kon')}>Do‘konga o‘tish <ArrowRight size={17}/></button></div>
-        : <div className="order-list">{orders.map(order => <article className="order-card" key={order.id} role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => { setPayOrderId(order.id); setModal('pay'); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPayOrderId(order.id); setModal('pay'); } }}><div className="order-card-top"><div className="order-stars">{order.kind === 'gift' || order.kind === 'premium' ? <strong>{itemLabel(order)}</strong> : <>{order.kind === 'balance' ? <Wallet size={21}/> : <Stars size={23}/>}<strong>{order.kind === 'balance' ? 'Balansni to‘ldirish' : `${order.quantity} Stars`}</strong></>}</div><span className={`status-pill ${order.status}`}>{statusLabel(order)}</span></div><div className="order-meta"><span>{order.kind === 'balance' ? 'Balans hisobiga' : `@${order.recipient}`}</span><span>{formatDate(order.createdAt)}</span></div><div className="order-bottom"><code>{order.id.slice(0, 8)}</code><strong>{money(order.paymentAmount)}</strong></div></article>)}</div>}</section>}
+        : <div className="order-list">{orders.map(order => <article className="order-card" key={order.id} role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => { setPayOrderId(order.id); setModal('pay'); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPayOrderId(order.id); setModal('pay'); } }}><div className="order-card-top"><div className="order-stars">{order.kind === 'gift' || order.kind === 'premium' || order.kind === 'nft' ? <strong>{itemLabel(order)}</strong> : <>{order.kind === 'balance' ? <Wallet size={21}/> : <Stars size={23}/>}<strong>{order.kind === 'balance' ? 'Balansni to‘ldirish' : `${order.quantity} Stars`}</strong></>}</div><span className={`status-pill ${order.status}`}>{statusLabel(order)}</span></div><div className="order-meta"><span>{order.kind === 'balance' ? 'Balans hisobiga' : order.kind === 'nft' ? (order.rentEndsAt ? `${formatDate(order.rentEndsAt).slice(0, 10)} gacha` : 'O‘z profilingizga') : `@${order.recipient}`}</span><span>{formatDate(order.createdAt)}</span></div><div className="order-bottom"><code>{order.id.slice(0, 8)}</code><strong>{money(order.paymentAmount)}</strong></div></article>)}</div>}</section>}
 
     <nav className="bottom-nav">{([{ name: 'Do‘kon' as Tab, icon: ShoppingBag }, { name: 'Reyting' as Tab, icon: Trophy }, { name: 'Bonuslar' as Tab, icon: GiftIcon }, { name: 'Tarix' as Tab, icon: Clock3 }]).map(({ name, icon: Icon }) => <button key={name} className={tab === name ? 'active' : ''} onClick={() => { window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.(); setTab(name); }}><Icon size={21}/><span>{name}</span></button>)}</nav>
     <footer className="footer"><button onClick={() => openSupport()}><Headphones size={14}/> Yordam: @{supportName}</button></footer>
@@ -326,7 +357,7 @@ export default function Home() {
     {account?.join && !modal && !party && <div className="modal-backdrop"><section className="modal join-gate" role="dialog" aria-modal="true" aria-label="Kanalga obuna"><span className="join-icon">📢</span><h2>Kanalimizga obuna bo‘ling</h2><p>Xarid qilish uchun <b>{account.join.title}</b> kanaliga qo‘shiling. Har bir sotuv o‘sha yerda chiqadi.</p>
       <button className="primary-button shine" onClick={() => openChannel(account.join!.url)}>Kanalga o‘tish <ArrowRight size={18}/></button><button className="back-button" disabled={busy} onClick={checkJoined}><Check size={16}/> {busy ? 'Tekshirilmoqda…' : 'Obuna bo‘ldim'}</button><button className="support-link" onClick={() => openSupport()}><Headphones size={15}/> Yordamga yozing</button></section></div>}
 
-    {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'buy' ? 'buy-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modalTitle} onClick={event => event.stopPropagation()}><div className="modal-handle"/><div className="modal-header">{modal === 'buy' ? <span/> : <div><span className="eyebrow">STARNEX</span><h2>{modalTitle}</h2></div>}<button className="icon-button" onClick={() => setModal(null)} aria-label="Yopish"><X size={20}/></button></div>
+    {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'buy' || modal === 'rent' ? 'buy-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modalTitle} onClick={event => event.stopPropagation()}><div className="modal-handle"/><div className="modal-header">{modal === 'buy' || modal === 'rent' ? <span/> : <div><span className="eyebrow">STARNEX</span><h2>{modalTitle}</h2></div>}<button className="icon-button" onClick={() => setModal(null)} aria-label="Yopish"><X size={20}/></button></div>
       {modal === 'buy' && <><div className="buy-hero">{plan ? <><span className="gift-hero premium-hero" style={{ '--tint': '#a87bff' } as React.CSSProperties}><PremiumArt size={128}/></span><h2>{plan.months} oylik Premium</h2><span>Telegram Premium</span></> : gift ? <><span className="gift-hero" style={{ '--tint': gift.tint } as React.CSSProperties}><GiftArt gift={gift} size={156} play loop/></span><h2>{gift.name}</h2><span>Telegram sovg‘asi</span></> : <><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
           ? <><label className="quantity-input"><input id="quantity" aria-label="Stars miqdori" autoFocus type="number" inputMode="numeric" min={minStars} max={maxStars} step="1" value={quantity || ''} onChange={event => setQuantity(Number(event.target.value))}/><span>Stars</span></label><div className="form-hint">{minStars.toLocaleString('ru-RU')} dan {maxStars.toLocaleString('ru-RU')} gacha butun son kiriting</div></>
           : <><h2>{quantity.toLocaleString('ru-RU')} Stars</h2><span>Telegram Stars</span></>}</>}</div>
@@ -337,9 +368,12 @@ export default function Home() {
         {short > 0 ? <><div className="service-note warning"><Wallet size={17}/><span>Balansingizda {money(short)} yetmaydi. Avval balansni to‘ldiring, keyin xarid qilasiz.</span></div><button className="primary-button shine" onClick={() => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))}><Plus size={18}/> Balansni to‘ldirish</button></>
         : <button className="primary-button shine" disabled={busy || (!gift && !plan && !quantityOk(quantity)) || !checked || checked.status === 'missing' || (plan !== null && checked.status !== 'found')} onClick={() => submit(plan ? { kind: 'premium', months: plan.months, method: 'balance', recipient: username, unitPrice: plan.price } : gift ? { kind: 'gift', gift: gift.id, method: 'balance', recipient: username, unitPrice: total } : { kind: 'stars', method: 'balance', recipient: username, quantity, unitPrice: price })}>{busy ? 'Kuting…' : username ? 'Balansdan to‘lash' : 'Avval username kiriting'} <ArrowRight size={18}/></button>}
         {!gift && !plan && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
+      {modal === 'rent' && rent && <RentOrder key={rent.item.id} item={rent.item} balance={balance} busy={busy} resume={rent.resume} openLink={openConfirm} flash={flash}
+        onTopup={short => start('topup', Math.min(10_000_000, Math.max(10_000, Math.ceil(short / 1000) * 1000)))} onPay={(days, price) => submit({ kind: 'nft', nft: rent.item.id, days, method: 'balance', unitPrice: price })}/>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so‘m)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min="10000" max="10000000" step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so‘m</span></div><div className="form-hint">10 000 dan 10 000 000 so‘mgacha</div><div className="preset-grid">{[10000, 20000, 30000, 50000, 75000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < 10_000 || topupAmount > 10_000_000} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
       {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>Yaxlitlamang: to‘lov shu summa orqali taniladi, balansingizga esa <b>{money(payOrder.total)}</b> tushadi. {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><BankCard number={account?.card ?? ''} name={account?.cardName ?? ''} onCopy={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}/>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>{payOrder.checkAt ? 'Chekingiz adminda, tekshirilyapti. Natija bot orqali keladi.' : 'To‘lov chekini botga yuboring: admin tekshirib, tasdiqlaydi.'}</span></div>}</div>{payOrder.claimedAt && !payOrder.checkAt && <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Chekni botga yuborish <ArrowRight size={18}/></button>}{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘ladim <Check size={18}/></button></div>}</>
         : <>{payOrder.kind !== 'balance' && (payOrder.status === 'paid' || payOrder.status === 'completed') && <DeliveryTrack order={payOrder} star={<Stars size={30}/>}/>}<div className="review-list"><div><span>Buyurtma</span><strong>{orderLabel(payOrder)}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>
+          {payOrder.kind === 'nft' && payOrder.status === 'paid' && payOrder.delivery === 'failed' && payOrder.rentEndsAt && <RentAgain order={payOrder.id} openLink={openConfirm} flash={flash} onDone={() => void refresh()}/>}
           {payOrder.kind === 'balance' && payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>Balansingizga {money(payOrder.total)} qo‘shildi.</span></div>}
           {payOrder.status === 'expired' && <div className="service-note warning"><Info size={17}/><span>To‘lov vaqti tugadi, endi pul o‘tkazmang. {payOrder.checkAt ? 'Chekingiz tekshirilmoqda.' : 'Agar pul o‘tkazgan bo‘lsangiz, chekni botga yuboring.'}</span></div>}
           {payOrder.rejectedAt && payOrder.status === 'cancelled' && <div className="service-note warning"><Info size={17}/><span>Admin bunday kirimni topmadi. Pul haqiqatan ketgan bo‘lsa, chek bilan yordamga yozing.</span></div>}

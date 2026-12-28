@@ -34,4 +34,4 @@ export function itemLabel(order: Pick<Order, 'kind' | 'gift' | 'giftLabel' | 'qu
   const gift = known.find(gift => gift.slug === order.gift);
   return order.giftLabel ?? (gift ? `${gift.emoji} ${gift.name}` : '🎁 Sovg‘a');
 }
-export const orderLabel = (order: Pick<Order, 'kind' | 'gift' | 'giftLabel' | 'quantity' | 'recipient'>) => order.kind === 'balance' ? itemLabel(order) : `${itemLabel(order)} → @${order.recipient}`;
+export const orderLabel = (order: Pick<Order, 'kind' | 'gift' | 'giftLabel' | 'quantity' | 'recipient'>) => order.kind === 'balance' || order.kind === 'nft' ? itemLabel(order) : `${itemLabel(order)} → @${order.recipient}`;

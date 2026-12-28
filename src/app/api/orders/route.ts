@@ -1,17 +1,31 @@
 import { z } from 'zod';
 import { channelToJoin } from '@/lib/server/channel';
-import { missingSettings } from '@/lib/server/config';
+import { missingSettings, type AppConfig } from '@/lib/server/config';
 import { prepareDelivery } from '@/lib/server/delivery';
 import { refreshGifts } from '@/lib/server/gift-list';
 import { readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
+import { hideRent, linkTelegram, missingRentSettings, rentOffers } from '@/lib/server/rent';
 import { findRecipient, premiumCosts } from '@/lib/server/recipient';
+import type { TelegramWebAppUser } from '@/lib/server/telegram-auth';
 import { tonPrice } from '@/lib/server/ton';
-import { createOrder, getShopConfig, UserError } from '@/lib/server/store';
+import { createOrder, getShopConfig, madeBefore, UserError } from '@/lib/server/store';
 import { announcePaidOrder, ensureTelegramWebhook } from '@/lib/server/telegram';
 
 /** Kept with the order, so that the profit is known also when the admin delivers it by hand. */
 const premiumCost = (months: number, tonRate: number) => Promise.all([premiumCosts(), tonPrice(tonRate)]).then(([ton, rate]) => Math.ceil(ton[months] * rate)).catch(() => null);
+
+/** Checks what a buyer wants to rent. The money is taken only after this, so the gift has to be there and the profile linked. */
+async function rental(user: TelegramWebAppUser, { nft, days, unitPrice }: { nft: string; days: number; unitPrice: number }, config: AppConfig) {
+  if (config.rentOn < (config.adminIds.includes(user.id) ? 1 : 2) || missingRentSettings().length) throw new UserError('NFT ijara hozir sotuvda yo‘q');
+  const offer = await rentOffers(config).then(offers => offers.find(({ id }) => id === nft), () => { throw new UserError('Hozir ijara olib bo‘lmayapti. Birozdan keyin urinib ko‘ring.', 503); });
+  const now = offer?.terms.find(term => term.days === days)?.price;
+  if (!offer || !now) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+  // The rate of TON moves every minute: within 3% the buyer pays what they saw, or less when it has become cheaper.
+  if (unitPrice < now * 0.97) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
+  if (!(await linkTelegram(user, true)).ready) throw new UserError('Avval Telegram’ni ulang');
+  return { kind: 'nft' as const, nft, name: offer.name, days, price: Math.min(unitPrice, now), perDay: offer.perDay, method: 'balance' as const, recipient: user.username ?? '' };
+}
 
 export function POST(request: Request) {
   return respond(async () => {
@@ -23,24 +37,29 @@ export function POST(request: Request) {
       z.object({ kind: z.literal('stars'), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), quantity: z.number().int().min(1).max(1_000_000), unitPrice: z.number().int().optional() }).extend(requestId.shape),
       z.object({ kind: z.literal('gift'), gift: z.string().max(30), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
       z.object({ kind: z.literal('premium'), months: z.union([z.literal(3), z.literal(6), z.literal(12)]), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
+      z.object({ kind: z.literal('nft'), nft: z.string().max(80), days: z.number().int().positive(), method: z.literal('balance'), unitPrice: z.number().int().positive() }).extend(requestId.shape),
       z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }).extend(requestId.shape),
     ]).safeParse(await readJson(request));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
     // Stars and gifts are bought from the balance only; a card just fills the balance.
     if (input.data.kind !== 'balance' && input.data.method === 'card') throw new UserError('Avval balansingizni to‘ldiring, keyin balansdan xarid qiling');
     const premium = input.data.kind === 'premium';
-    const [join, recipient] = await Promise.all([channelToJoin(user.id), input.data.kind === 'balance' ? null : findRecipient(input.data.recipient, user.id, premium), ensureTelegramWebhook(config)]);
+    const [join, recipient] = await Promise.all([channelToJoin(user.id), input.data.kind === 'balance' || input.data.kind === 'nft' ? null : findRecipient(input.data.recipient, user.id, premium), ensureTelegramWebhook(config)]);
     if (join) throw new UserError('Avval kanalimizga obuna bo‘ling', 403);
     if (premium && !config.premiumOn) throw new UserError('Telegram Premium hozir sotuvda yo‘q');
-    if (input.data.kind !== 'balance' && recipient) {
+    if (input.data.kind !== 'balance' && input.data.kind !== 'nft' && recipient) {
       const { status } = recipient;
       if (status === 'missing') throw new UserError('Bunday username topilmadi. To‘g‘ri username kiriting.', 400);
       if (status === 'premium') throw new UserError(`@${input.data.recipient} da Telegram Premium bor. Muddati tugagach olish mumkin.`);
       // Without an answer nobody knows whether Premium could be delivered at all.
       if (premium && status === 'unknown') throw new UserError('Hozir tekshirib bo‘lmadi. Birozdan keyin qayta urinib ko‘ring.', 503);
     }
+    // Its gift has left the shelf by now, so it is looked for before the shelf is.
+    const made = input.data.kind === 'nft' && input.data.requestId ? await madeBefore(user.id, input.data.requestId) : null;
+    if (made) return { order: made };
     if (input.data.kind === 'gift') await refreshGifts(60_000);
-    const { order, repeated } = await createOrder(user, input.data.kind === 'premium' ? { ...input.data, cost: await premiumCost(input.data.months, config.tonRate) } : input.data, input.data.requestId);
+    const { order, repeated } = await createOrder(user, input.data.kind === 'nft' ? await rental(user, input.data, config) : input.data.kind === 'premium' ? { ...input.data, cost: await premiumCost(input.data.months, config.tonRate) } : input.data, input.data.requestId);
+    if (order.kind === 'nft' && order.gift) hideRent(order.gift);
     if (repeated) return { order }; // The first request has already told everybody.
     if (order.status === 'paid') await announcePaidOrder(order);
     else prepareDelivery(); // A purchase usually follows a top-up.

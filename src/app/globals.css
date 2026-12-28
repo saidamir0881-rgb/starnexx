@@ -434,3 +434,9 @@ html:has(.modal-backdrop){overflow:hidden}.modal{overscroll-behavior:contain}
 .order-card .status-pill.completed{background:#12e0a040;color:var(--green)}
 .order-card .status-pill.expired,.order-card .status-pill.cancelled,.order-card .status-pill.refunded{background:#ffffff2b;color:var(--muted)}
 .footer button{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+
+/* NFT rental */
+.shelf-switch.of-4{grid-template-columns:repeat(4,minmax(0,1fr));height:68px;border-radius:26px}.shelf-switch.of-4>i{border-radius:21px}.shelf-switch.of-4>i{width:calc((100% - 10px)/4)}.shelf-switch.of-4 button{flex-direction:column;gap:3px;font-size:12.5px;letter-spacing:-.2px}
+.rent-picture{display:grid;place-items:center;overflow:hidden;border-radius:18px;background:#ffffff1a;font-size:44px}.rent-picture img{display:block;width:100%;height:100%;object-fit:cover}.rent-card .rent-picture{width:100%!important;height:auto!important;aspect-ratio:1}.rent-hero .rent-picture{border-radius:26px}
+.preset-grid.rent-terms{grid-template-columns:repeat(var(--count),1fr);margin-top:8px}.rent-rule{margin:0 0 14px;color:var(--muted);font-size:12.5px;line-height:1.5}
+.rent-switch{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}

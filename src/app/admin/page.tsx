@@ -5,6 +5,7 @@ import { ArrowLeft, Bot, ChartColumn, ChevronRight, CircleDollarSign, Clock3, He
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, type Gift } from '../gifts';
 import { PremiumSettings } from './premium';
+import { RentSettings } from './rent';
 import { SeasonSettings } from './season';
 import { Growth } from './growth';
 import { Health } from './health';
@@ -24,6 +25,7 @@ type Overview = {
   missing: string[];
   missingDelivery: string[];
   missingGift: string[];
+  missingRent: string[];
   starsToday: number;
   problems: { id: string; error: string }[];
   notice: { receivedAt: string; result: 'matched' | 'no_order' | 'unreadable' } | null;
@@ -35,7 +37,7 @@ type Tab = 'orders' | 'customers' | 'stats' | 'growth' | 'health' | 'settings';
 
 
 const labels = { confirm: 'Pul tushgan', reject: 'Rad etish', complete: 'Yetkazildi', refund: 'Balansga qaytarish', deliver: 'Avtomatik yuborish' };
-const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbatda', preparing: 'Yuborilyapti…', sending: 'Yuborilyapti…', landed: 'Pul o‘tdi, Stars kutilmoqda…' };
+const deliveryLabels: Partial<Record<DeliveryState, string>> = { queued: 'Navbatda', preparing: 'Yuborilyapti…', sending: 'Yuborilyapti…', landed: 'Pul o‘tdi, yetib borishi kutilmoqda…' };
 const noticeLabels = { matched: 'buyurtma tasdiqlandi', no_order: 'mos buyurtma yo‘q', unreadable: 'kirim xabari emas yoki o‘qilmadi' };
 const filters = [['all', 'Barchasi'], ['paid', 'Yetkazish kerak'], ['claimed', 'Mijoz to‘ladim degan'], ['awaiting_payment', 'To‘lov kutilmoqda'], ['completed', 'Bajarilgan'], ['expired', 'Muddati tugagan'], ['cancelled', 'Bekor qilingan'], ['refunded', 'Qaytarilgan']];
 const sorts = [['balance', 'Balansi ko‘p'], ['recent', 'Oxirgi kirgan'], ['stars', 'Ko‘p Stars olgan']];
@@ -215,7 +217,7 @@ export default function AdminPage() {
   const problems = new Map(data?.problems.map(({ id, error }) => [id, error]));
   const paidActions = (order: AdminOrder) => {
     if (order.delivery === 'sending' || order.delivery === 'landed') return null;
-    const canSend = data?.settings[order.kind === 'gift' ? 'autoGift' : order.kind === 'premium' ? 'autoPremium' : 'autoDelivery'] === 1 && (order.delivery === null || order.delivery === 'failed');
+    const canSend = order.kind === 'nft' ? order.delivery === 'failed' : data?.settings[order.kind === 'gift' ? 'autoGift' : order.kind === 'premium' ? 'autoPremium' : 'autoDelivery'] === 1 && (order.delivery === null || order.delivery === 'failed');
     return <>{button(order, 'refund')}{canSend && button(order, 'deliver')}{button(order, 'complete')}</>;
   };
 
@@ -256,6 +258,7 @@ export default function AdminPage() {
         <AutoDelivery data={data} say={say} onChanged={load}/>
         <PremiumSettings settings={data.settings} missing={data.missingDelivery} say={say} onChanged={load}/>
         <GiftSettings data={data} say={say} onChanged={load}/>
+        <RentSettings settings={data.settings} missing={data.missingRent} say={say} onChanged={load}/>
         <ChannelSettings data={data} say={say} onChanged={load}/>
         <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>To‘lov va bonus</h2></div></div>
           <div className="config-row"><div><strong>Avtomatik tasdiqlash</strong><span>{data.notice ? `Oxirgi HUMO xabari: ${formatDate(data.notice.receivedAt)}` : 'Telegram Business orqali HUMO xabari hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div>

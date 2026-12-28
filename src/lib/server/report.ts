@@ -24,12 +24,12 @@ async function report() {
     try {
       const channel = (await getShopConfig()).channelReport ? await getChannel() : null;
       if (!channel) break;
-      const { stars, gifts, premium, buyers } = await salesOfDay(closedAt(number - 1), closedAt(number));
-      if (!stars && !gifts && !premium) continue;
+      const { stars, gifts, premium, rentals, buyers } = await salesOfDay(closedAt(number - 1), closedAt(number));
+      if (!stars && !gifts && !premium && !rentals) continue;
       const date = new Date(number * day);
       await telegramCall('sendMessage', {
         chat_id: channel.id,
-        text: [`📊 Kun yakuni · ${date.getUTCDate()}-${months[date.getUTCMonth()]}`, '', ...(stars ? [`⭐ Sotildi: ${stars.toLocaleString('ru-RU')} Stars`] : []), ...(premium ? [`👑 Telegram Premium: ${premium} ta`] : []), ...(gifts ? [`🎁 Sovg‘alar: ${gifts.toLocaleString('ru-RU')} ta`] : []), `👥 Xaridorlar: ${buyers.toLocaleString('ru-RU')} kishi`].join('\n'),
+        text: [`📊 Kun yakuni · ${date.getUTCDate()}-${months[date.getUTCMonth()]}`, '', ...(stars ? [`⭐ Sotildi: ${stars.toLocaleString('ru-RU')} Stars`] : []), ...(premium ? [`👑 Telegram Premium: ${premium} ta`] : []), ...(gifts ? [`🎁 Sovg‘alar: ${gifts.toLocaleString('ru-RU')} ta`] : []), ...(rentals ? [`🖼 NFT ijara: ${rentals} ta`] : []), `👥 Xaridorlar: ${buyers.toLocaleString('ru-RU')} kishi`].join('\n'),
         reply_markup: await buyButton(),
       });
     } catch (error) { await returnReports(number - 1); throw error; }

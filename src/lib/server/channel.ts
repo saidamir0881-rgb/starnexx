@@ -113,6 +113,7 @@ export async function postSale(order: Order) {
   const post = async () => {
     const id = await getChannelId();
     if (!id) return;
+    if (order.kind === 'nft' && (await getShopConfig()).rentOn < 2) return void await claimPost(order.id); // The admin is only trying it out.
     const reply_markup = await buyButton();
     if (!await claimPost(order.id) || !(await getShopConfig()).channelPosts) return;
     const { number, seconds, today } = await saleNumber(order.id);
