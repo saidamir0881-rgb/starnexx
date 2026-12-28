@@ -650,10 +650,17 @@ const tests = {
     assert.ok(!/12381|user12381|receiver/.test(JSON.stringify(posts()[10].body)));
     assert.equal(posts()[10].body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/shop_bot?start=kanal');
 
+    // Gifts are posted too, without a word about who received them.
+    await shop({ giftsOn: 1 });
+    const rose = await call(12381, '/api/orders', { kind: 'gift', gift: '5168103777563050263', method: 'balance', recipient: 'receiver', unitPrice: 5000 }); assert.equal(rose.status, 201);
+    await admin({ action: 'complete', id: rose.order.id }); await shop({ giftsOn: 0 });
+    assert.equal(posts().length, 12);
+    assert.match(posts()[11].body.text, /bugungi \d+-xarid\n\n🌹 Atirgul\n💰 5.000 so‘m\n⚡ \d+ soniyada yetkazildi\n\n🆔 12\*\*\*81$/); assert.ok(!/12381|receiver/.test(JSON.stringify(posts()[11].body)));
+
     await shop({ channelPosts: 0, channelRequired: 0 });
     assert.equal((await me(12382)).join, null);
     await sell(12382);
-    assert.equal(posts().length, 11);
+    assert.equal(posts().length, 12);
     await shop({ channelPosts: 1, channelRequired: 1 });
     assert.equal((await stars(12382, 'balance')).status, 403);
     // The bot asks on every visit, also after somebody has left the channel again.
@@ -681,7 +688,7 @@ const tests = {
     await sql("update starnex.orders set completed_at = completed_at - interval '1 day' where user_id in (12381, 12382, 12390)");
     await total();
     for (let i = 0; i < 60 && !reports().length; i += 1) await new Promise(resolve => setTimeout(resolve, 100));
-    assert.match(reports()[0].body.text, /Sotildi: 150 Stars\n🎁 Sovg‘alar: 1 ta\n👥 Xaridorlar: 3 kishi$/);
+    assert.match(reports()[0].body.text, /Sotildi: 150 Stars\n🎁 Sovg‘alar: 2 ta\n👥 Xaridorlar: 3 kishi$/);
     await new Promise(resolve => setTimeout(resolve, 21_000)); // Its next look at the clock.
     assert.equal(reports().length, 1);
     // The channel's picture waits for the right to change it, and the owner hears about that once.
@@ -708,7 +715,7 @@ const tests = {
     assert.match(about('sizni kutyapti\n')[0].body.text, /⏰ \d+ ta buyurtma/);
     const mornings = about('Xayrli tong');
     assert.equal(mornings.length, 3); // The first start and two days that were turned back.
-    assert.match(mornings.at(-1).body.text, /Savdo: [\d\s]+ so‘m[^]*Stars: 150, 🎁 sovg‘a: 1[^]*Sizni kutyapti: \d+ ta buyurtma[^]*Hamyonda [\d.]+ TON/);
+    assert.match(mornings.at(-1).body.text, /Savdo: [\d\s]+ so‘m[^]*Stars: 150, 🎁 sovg‘a: 2[^]*Sizni kutyapti: \d+ ta buyurtma[^]*Hamyonda [\d.]+ TON/);
   },
   async 'Telegram Premium stays hidden until it is switched on, and goes only to those who have none'() {
     const prices = { premium3: 200_000, premium6: 260_000, premium12: 450_000 };
@@ -826,10 +833,10 @@ const tests = {
     for (const path of ['stats', 'health', 'audit']) assert.equal((await call(1, `/api/admin/${path}`)).status, 403);
     for (const [from, to] of [['2026-13-40'], ['x'], [day(0), day(1)], ['2026-01-01', '2026-12-31']]) assert.equal((await stats(from, to)).status, 400);
     const [today, yesterday, week] = await Promise.all([stats(day(0)), stats(day(1)), stats(day(6), day(0))]);
-    assert.deepEqual([yesterday.now.stars, yesterday.now.gifts, yesterday.now.buyers], [150, 1, 3]);
+    assert.deepEqual([yesterday.now.stars, yesterday.now.gifts, yesterday.now.buyers], [150, 2, 3]);
     assert.equal(today.now.sales + yesterday.now.sales, week.now.sales);
     assert.equal(week.days.length, 7); assert.equal(week.days.reduce((sum, item) => sum + item.sales, 0), week.now.sales);
-    assert.equal(week.days.reduce((sum, item) => sum + item.profit, 0), week.now.profit);
+    assert.ok(Math.abs(week.days.reduce((sum, item) => sum + item.profit, 0) - week.now.profit) <= 4); // Each day is rounded to a whole so'm by itself.
     assert.equal(today.now.profit, today.now.sales - today.now.cost - today.now.cashback - today.now.bonuses);
     assert.ok(today.now.cost > 0 && today.now.guessed > 0 && today.starPrice > 0);
     assert.equal(today.happenings.filter(item => item.type === 'sold').length, today.now.orders);

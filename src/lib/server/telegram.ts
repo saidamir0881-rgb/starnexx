@@ -179,7 +179,7 @@ async function handleWords(user: TelegramUser, text: string) {
   await notifyAdmins(`💬 Yangi fikr ${'⭐'.repeat(review.stars)}\n\n${words}\n\nMijoz: ${user.username ? `@${user.username}, ` : ''}ID ${user.id}`, [[{ text: '✅ Do‘konda ko‘rsatish', callback_data: `show:${review.orderId}` }]]);
 }
 
-export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz birinchi xaridini qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), order.kind === 'stars' && postSale(order), announceDone(order, cashback)]);
+export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz birinchi xaridini qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), postSale(order), announceDone(order, cashback)]);
 export const announceRefund = (order: Order) =>
   notify(order.userId, `↩️ ${itemLabel(order)} buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
 export const announceBonus = (userId: number, place: number, amount: number) =>

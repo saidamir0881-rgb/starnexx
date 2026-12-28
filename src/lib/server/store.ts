@@ -469,7 +469,8 @@ export const claimPost = (id: string) => transaction(async q => (await q('update
 export const releasePost = (id: string) => transaction(async q => { await q('update starnex.orders set posted_at = null where id = $1', [id]); });
 /** Sales since automatic delivery first worked that the channel has not shown yet, oldest first. */
 export const unpostedSales = () => transaction(q => q<Order>(`select * from (select ${columns} from starnex.orders o
-  where o.kind = 'stars' and o.status = 'completed' and o.posted_at is null
+  where o.kind <> 'balance' and o.status = 'completed' and o.posted_at is null
+    and (o.kind = 'stars' or o.completed_at > now() - interval '1 day') -- Gifts were not posted before 2026-12-28: old ones must not flood the channel.
     and o.completed_at >= (select min(f.completed_at) from starnex.orders f join starnex.deliveries d on d.order_id = f.id where d.state = 'done')
   order by o.completed_at desc limit 10) s order by "completedAt"`));
 
@@ -477,7 +478,7 @@ export const unpostedSales = () => transaction(q => q<Order>(`select * from (sel
 export const saleNumber = (id: string) => transaction(async q => (await q<{ number: number; seconds: number; today: boolean }>(`select
     (o.completed_at at time zone 'Asia/Tashkent')::date = (now() at time zone 'Asia/Tashkent')::date as today,
     greatest(1, round(extract(epoch from o.completed_at - o.paid_at)))::int as seconds,
-    (select count(*) from starnex.orders s where s.kind = 'stars' and s.status = 'completed' and s.completed_at <= o.completed_at
+    (select count(*) from starnex.orders s where s.kind <> 'balance' and s.status = 'completed' and s.completed_at <= o.completed_at
       and s.completed_at >= date_trunc('day', o.completed_at at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')::int as number
   from starnex.orders o where o.id = $1`, [id]))[0]);
 

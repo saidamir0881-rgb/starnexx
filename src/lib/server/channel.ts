@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { itemLabel } from '@/app/gifts';
 import { supportName } from '@/app/support';
 import { getConfig } from './config';
 import { claimPost, getChannelId, getChannelPhoto, getShopConfig, releasePost, saleNumber, saveChannelId, saveChannelPhoto, unpostedSales, type Order } from './store';
@@ -106,7 +107,8 @@ export async function buyButton() {
   return { inline_keyboard: [[{ text: '🛒 Sotib olish', url: `https://t.me/${await getBotName()}?start=kanal` }]] };
 }
 
-/** One post per delivered order. The buyer stays unknown: only the ends of the ID are shown. */
+const waited = (seconds: number) => seconds <= 120 ? `⚡ ${seconds} soniyada yetkazildi` : seconds < 3600 ? `⚡ ${Math.round(seconds / 60)} daqiqada yetkazildi` : '✅ Yetkazildi';
+/** One post per delivered order. The buyer stays unknown: only the ends of the ID are shown, and never who received a gift. */
 export async function postSale(order: Order) {
   const post = async () => {
     const id = await getChannelId();
@@ -117,8 +119,8 @@ export async function postSale(order: Order) {
     const buyer = String(order.userId);
     await telegramCall('sendMessage', {
       chat_id: id,
-      text: [today ? `🛍 Yangi xarid · bugungi ${number}-xarid` : '🛍 Xarid', '', `⭐ ${order.quantity.toLocaleString('ru-RU')} Stars`, `💰 ${order.total.toLocaleString('ru-RU')} so‘m`,
-        seconds <= 120 ? `⚡ ${seconds} soniyada yetkazildi` : '✅ Yetkazildi', '', `🆔 ${buyer.slice(0, 2)}***${buyer.slice(-2)}`].join('\n'),
+      text: [today ? `🛍 Yangi xarid · bugungi ${number}-xarid` : '🛍 Xarid', '', order.kind === 'stars' ? `⭐ ${order.quantity.toLocaleString('ru-RU')} Stars` : itemLabel(order), `💰 ${order.total.toLocaleString('ru-RU')} so‘m`,
+        waited(seconds), '', `🆔 ${buyer.slice(0, 2)}***${buyer.slice(-2)}`].join('\n'),
       reply_markup,
     }).catch(async error => { await releasePost(order.id); throw error; });
   };

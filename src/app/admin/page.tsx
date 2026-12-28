@@ -173,7 +173,7 @@ function ChannelSettings({ data, say, onChanged }: { data: Overview; say: Say; o
   const row = (name: ChannelSetting, title: string, hint: string) => <div className="config-row"><div><strong className={data.settings[name] ? 'auto-on' : ''}>{title}</strong><span>{hint}</span></div>
     <Confirm key={data.settings[name]} className={`admin-action${data.settings[name] ? '' : ' complete'}`} label={data.settings[name] ? 'O‘chirish' : 'Yoqish'} onConfirm={() => toggle(name)}/></div>;
   return <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Telegram kanal</h2><p>{data.channel ? data.channel.title : 'Ulash uchun botni kanalingizga admin qiling'}</p></div></div>
-    {data.channel && <>{row('channelPosts', 'Sotuvlar kanalga chiqadi', 'Mijoz ID’si yashirin ko‘rsatiladi')}
+    {data.channel && <>{row('channelPosts', 'Sotuvlar kanalga chiqadi', 'Stars, sovg‘a va Premium. Mijoz ID’si yashirin, kimga yuborilgani yozilmaydi')}
       {row('channelReport', 'Kunlik hisob, 23:59 da', 'Kunda necha Stars sotilgani va necha kishi olgani')}
       {row('channelRequired', 'Majburiy obuna', data.channel.url ? 'Obuna bo‘lmaganlar xarid qila olmaydi' : 'Ishlamayapti: kanalga ochiq havola bering')}</>}
   </section>;
