@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeWorld, market, walletAddress, world, worldEnv } from './fake-fragment.mjs';
-import { longestRent, rentPrice } from '../src/app/rent.ts'; // What the shop itself counts with.
+import { longestRent, rentFee, rentPrice } from '../src/app/rent.ts'; // What the shop itself counts with.
 
 const TOKEN = '1:test', SECRET = 'test-secret', ADMIN = 900, OUTSIDER = 666, PORT = Number(process.env.TEST_PORT || 3111);
 const databaseUrl = process.env.TEST_DATABASE_URL || '';
@@ -958,6 +958,9 @@ const tests = {
     assert.ok(cost(0, 21) <= 500_000 && cost(0, 22) > 500_000);
     for (const perDay of [1e6, 1e7, 3e8, 2.5e9, 4e10]) for (const days of [1, 2, 7, 30, 90]) { const price = rentPrice(perDay, days, terms); assert.ok(price * 0.99 >= (perDay / 1e9 * days + 0.066) * 8000 + 100 * days, `${perDay} for ${days} days`); }
     assert.equal(rentPrice(1e7, 1, { ...terms, rate: 40_000, fee: 2640 }) > 3000, true);
+    // The card names the rent alone: the network's fee is the same for any days and never leaves a free rental.
+    assert.equal(rentFee(terms), 1000); assert.equal(cost(1, 1) - rentFee(terms), 200);
+    for (const cashback of [0, 1, 5]) for (const fee of [550, 1000, 2640]) { const some = { ...terms, fee, cashback, daily: 0, percent: 0 }; assert.ok(rentPrice(1e5, 1, some) > rentFee(some)); }
     // Filters, sorting and the pages, further than the first hundred once somebody looks into a kind.
     assert.deepEqual((await names('sort=cheap')).slice(0, 3), ['Tama Gadget #24612', 'Tama Gadget #5', 'Tama Gadget #6']); assert.equal((await names('sort=dear'))[0], 'Plush Pepe #7');
     assert.deepEqual(await names('backdrop=Black'), ['New Thing #3']); assert.deepEqual(await names('q=%2324612'), ['Tama Gadget #24612']); assert.deepEqual(await names('band=a'), ['Tama Gadget #24612', 'New Thing #3', 'Tama Gadget #5', 'Tama Gadget #6']);

@@ -15,6 +15,8 @@ export function rentPrice(perDay: number, days: number, { rate, fee, daily, perc
   const rent = perDay / 1e9 * rate * days;
   return Math.ceil((rent + fee + Math.max(daily * days, rent * percent / 100)) / (1 - cashback / 100) / 100) * 100;
 }
+/** The network's part of that price, once for each rental. The shop names it apart from the rent itself. */
+export const rentFee = ({ fee, cashback }: RentTerms) => Math.floor(fee / (1 - cashback / 100) / 100) * 100;
 /** The most days that this money buys, within what the owner and the shop allow; 0 when it is not enough for the shortest rental. */
 export function longestRent(item: Pick<RentItem, 'perDay' | 'from' | 'to'>, terms: RentTerms, money = Infinity) {
   let low = item.from - 1, high = item.to;
@@ -23,5 +25,5 @@ export function longestRent(item: Pick<RentItem, 'perDay' | 'from' | 'to'>, term
 }
 
 export const rentSorts = [['mix', 'Ommabop'], ['cheap', 'Avval arzoni'], ['dear', 'Avval qimmati']] as const;
-/** Bands of the price on the card, in so'm. */
+/** Bands of the price on the card, without the network's fee, in so'm. */
 export const rentBands = [['all', 'Hamma narx', 0, Infinity], ['a', '2 000 gacha', 0, 2000], ['b', '2 000 – 5 000', 2001, 5000], ['c', '5 000 – 20 000', 5001, 20_000], ['d', '20 000 dan qimmat', 20_001, Infinity]] as const;

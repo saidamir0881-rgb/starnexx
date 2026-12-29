@@ -1,4 +1,4 @@
-import { rentBands, rentPrice, type RentItem, type RentLink, type RentPage, type RentTerms } from '@/app/rent';
+import { rentBands, rentFee, rentPrice, type RentItem, type RentLink, type RentPage, type RentTerms } from '@/app/rent';
 import type { AppConfig } from './config';
 import { DeliveryError } from './delivery-error';
 import { UserError } from './store';
@@ -142,13 +142,14 @@ export async function rentPage(shop: AppConfig, filter: RentFilter): Promise<Ren
   const chosen = filter.kind && shelf.order.find(address => shelf.kinds.get(address)?.[0]?.kind === filter.kind);
   if (chosen) await deepen(chosen);
   const [, , low, high] = rentBands.find(([name]) => name === filter.band) ?? rentBands[0], search = filter.search.trim().toLowerCase().replace(/^#/, '');
+  const fee = rentFee(terms); // The bands count what the card shows.
   const priced = shelf.order.map((address, place) => present(address).map(item => ({ item, place, price: rentPrice(item.perDay, item.from, terms) }))
     .filter(({ price }) => price <= terms.max).sort((a, b) => a.price - b.price || a.item.perDay - b.item.perDay));
   const inKind = filter.kind ? priced.flat().filter(({ item }) => item.kind === filter.kind) : priced.flat();
   // Each kind's cheapest first, then each kind's second: the shelf begins with a bit of everything.
   const ranked = priced.flatMap(list => list.map((entry, rank) => ({ ...entry, rank })));
   const found = ranked.filter(({ item, price }) => (!filter.kind || item.kind === filter.kind) && (!filter.model || item.model === filter.model) && (!filter.backdrop || item.backdrop === filter.backdrop)
-    && price >= low && price <= high && (!search || item.name.toLowerCase().includes(search)));
+    && price - fee >= low && price - fee <= high && (!search || item.name.toLowerCase().includes(search)));
   found.sort(filter.sort === 'cheap' ? (a, b) => a.price - b.price || a.place - b.place : filter.sort === 'dear' ? (a, b) => b.price - a.price || a.place - b.place : (a, b) => a.rank - b.rank || a.place - b.place);
   const loading = old();
   return {
