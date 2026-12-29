@@ -11,5 +11,14 @@ export async function registerWebhookOnStart() {
   // Not fatal: the first order tries again.
   await ensureTelegramWebhook(config).catch(error => console.error('Could not register the Telegram webhook:', error instanceof Error ? error.message : error));
   void postMissedSales();
-  void setUpBot().catch(error => console.error('Could not set up the bot profile:', error instanceof Error ? error.message : error));
+  void setUpBotPatiently();
+}
+
+/** Telegram often does not answer a server that has only just started, so one failure must not leave the old profile until the next start. */
+async function setUpBotPatiently() {
+  for (let attempt = 1; attempt <= 6; attempt += 1) {
+    try { return await setUpBot(); }
+    catch (error) { console.error(`Could not set up the bot profile (try ${attempt}):`, error instanceof Error ? error.message : error); }
+    await new Promise(resolve => setTimeout(resolve, attempt * 10_000));
+  }
 }
