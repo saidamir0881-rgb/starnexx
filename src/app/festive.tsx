@@ -33,17 +33,9 @@ export function useFestive() {
   return { dated, year, snowy, snow, toggleSnow };
 }
 
-const flakes = Array.from({ length: 22 }, (_, i) => ({
-  left: `${(i * 37) % 100}%`,
-  fontSize: 7 + ((i * 5) % 11),
-  opacity: 0.25 + ((i * 7) % 6) / 10,
-  animationDuration: `${8 + ((i * 3) % 9)}s`,
-  animationDelay: `${-((i * 13) % 17)}s`,
-  '--drift': `${((i * 29) % 70) - 35}px`,
-}) as React.CSSProperties);
-
+/** Two sheets of flakes that slide down: one falling flake each would keep the phone busy all the time. */
 export function Snow({ paused }: { paused: boolean }) {
-  return <div className={`snow${paused ? ' paused' : ''}`} aria-hidden="true">{flakes.map((style, i) => <i key={i} style={style}>{i % 3 ? '●' : '❄'}</i>)}</div>;
+  return <div className={`snow${paused ? ' paused' : ''}`} aria-hidden="true"><i/><i/></div>;
 }
 
 const lights = ['#f3bd45', '#fff3d0', '#e39a2d', '#e6e6ea'];
@@ -60,7 +52,7 @@ export function Forest() {
   return <svg className="forest" viewBox="0 0 1200 230" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
     <path d={far} fill="#2a2a31" opacity=".7"/><path d="M0 172Q200 146 420 170T860 164T1200 172V230H0Z" fill="#33333b" opacity=".5"/>
     <path d={near} fill="#17171b"/><path d="M0 206Q260 178 560 204T1200 198V230H0Z" fill="#e6e6ea" opacity=".14"/>
-    {Array.from({ length: 16 }, (_, i) => <circle key={i} className="twinkle" cx={42 + i * 74} cy={132 + ((i * 23) % 56)} r="2.2" fill={lights[i % 4]} style={{ animationDelay: `${-((i * 7) % 11) / 3}s` }}/>)}
+    {Array.from({ length: 16 }, (_, i) => <circle key={i} cx={42 + i * 74} cy={132 + ((i * 23) % 56)} r="2.2" fill={lights[i % 4]} opacity={0.5 + (i % 3) / 4}/>)}
   </svg>;
 }
 
@@ -68,10 +60,10 @@ export function Forest() {
 export function Garland() {
   return <div className="garland" aria-hidden="true">
     <svg viewBox="0 0 500 26" preserveAspectRatio="none">{[0, 1, 2, 3, 4].map(i => <path key={i} d={`M${i * 100} 2Q${i * 100 + 50} 34 ${i * 100 + 100} 2`}/>)}</svg>
-    {Array.from({ length: 20 }, (_, i) => {
-      const along = ((i % 4) + 0.5) / 4;
-      return <i key={i} style={{ left: `${(Math.floor(i / 4) + along) * 20}%`, top: 2 + 64 * along * (1 - along), color: lights[i % 4], animationDelay: `${-(i % 4) * 0.7}s` }}/>;
-    })}
+    {[0, 1].map(half => <span key={half}>{Array.from({ length: 10 }, (_, n) => {
+      const i = n * 2 + half, along = ((i % 4) + 0.5) / 4;
+      return <i key={i} style={{ left: `${(Math.floor(i / 4) + along) * 20}%`, top: 2 + 64 * along * (1 - along), color: lights[i % 4] }}/>;
+    })}</span>)}
   </div>;
 }
 
@@ -103,7 +95,7 @@ function Fireworks() {
   useEffect(() => {
     const canvas = ref.current, pen = canvas?.getContext('2d');
     if (!canvas || !pen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const scale = Math.min(2, window.devicePixelRatio || 1), width = canvas.clientWidth, height = canvas.clientHeight;
+    const scale = Math.min(1.25, window.devicePixelRatio || 1), width = canvas.clientWidth, height = canvas.clientHeight;
     canvas.width = width * scale; canvas.height = height * scale;
     pen.scale(scale, scale);
     pen.lineCap = 'round';

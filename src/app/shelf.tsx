@@ -73,13 +73,13 @@ export function GiftShelf({ gifts, paused, onPick }: { gifts: Gift[]; paused: bo
   const next = useCallback(() => setTurn(turn => {
     const cards = [...grid.current?.children ?? []];
     const seen = (i: number) => { const box = cards[i]?.getBoundingClientRect(); return box && box.top > -40 && box.bottom < window.innerHeight + 40; };
-    for (let step = 1; step <= cards.length; step += 1) { const i = (turn + step) % cards.length; if (i !== star && seen(i)) return i; }
+    for (let step = 1; step <= cards.length; step += 1) { const i = (turn + step) % cards.length; if (seen(i)) return i; }
     return (turn + 1) % Math.max(1, cards.length);
-  }), [star]);
+  }), []);
   useEffect(() => { const timer = window.setTimeout(next, 700); return () => window.clearTimeout(timer); }, [next]);
   return <><div className="shelf-note"><span>Do‘stingizning Telegram profiliga boradi</span></div>
     <div className="shelf-grid" ref={grid}>{gifts.map((gift, i) => <button className={`shelf-card gift-card${i === star ? ' best' : ''}`} key={gift.id} style={{ '--i': i, '--tint': gift.tint } as React.CSSProperties} onClick={() => onPick(gift)}>
       {i === star && gift.stars !== 15 && <em className="shelf-tag">Yangi</em>}
-      <GiftArt gift={gift} size={i === star ? 124 : 96} play={!paused && (i === star || i === turn)} loop={i === star} onDone={next}/>
+      <GiftArt gift={gift} size={i === star ? 124 : 96} play={!paused && i === turn} onDone={next}/>
       <span className="card-name"><strong>{gift.name}</strong></span><span className="card-price">{money(gift.price)}</span></button>)}</div></>;
 }
