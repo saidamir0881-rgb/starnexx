@@ -10,14 +10,14 @@
 :root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;height:100vh;height:100dvh;overflow:hidden;display:grid;place-items:center;padding:24px;text-align:center;color:#f5f5f7;font:14px Manrope,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 50% 36%,var(--light,#6c69d4),var(--dark,#3b3a90) 60%)}
 main{position:relative;z-index:1;opacity:0;animation:show .4s .35s forwards}
-.star{width:168px;height:168px;margin:0 auto 22px;filter:drop-shadow(0 0 26px #ffb82e88);animation:pulse 2.2s ease-in-out infinite}
-h1{margin:0 0 10px;font-size:30px;letter-spacing:5px;text-indent:5px}
+.star{width:84px;height:81px;margin:0 auto 14px;animation:pulse 2.2s ease-in-out infinite}
+h1{margin:0 0 14px;font-size:42px;line-height:1.1;letter-spacing:2px;text-indent:2px}
 p{margin:0;min-height:42px;max-width:280px;line-height:1.5;color:#efeaff}
 .bar{width:180px;height:4px;margin:24px auto 26px;border-radius:4px;background:#ffffff40;overflow:hidden}
 .bar i{display:block;width:40%;height:100%;border-radius:4px;background:#ffb82e;animation:slide 1.4s ease-in-out infinite}
 a{display:inline-block;padding:13px 24px;border-radius:16px;background:#ffb82e;color:#211605;font-weight:700;text-decoration:none}a[hidden]{display:none}
 .snow.up i{top:auto;bottom:-30px;animation-name:rise}.snow i{position:fixed;top:-24px;color:#eaf6ff;font-style:normal;animation:fall linear infinite}
-@keyframes show{to{opacity:1}}@keyframes pulse{50%{transform:scale(1.08) rotate(6deg)}}
+@keyframes show{to{opacity:1}}@keyframes pulse{50%{transform:scale(1.06)}}
 @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 @keyframes rise{to{transform:translateY(calc(-100vh - 60px))}}
 @keyframes fall{to{transform:translateY(calc(100vh + 48px)) rotate(260deg)}}
@@ -27,7 +27,7 @@ a{display:inline-block;padding:13px 24px;border-radius:16px;background:#ffb82e;c
 <body>
 <div class="snow" id="snow" aria-hidden="true"></div>
 <main>
-<svg class="star" viewBox="10 10 220 215" aria-hidden="true"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="50" y1="20" x2="190" y2="230"><stop offset="0" stop-color="#FFE98F"/><stop offset=".5" stop-color="#FFC53D"/><stop offset="1" stop-color="#FF8A1A"/></linearGradient></defs><g transform="rotate(-8 120 126)"><path d="M120 34L150.28 84.32L207.5 97.57L169 141.92L174.08 200.43L120 177.52L65.92 200.43L71 141.92L32.5 97.57L89.72 84.32Z" fill="url(#g)" stroke="url(#g)" stroke-width="28" stroke-linejoin="round"/><ellipse cx="96" cy="118" rx="12" ry="15" fill="#2A1A5E"/><circle cx="100" cy="112" r="5" fill="#fff"/><circle cx="92.500" cy="124" r="2.500" fill="#fff"/><path d="M133 121Q145 107 157 121" fill="none" stroke="#2A1A5E" stroke-width="7.500" stroke-linecap="round"/><path d="M104 139Q121 146 140 139Q138 163 121 163Q106 162 104 139Z" fill="#2A1A5E" stroke="#2A1A5E" stroke-width="4" stroke-linejoin="round"/><path d="M111 156Q121 147 132 156Q127 162 121 162Q115 162 111 156Z" fill="#FF5C8A"/><ellipse cx="79" cy="138" rx="9" ry="6" fill="#FF7A59" opacity=".6"/><ellipse cx="163" cy="138" rx="9" ry="6" fill="#FF6A3D" opacity=".6"/></g></svg>
+<svg class="star" viewBox="0 0 150 144" aria-hidden="true"><path d="M75.0 10.0L93.8 50.1L137.8 55.6L105.4 85.9L113.8 129.4L75.0 108.0L36.2 129.4L44.6 85.9L12.2 55.6L56.2 50.1Z" fill="#f3bd45" stroke="#f3bd45" stroke-width="10" stroke-linejoin="round"/></svg>
 <h1>STARNEX</h1>
 <p id="text" role="status">Do‘kon ochilmoqda…</p>
 <div class="bar"><i></i></div>

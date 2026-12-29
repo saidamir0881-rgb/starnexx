@@ -69,12 +69,12 @@ export async function show(screen: Screen, chatId: number, user: User) {
   const [caption, channel] = await Promise.all([welcome(user), getChannel().catch(() => null)]);
   const buttons = menu(channel?.url);
   // Telegram remembers a picture by its address: a new picture needs a new number. Without it the welcome still has to arrive.
-  await telegramCall('sendPhoto', { chat_id: chatId, photo: new URL('/bot/welcome.jpg?v=4', getConfig().appUrl).toString(), caption, reply_markup: buttons })
+  await telegramCall('sendPhoto', { chat_id: chatId, photo: new URL('/bot/welcome.jpg?v=5', getConfig().appUrl).toString(), caption, reply_markup: buttons })
     .catch(() => telegramCall('sendMessage', { chat_id: chatId, text: caption, reply_markup: buttons }));
 }
 
 /** Raise this to publish a changed profile. Between versions the owner's own edits in BotFather are left alone. */
-const PROFILE = 7, TEXTS = 7, AVATAR = 5;
+const PROFILE = 8, TEXTS = 7, AVATAR = 8;
 export async function setUpBot() {
   // The address may change with a setting, so the button is set on every start.
   await telegramCall('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Do‘kon', web_app: { url: getConfig().openUrl } } });

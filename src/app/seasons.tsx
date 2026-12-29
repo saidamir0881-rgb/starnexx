@@ -39,8 +39,8 @@ export function Scene({ season }: { season: Season }) {
   </svg>;
 }
 
-/** Nex, the shop's logo. */
-const Logo = () => <svg className="greeting-logo" viewBox="10 10 220 215" aria-hidden="true"><defs><linearGradient id="nex-fill" gradientUnits="userSpaceOnUse" x1="50" y1="20" x2="190" y2="230"><stop offset="0" stopColor="#FFE98F"/><stop offset=".5" stopColor="#FFC53D"/><stop offset="1" stopColor="#FF8A1A"/></linearGradient></defs><g transform="rotate(-8 120 126)"><path d="M120 34L150.28 84.32L207.5 97.57L169 141.92L174.08 200.43L120 177.52L65.92 200.43L71 141.92L32.5 97.57L89.72 84.32Z" fill="url(#nex-fill)" stroke="url(#nex-fill)" strokeWidth="28" strokeLinejoin="round"/><ellipse cx="96" cy="118" rx="12" ry="15" fill="#2A1A5E"/><circle cx="100" cy="112" r="5" fill="#fff"/><circle cx="92.500" cy="124" r="2.500" fill="#fff"/><path d="M133 121Q145 107 157 121" fill="none" stroke="#2A1A5E" strokeWidth="7.500" strokeLinecap="round"/><path d="M104 139Q121 146 140 139Q138 163 121 163Q106 162 104 139Z" fill="#2A1A5E" stroke="#2A1A5E" strokeWidth="4" strokeLinejoin="round"/><path d="M111 156Q121 147 132 156Q127 162 121 162Q115 162 111 156Z" fill="#FF5C8A"/><ellipse cx="79" cy="138" rx="9" ry="6" fill="#FF7A59" opacity=".6"/><ellipse cx="163" cy="138" rx="9" ry="6" fill="#FF6A3D" opacity=".6"/></g></svg>;
+/** The star of the shop's logo; the name stands under it. */
+const Logo = () => <svg className="greeting-logo" viewBox="0 0 150 144" aria-hidden="true"><path d="M75.0 10.0L93.8 50.1L137.8 55.6L105.4 85.9L113.8 129.4L75.0 108.0L36.2 129.4L44.6 85.9L12.2 55.6L56.2 50.1Z" fill="#f3bd45" stroke="#f3bd45" strokeWidth="10" strokeLinejoin="round"/></svg>;
 const SHOWN_MS = 3200;
 
 /** The logo that opens the shop outside the New Year days; a tap closes it at once. */

@@ -28,8 +28,8 @@ export async function getChannel(): Promise<Channel | null> {
 
 export const picture = async (name: string) => new Blob([new Uint8Array(await readFile(join(process.cwd(), `public/bot/${name}.jpg`)))], { type: 'image/jpeg' });
 
-/** Raise LOOK to publish a changed description, and PHOTO with it for a changed picture. Between versions the owner's own are left alone. */
-const LOOK = 3, PHOTO = 2;
+/** Raise LOOK for any change, together with ABOUT for a changed description or PHOTO for a changed picture. Between versions the owner's own are left alone. */
+const LOOK = 4, ABOUT = 3, PHOTO = 4;
 /** Needs the bot's right to change the channel's info. Without it the owner is told once, and it is done when the right is given. */
 export async function setChannelPhoto() {
   try {
@@ -43,7 +43,7 @@ export async function setChannelPhoto() {
         await telegramUpload('setChatPhoto', form);
       }
       // Telegram allows 255 characters here, and calls an unchanged text an error.
-      await telegramCall('setChatDescription', { chat_id: id, description: `⭐ Telegram Stars va sovg‘alar do‘koni\n\n🤖 Bot: @${await getBotName()}\n💳 Istalgan kartadan so‘mda to‘lov\n🎁 O‘zingizga yoki do‘stingizga\n\n💬 Yordam: @${supportName}` })
+      if (done < ABOUT) await telegramCall('setChatDescription', { chat_id: id, description: `⭐ Telegram Stars va sovg‘alar do‘koni\n\n🤖 Bot: @${await getBotName()}\n💳 Istalgan kartadan so‘mda to‘lov\n🎁 O‘zingizga yoki do‘stingizga\n\n💬 Yordam: @${supportName}` })
         .catch(error => { if (!/not modified/i.test(String(error))) throw error; });
       await saveChannelPhoto(LOOK);
     } catch (error) {
