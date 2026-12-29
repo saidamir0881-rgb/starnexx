@@ -35,7 +35,6 @@ export const settingLimits = {
    *  and the dearest rental that is offered. */
   rentOn: [0, 2], rentFee: [0, 100_000], rentDaily: [0, 100_000], rentPercent: [0, 500], rentMax: [1000, 100_000_000],
   /** The shop's look: 0 follows the calendar, 1–4 is winter, spring, summer or autumn. */
-  season: [0, 4],
   /** Buyers are asked for a rating, and the shop shows what they said. */
   reviewsOn: [0, 1], promoOn: [0, 1], rankingOn: [0, 1],
 } as const satisfies Record<string, readonly [number, number]>;
@@ -87,7 +86,6 @@ export function getConfig() {
     rentDaily: 100,
     rentPercent: 15,
     rentMax: 3_000_000,
-    season: 0,
     reviewsOn: 1,
     promoOn: 0,
     rankingOn: 0,

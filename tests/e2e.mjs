@@ -773,14 +773,9 @@ const tests = {
     await shop({ premiumOn: 0, autoPremium: 0, dailyPremium: 10, autoDelivery: 0 });
     assert.deepEqual((await call(81, '/api/config')).premium, []);
   },
-  async 'the look follows the calendar unless the admin fixes a season'() {
-    const { seasonByDate } = await import('../src/app/season.ts'), at = text => seasonByDate(Date.parse(text));
-    assert.deepEqual(Array.from({ length: 12 }, (_, i) => at(`2027-${String(i + 1).padStart(2, '0')}-15T12:00:00Z`)[1]).join(''), 'iippp' + 'uuu' + 'uuu' + 'i');
-    assert.deepEqual([at('2027-02-28T18:59:59Z'), at('2027-02-28T19:00:00Z'), at('2027-11-30T19:00:00Z')], ['winter', 'spring', 'winter']); // Midnight in Tashkent.
-    const season = async () => (await call(1, '/api/config')).season;
-    assert.equal(await season(), 0); await shop({ season: 3 }); assert.equal(await season(), 3);
-    assert.equal((await admin({ action: 'settings', values: { season: 5 } })).status, 400); assert.equal(await season(), 3);
-    await shop({ season: 0 });
+  async 'the shop has one look, and seasons are gone from the settings'() {
+    assert.equal('season' in await call(1, '/api/config'), false);
+    assert.equal((await admin({ action: 'settings', values: { season: 1 } })).status, 400);
   },
   async 'promo codes, invitations and links bring customers, each reward once'() {
     const grow = (body, id = ADMIN) => call(id, '/api/admin/growth', body), redeem = (id, code) => call(id, '/api/promo', { code });

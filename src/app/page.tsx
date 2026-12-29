@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronRight, Clock3, Copy, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Clock3, Copy, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, ShieldCheck, ShoppingBag, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap, Snowflake } from 'lucide-react';
 import { BankCard } from './bank-card';
 import { api, formatDate, money, statusLabel, type Order } from './client';
 import { itemLabel, orderLabel, type Gift } from './gifts';
@@ -14,9 +14,7 @@ import { PremiumArt, PremiumNews, PremiumShelf } from './premium-shelf';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
 import { supportName, supportUrl } from './support';
 import { Celebration, CountUp, DeliveryTrack, PayTimer, useParties, type Credit } from './celebrate';
-import { Garland, NewYearCountdown, NewYearGreeting, useFestive } from './festive';
-import { seasonInfo } from './season';
-import { Falling, Scene, SeasonGreeting, SeasonIcon } from './seasons';
+import { Forest, Garland, NewYearCountdown, NewYearGreeting, Snow, useFestive, Welcome } from './festive';
 
 const presets = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
 type Recipient = { username: string; status: 'found' | 'missing' | 'unknown' | 'premium'; premium: boolean; name?: string; photo?: string | null };
@@ -41,7 +39,7 @@ type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; season: number; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
+type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; /** So'm put in this week. */ amount: number; isMe: boolean }> };
 
 const cleanUsername = (value: string) => value.replace(/^(https?:\/\/)?t\.me\//, '').replace(/[^a-zA-Z0-9_]/g, '');
@@ -75,7 +73,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [config, setConfig] = useState<Config | null>(null);
-  const { season, year, snow, toggleSnow } = useFestive(config?.season);
+  const { dated, year, snowy, snow, toggleSnow } = useFestive();
   const [account, setAccount] = useState<Account | null>(null);
   const [board, setBoard] = useState<Leaderboard | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
@@ -322,12 +320,12 @@ export default function Home() {
     : modal === 'topup' ? 'Balansni to‘ldirish' : modal === 'pay' ? (payOrder ? statusLabel(payOrder) : 'Buyurtma') : modal === 'profile' ? 'Profil' : 'Yordam markazi';
 
   return <main className="app-shell">
-    {season && snow && <Falling season={season} paused={modal !== null || party !== null}/>}
+    {snowy && snow && <Snow paused={modal !== null || party !== null}/>}
     {party && <Celebration key={party.id} party={party} star={<Stars size={64}/>} onClose={closeParty}/>}
-    {season && <Scene key={season} season={season}/>}
-    {season && !year && greet > 0 && <SeasonGreeting season={season} name={identity?.firstName ?? null}/>}
+    {snowy && <Forest/>}
+    {dated && !year && greet > 0 && <Welcome name={identity?.firstName ?? null}/>}
     {year && greet > 0 && <NewYearGreeting key={greet} year={year} name={identity?.firstName ?? null}/>}
-    <header className="home-header"><button className="home-user" onClick={() => setModal('profile')} aria-label="Profil"><UserAvatar identity={identity}/><span className="welcome-copy"><span>{year ? '🎄 Yangi yilingiz bilan' : `${season ? `${seasonInfo[season].emoji} ` : ''}Xush kelibsiz`}</span><strong>{identity?.firstName || profileName}</strong></span></button><div className="top-actions">{account?.isAdmin && <a className="icon-button admin-shortcut" href="/admin" aria-label="Admin panel"><Menu size={18}/></a>}<button className={`icon-button snow-toggle${snow ? ' on' : ''}`} onClick={toggleSnow} aria-label="Fasl bezagi" aria-pressed={snow}><SeasonIcon season={season ?? 'winter'}/></button><button className="icon-button" onClick={() => setModal('help')} aria-label="Yordam"><Headphones size={19}/></button></div></header>
+    <header className="home-header"><button className="home-user" onClick={() => setModal('profile')} aria-label="Profil"><UserAvatar identity={identity}/><span className="welcome-copy"><span>{year ? '🎄 Yangi yilingiz bilan' : 'Xush kelibsiz'}</span><strong>{identity?.firstName || profileName}</strong></span></button><div className="top-actions">{account?.isAdmin && <a className="icon-button admin-shortcut" href="/admin" aria-label="Admin panel"><Menu size={18}/></a>}{snowy && <button className={`icon-button snow-toggle${snow ? ' on' : ''}`} onClick={toggleSnow} aria-label="Qor" aria-pressed={snow}><Snowflake size={19}/></button>}<button className="icon-button" onClick={() => setModal('help')} aria-label="Yordam"><Headphones size={19}/></button></div></header>
     {year && <Garland/>}
 
     {tab === 'Do‘kon' && <>
@@ -371,7 +369,7 @@ export default function Home() {
       <button className="primary-button shine" onClick={() => openChannel(account.join!.url)}>Kanalga o‘tish <ArrowRight size={18}/></button><button className="back-button" disabled={busy} onClick={checkJoined}><Check size={16}/> {busy ? 'Tekshirilmoqda…' : 'Obuna bo‘ldim'}</button><button className="support-link" onClick={() => openSupport()}><Headphones size={15}/> Yordamga yozing</button></section></div>}
 
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'buy' || modal === 'rent' ? 'buy-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modalTitle} onClick={event => event.stopPropagation()}><div className="modal-handle"/><div className="modal-header">{modal === 'buy' || modal === 'rent' ? <span/> : <div><span className="eyebrow">STARNEX</span><h2>{modalTitle}</h2></div>}<button className="icon-button" onClick={() => setModal(null)} aria-label="Yopish"><X size={20}/></button></div>
-      {modal === 'buy' && <><div className="buy-hero">{plan ? <><span className="gift-hero premium-hero" style={{ '--tint': '#a87bff' } as React.CSSProperties}><PremiumArt size={128}/></span><h2>{plan.months} oylik Premium</h2><span>Telegram Premium</span></> : gift ? <><span className="gift-hero" style={{ '--tint': gift.tint } as React.CSSProperties}><GiftArt gift={gift} size={156} play loop/></span><h2>{gift.name}</h2><span>Telegram sovg‘asi</span></> : <><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
+      {modal === 'buy' && <><div className="buy-hero">{plan ? <><span className="gift-hero premium-hero" style={{ '--tint': '#f3bd45' } as React.CSSProperties}><PremiumArt size={128}/></span><h2>{plan.months} oylik Premium</h2><span>Telegram Premium</span></> : gift ? <><span className="gift-hero" style={{ '--tint': gift.tint } as React.CSSProperties}><GiftArt gift={gift} size={156} play loop/></span><h2>{gift.name}</h2><span>Telegram sovg‘asi</span></> : <><div className={`buy-stars count-${starCount(quantity)}`} key={starCount(quantity)}>{Array.from({ length: starCount(quantity) }, (_, star) => <Stars key={star} size={starCount(quantity) === 1 ? 92 : 68}/>)}</div>{editing
           ? <><label className="quantity-input"><input id="quantity" aria-label="Stars miqdori" autoFocus type="number" inputMode="numeric" min={minStars} max={maxStars} step="1" value={quantity || ''} onChange={event => setQuantity(Number(event.target.value))}/><span>Stars</span></label><div className="form-hint">{minStars.toLocaleString('ru-RU')} dan {maxStars.toLocaleString('ru-RU')} gacha butun son kiriting</div></>
           : <><h2>{quantity.toLocaleString('ru-RU')} Stars</h2><span>Telegram Stars</span></>}</>}</div>
         <label className="field-label" htmlFor="username">Kimga yuboramiz?</label><div className={`username-input${usernameWrong || checked?.status === 'premium' ? ' wrong' : checked?.status === 'found' ? ' right' : ''}`}><span>@</span><input id="username" placeholder="username" autoCapitalize="none" autoCorrect="off" autoComplete="off" value={username} onChange={event => setUsername(cleanUsername(event.target.value))}/>{identity?.username && <button onClick={() => setUsername(identity.username!)}>O‘zimga</button>}</div>

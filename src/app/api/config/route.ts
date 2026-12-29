@@ -20,7 +20,6 @@ export function GET(request: Request) {
       premium: config.premiumOn ? premiumPlans(config) : [],
       renting: config.rentOn === 2 && !missingRentSettings().length,
       promo: config.promoOn === 1,
-      season: config.season,
       reviews: config.reviewsOn ? await shopReviews().catch(() => null) : null, // The shop sells without them too.
       waitingPage: openUrl && openUrl !== appUrl ? openUrl : null,
       closed: config.closed ? config.closedText || closedNote : null,

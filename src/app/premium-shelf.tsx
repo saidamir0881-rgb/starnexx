@@ -4,7 +4,7 @@ import type { PremiumPlan } from './premium';
 
 /** The star of Telegram Premium, in the colours Telegram gives it. */
 export function PremiumArt({ size = 26 }: { size?: number }) {
-  return <svg className="premium-art" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="premium-fill" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#6fb1ff"/><stop offset=".45" stopColor="#a87bff"/><stop offset="1" stopColor="#ff78b9"/></linearGradient></defs><path d="M24 4.5l5.9 12.3 13.4 1.8-9.8 9.4 2.4 13.4L24 35l-11.9 6.4 2.4-13.4-9.8-9.4 13.4-1.8z" fill="url(#premium-fill)" stroke="#e9dcff" strokeWidth="1.6" strokeLinejoin="round"/><path d="M23 11l-3.7 8.2-8.6 1.3" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" opacity=".85"/></svg>;
+  return <svg className="premium-art" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="premium-fill" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#fff"/><stop offset=".45" stopColor="#d9d9e0"/><stop offset="1" stopColor="#8f8f9a"/></linearGradient></defs><path d="M24 4.5l5.9 12.3 13.4 1.8-9.8 9.4 2.4 13.4L24 35l-11.9 6.4 2.4-13.4-9.8-9.4 13.4-1.8z" fill="url(#premium-fill)" stroke="#f3bd45" strokeWidth="1.6" strokeLinejoin="round"/><path d="M23 11l-3.7 8.2-8.6 1.3" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" opacity=".85"/></svg>;
 }
 
 export function PremiumShelf({ plans, onPick }: { plans: PremiumPlan[]; onPick: (plan: PremiumPlan) => void }) {

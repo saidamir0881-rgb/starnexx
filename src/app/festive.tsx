@@ -1,36 +1,36 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { chooseSeason, type Season } from './season';
 
 const SNOW_KEY = 'starnex-snow';
 const GREETING_MS = 4600;
 
-/** The year being celebrated from 1 December to 14 January, otherwise null. */
-export function newYearSeason(now = new Date()) {
-  if (now.getMonth() === 11) return now.getFullYear() + 1;
-  if (now.getMonth() === 0 && now.getDate() <= 14) return now.getFullYear();
-  return null;
-}
+/** Every December the coming year is greeted, and the greeting is gone on 1 January. It snows until 4 January. */
+export const festiveDays = (now = new Date()) => {
+  const december = now.getMonth() === 11;
+  return { year: december ? now.getFullYear() + 1 : null, snowy: december || (now.getMonth() === 0 && now.getDate() < 5) };
+};
 
-/** Decided after mount, because the server does not know the visitor's date or saved choice. `choice`: the season set by the admin, once it is known. */
-export function useFestive(choice?: number) {
-  const [season, setSeason] = useState<Season | null>(null);
+/** Decided after mount, because the server does not know the visitor's date or saved choice: `dated` tells that it is. */
+export function useFestive() {
+  const [dated, setDated] = useState(false);
+  const [snowy, setSnowy] = useState(false);
   const [year, setYear] = useState<number | null>(null);
   const [snow, setSnow] = useState(false);
   useEffect(() => {
     let saved: string | null = null;
     try { saved = localStorage.getItem(SNOW_KEY); } catch { /* storage may be blocked */ }
-    const now = chooseSeason(choice);
-    setSeason(now);
-    setYear(now === 'winter' ? newYearSeason() : null);
+    const today = festiveDays();
+    setYear(today.year);
+    setSnowy(today.snowy);
     setSnow(saved !== 'off');
-  }, [choice]);
+    setDated(true);
+  }, []);
   const toggleSnow = useCallback(() => setSnow(on => {
     try { localStorage.setItem(SNOW_KEY, on ? 'off' : 'on'); } catch { /* storage may be blocked */ }
     return !on;
   }), []);
-  return { season, year, snow, toggleSnow };
+  return { dated, year, snowy, snow, toggleSnow };
 }
 
 const flakes = Array.from({ length: 22 }, (_, i) => ({
@@ -46,7 +46,7 @@ export function Snow({ paused }: { paused: boolean }) {
   return <div className={`snow${paused ? ' paused' : ''}`} aria-hidden="true">{flakes.map((style, i) => <i key={i} style={style}>{i % 3 ? '●' : '❄'}</i>)}</div>;
 }
 
-const lights = ['#ffd257', '#bfe3ff', '#ff9fb4', '#a9f0d6'];
+const lights = ['#f3bd45', '#fff3d0', '#e39a2d', '#e6e6ea'];
 /** A fir of three layers standing on (x, y). */
 const fir = (x: number, y: number, size: number) => [0, 1, 2].map(i => {
   const half = size * (0.17 + i * 0.09), top = y - size * (1 - i * 0.25), foot = top + size * 0.45;
@@ -58,8 +58,8 @@ const near = Array.from({ length: 13 }, (_, i) => fir(i * 98 + ((i * 31) % 37), 
 /** A snowy wood along the bottom of the window, behind everything. */
 export function Forest() {
   return <svg className="forest" viewBox="0 0 1200 230" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-    <path d={far} fill="#5a5fc0" opacity=".5"/><path d="M0 172Q200 146 420 170T860 164T1200 172V230H0Z" fill="#6a70cc" opacity=".45"/>
-    <path d={near} fill="#292768" opacity=".85"/><path d="M0 206Q260 178 560 204T1200 198V230H0Z" fill="#c9d3ff" opacity=".3"/>
+    <path d={far} fill="#2a2a31" opacity=".7"/><path d="M0 172Q200 146 420 170T860 164T1200 172V230H0Z" fill="#33333b" opacity=".5"/>
+    <path d={near} fill="#17171b"/><path d="M0 206Q260 178 560 204T1200 198V230H0Z" fill="#e6e6ea" opacity=".14"/>
     {Array.from({ length: 16 }, (_, i) => <circle key={i} className="twinkle" cx={42 + i * 74} cy={132 + ((i * 23) % 56)} r="2.2" fill={lights[i % 4]} style={{ animationDelay: `${-((i * 7) % 11) / 3}s` }}/>)}
   </svg>;
 }
@@ -143,12 +143,31 @@ function Fireworks() {
 const balls = [[60, 47], [49, 62], [71, 66], [58, 78], [42, 88], [78, 91], [62, 99], [34, 112], [52, 117], [86, 114], [70, 121]];
 function Tree() {
   return <svg className="greeting-tree" viewBox="0 0 120 150" aria-hidden="true">
-    <defs><linearGradient id="fir" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#8be0d0"/><stop offset=".55" stopColor="#3a9a9c"/><stop offset="1" stopColor="#2b6488"/></linearGradient></defs>
-    <rect x="54" y="124" width="12" height="18" rx="2" fill="#7d5a4f"/>
-    {['M60 72L100 122Q60 136 20 122Z', 'M60 48L90 94Q60 106 30 94Z', 'M60 22L80 64Q60 73 40 64Z'].map((d, i) => <path key={d} className="tier" d={d} fill="url(#fir)" stroke="#ffffff40" style={{ animationDelay: `${i * 0.16}s` }}/>)}
+    <defs><linearGradient id="fir" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#5d9a7c"/><stop offset=".55" stopColor="#2f6a4f"/><stop offset="1" stopColor="#1a4031"/></linearGradient></defs>
+    <rect x="54" y="124" width="12" height="18" rx="2" fill="#5a4636"/>
+    {['M60 72L100 122Q60 136 20 122Z', 'M60 48L90 94Q60 106 30 94Z', 'M60 22L80 64Q60 73 40 64Z'].map((d, i) => <path key={d} className="tier" d={d} fill="url(#fir)" stroke="#ffffff26" style={{ animationDelay: `${i * 0.16}s` }}/>)}
     {balls.map(([x, y], i) => <circle key={i} className="twinkle" cx={x} cy={y} r="3" fill={lights[i % 4]} style={{ animationDelay: `${-((i * 5) % 7) / 3}s` }}/>)}
-    <path className="top-star" d="M60 6l4.4 9 9.9 1.4-7.2 7 1.7 9.9L60 28.6l-8.8 4.7 1.7-9.9-7.2-7 9.9-1.4Z" fill="#ffd257"/>
+    <path className="top-star" d="M60 6l4.4 9 9.9 1.4-7.2 7 1.7 9.9L60 28.6l-8.8 4.7 1.7-9.9-7.2-7 9.9-1.4Z" fill="#f3bd45"/>
   </svg>;
+}
+
+/** The star of the shop's logo; the name stands under it. */
+const Logo = () => <svg className="greeting-logo" viewBox="0 0 150 144" aria-hidden="true"><path d="M75.0 10.0L93.8 50.1L137.8 55.6L105.4 85.9L113.8 129.4L75.0 108.0L36.2 129.4L44.6 85.9L12.2 55.6L56.2 50.1Z" fill="#f3bd45" stroke="#f3bd45" strokeWidth="10" strokeLinejoin="round"/></svg>;
+const SHOWN_MS = 3200;
+
+/** The logo that opens the shop outside the New Year days; a tap closes it at once. */
+export function Welcome({ name }: { name: string | null }) {
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOpen(false), SHOWN_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!open) return null;
+  return <button className="greeting plain" style={{ animationDuration: `${SHOWN_MS}ms` }} onClick={() => setOpen(false)}>
+    <Logo/>
+    <span className="greeting-year">{'STARNEX'.split('').map((letter, i) => <b key={i} style={{ animationDelay: `${0.2 + i * 0.08}s` }}>{letter}</b>)}</span>
+    <strong>Xush kelibsiz{name ? `, ${name}` : ''}!</strong>
+  </button>;
 }
 
 export function NewYearGreeting({ year, name }: { year: number; name: string | null }) {
