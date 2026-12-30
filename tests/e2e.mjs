@@ -916,6 +916,8 @@ const tests = {
     assert.equal((await want(170, 4999)).status, 400);
     const { order: small } = await want(170, 5000), { order: next } = await want(171, 5000);
     assert.ok(small.paymentAmount >= 4990 && small.paymentAmount < 5000 && next.paymentAmount < 5000 && small.paymentAmount !== next.paymentAmount, `${small.paymentAmount} ${next.paymentAmount}`);
+    assert.ok(Math.abs(small.paymentAmount - next.paymentAmount) > 1); // One digit wrong does not pay for the other.
+    { const { order: over } = await want(170, 5001); assert.ok(over.paymentAmount < 5000 && ![small.paymentAmount, next.paymentAmount].includes(over.paymentAmount)); await call(170, `/api/orders/${over.id}`, { action: 'cancel' }); }
     assert.equal((await want(171, 5000, wish)).status, 400); // Not enough for it.
     assert.equal((await want(171, 10_000, { ...wish, unitPrice: 150 })).status, 409);
     // A gift for 3 000: 5 000 is paid, the rest stays. The notice comes three times.

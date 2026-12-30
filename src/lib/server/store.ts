@@ -136,12 +136,15 @@ async function reserveAmount(q: Query, total: number, userId: number) {
   await q('select pg_advisory_xact_lock(746101)');
   // Recently closed orders keep their amount reserved, so that a late notice cannot match somebody else's order.
   const used = await q<{ amount: number; taken: boolean }>(`select payment_amount as amount, bool_or(status = 'awaiting_payment' or expires_at > now() - interval '2 hours') as taken from starnex.orders
-    where method = 'card' and payment_amount between $1 and $2 and (status = 'awaiting_payment' or expires_at > now() - interval '2 hours' or (paid_at is null and user_id <> $3 and created_at > now() - interval '1 day'))
+    where method = 'card' and payment_amount between $1 - 1 and $2 + 1 and (status = 'awaiting_payment' or expires_at > now() - interval '2 hours' or (paid_at is null and user_id <> $3 and created_at > now() - interval '1 day'))
     group by payment_amount`, [total - 99, total - 1, userId]);
   const taken = new Set(used.filter(row => row.taken).map(row => row.amount)), risky = new Set(used.map(row => row.amount));
   // The smallest difference comes first. An amount somebody else left unpaid today is the last choice: they may still pay it, hours too late.
   const amounts = Array.from({ length: 99 }, (_, i) => total - i - 1).filter(amount => amount > 0 && !taken.has(amount));
-  const amount = amounts.find(amount => !risky.has(amount)) ?? amounts[0];
+  // A slip of the finger must not pay for somebody else: neighbours of a taken amount, round sums and the full price of another open order are avoided while there are others.
+  const prices = new Set((await q<{ total: number }>(`select distinct total from starnex.orders where method = 'card' and total between $1 and $2 and (status = 'awaiting_payment' or expires_at > now() - interval '2 hours')`, [total - 99, total - 1])).map(row => row.total));
+  const slips = (amount: number) => taken.has(amount - 1) || taken.has(amount + 1) || amount % 100 === 0 || prices.has(amount);
+  const amount = amounts.find(amount => !risky.has(amount) && !slips(amount)) ?? amounts.find(amount => !risky.has(amount)) ?? amounts[0];
   if (amount) return amount;
   throw new UserError('Hozir bu summa uchun buyurtmalar juda ko‘p. Boshqa summa tanlang yoki birozdan keyin urinib ko‘ring.', 503);
 }
