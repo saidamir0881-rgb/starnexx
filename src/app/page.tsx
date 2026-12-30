@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, Clock3, Copy, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, RotateCcw, ShieldCheck, ShoppingBag, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap, Snowflake } from 'lucide-react';
 import { BankCard } from './bank-card';
 import { api, formatDate, leastTopup, money, mostTopup, statusLabel, topupFor, type Order } from './client';
@@ -38,7 +38,7 @@ function RecipientCheck({ username, own, premium, complete, wrong, checked }: { 
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
-type Account = { /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
+type Account = { /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; /** Already bought in the limited sale: full prices from now on. */ saleUsed: boolean; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
 type Config = { pricePerStar: number; /** Before any sale. */ starList: number; sale: Sale | null; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; /** So'm put in this week. */ amount: number; isMe: boolean }> };
@@ -74,9 +74,21 @@ export default function Home() {
   const [payOrderId, setPayOrderId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const [config, setConfig] = useState<Config | null>(null);
+  const [shop, setConfig] = useState<Config | null>(null);
   const { dated, year, snowy, snow, toggleSnow } = useFestive();
   const [account, setAccount] = useState<Account | null>(null);
+  // What is left of a limited sale goes down before the customer's eyes.
+  const counting = Boolean(shop?.sale?.limit);
+  useEffect(() => {
+    if (!counting) return;
+    const timer = window.setInterval(() => { if (!document.hidden) api<Config>('/api/config').then(setConfig, () => {}); }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [counting]);
+  const saleUsed = Boolean(account?.saleUsed && shop?.sale?.limit);
+  const config = useMemo(() => {
+    const full = <T extends { price: number; was?: number }>({ was, ...item }: T) => ({ ...item, price: was ?? item.price }) as T;
+    return shop && saleUsed ? { ...shop, sale: null, gifts: shop.gifts.map(full), premium: shop.premium.map(full) } : shop;
+  }, [shop, saleUsed]);
   const [board, setBoard] = useState<Leaderboard | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [authError, setAuthError] = useState('');
@@ -201,7 +213,7 @@ export default function Home() {
   const plans = config?.premium ?? [];
   const shelves: Shelf[] = ['stars', ...(plans.length || config?.premiumAsk ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : []), ...((rents ? rents.open : config?.renting || account?.renting) ? ['rent' as const] : [])]; // The market's list may take seconds; its button does not wait for it.
   const shown = shelves.includes(shelf) ? shelf : 'stars';
-  const saleOff = config?.sale && shown !== 'rent' ? config.sale[shown] : 0;
+  const saleOff = config?.sale && shown !== 'rent' ? Math.max(config.sale[shown], ...Object.entries(config.sale.items).filter(([key]) => key.startsWith(`${shown}:`)).map(([, percent]) => percent)) : 0;
   const openShelf = (next: Shelf) => {
     window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
     setShelf(next);
@@ -274,6 +286,7 @@ export default function Home() {
     if (order.kind === 'nft') try { localStorage.removeItem('renting'); } catch { /* storage may be blocked */ }
     if (order.kind === 'nft') void loadRents(); // Nobody else can take this one now.
     void refresh();
+    if (shop?.sale?.limit) void loadConfig(); // One place less.
   });
   const act = (id: string, action: 'claim' | 'cancel') => run(async () => {
     const { chat } = await api<{ chat?: string | null }>(`/api/orders/${id}`, { action });
@@ -348,7 +361,7 @@ export default function Home() {
       {plans.length > 0 && !premiumSeen && <PremiumNews onOpen={() => openShelf('premium')}/>}
       {shelves.length > 1 && <ShelfSwitch shelf={shown} shelves={shelves} fresh={plans.length > 0 && !premiumSeen} onChange={openShelf}/>}
       {!config && <div className="shelf-grid" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>}
-      {config?.sale && saleOff > 0 && <div className="sale-strip"><strong>−{saleOff}%</strong><span>Chegirma{config.sale.until > 0 && ` ${saleEnd(config.sale.until)} gacha`}</span></div>}
+      {config?.sale && saleOff > 0 && <div className="sale-strip"><strong>−{saleOff}%</strong><span>{shown !== 'rent' && config.sale[shown] < saleOff ? 'Ayrim mahsulotlarga chegirma' : 'Chegirma'}{config.sale.until > 0 && ` ${saleEnd(config.sale.until)} gacha`}{config.sale.limit > 0 && <small>Har kimga bittadan, {config.sale.left.toLocaleString('ru-RU')} ta qoldi</small>}</span></div>}
       {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' && !plans.length ? <PremiumAsk onAsk={() => openLink(premiumUrl)}/> : shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' ? rents ? <RentShelf first={rents} onPick={startRent}/> : <><div className="shelf-note"><span>NFT’lar yuklanmoqda…</span></div><RentWait/></> : shown === 'gifts' ? <GiftShelf sale={config.sale} gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf list={config.starList} sale={config.sale} amounts={presets.filter(quantityOk)} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
       {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * starFor(customAmount))}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>

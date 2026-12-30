@@ -30,7 +30,8 @@ async function firstFrame(animation: Buffer) {
   } finally { player.destroy(); }
 }
 
-async function drawGift(gift: ListedGift) {
+/** The gift by itself, on nothing. */
+export async function giftArt(gift: ListedGift) {
   const path = await giftFile(gift.id, 'moving');
   if (!path) throw new Error('unknown gift');
   // The address holds the bot's key: it must not appear in an error.
@@ -38,7 +39,11 @@ async function drawGift(gift: ListedGift) {
   if (!file?.ok) throw new Error('no animation');
   const { default: sharp } = await import('sharp');
   const frame = await firstFrame(Buffer.from(await file.arrayBuffer()));
-  const art = await sharp(frame, { raw: { width: size, height: size, channels: 4 } }).png().toBuffer();
+  return sharp(frame, { raw: { width: size, height: size, channels: 4 } }).png().toBuffer();
+}
+
+async function drawGift(gift: ListedGift) {
+  const [{ default: sharp }, art] = await Promise.all([import('sharp'), giftArt(gift)]);
   const background = join(process.cwd(), `public/bot/gift-${backgrounds[gift.id] ?? (gift.emoji === '🧸' ? 'bear' : 'new')}.jpg`);
   return new Blob([new Uint8Array(await sharp(background).composite([{ input: art, left: 190, top: 115 }]).jpeg({ quality: 88 }).toBuffer())], { type: 'image/jpeg' });
 }

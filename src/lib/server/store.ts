@@ -70,8 +70,19 @@ export async function changeBalance(q: Query, entry: { key: string; userId: numb
 async function readShop(q: Query): Promise<AppConfig> {
   const rows = await q<{ name: string; value: number }>('select name, value from starnex.settings');
   const words = await q<{ name: string; value: string }>("select name, value from starnex.texts where name in ('card','cardName','closedText','saleItems')");
-  return { ...getConfig(), ...Object.fromEntries([...rows.filter(row => row.name in settingLimits), ...words].map(row => [row.name, row.value])) };
+  const config: AppConfig = { ...getConfig(), ...Object.fromEntries([...rows.filter(row => row.name in settingLimits), ...words].map(row => [row.name, row.value])) };
+  if (config.saleLimit && !(config.saleUntil && config.saleUntil * 1000 <= Date.now())) {
+    // An open payment keeps its place for as long as the lower price is promised with it.
+    const [{ taken, held }] = await q<{ taken: number; held: number }>(`select count(distinct user_id) filter (where discount > 0)::int as taken, count(distinct user_id)::int as held from starnex.orders where created_at >= to_timestamp($1)
+      and ((discount > 0 and status in ('paid','completed')) or (status in ('awaiting_payment','expired') and coalesce((then_buy->>'sale')::int, 0) > 0 and expires_at > now() - interval '30 minutes'))`, [config.saleSince]);
+    Object.assign(config, { saleTaken: taken, saleLeft: Math.max(0, config.saleLimit - held) });
+  }
+  return config;
 }
+/** Whether this customer has already bought in the limited sale: everybody gets one thing. */
+const usedSale = async (q: Query, userId: number, config: AppConfig) => config.saleLimit > 0 && (await q(`select 1 from starnex.orders where user_id = $1 and created_at >= to_timestamp($2) and discount > 0 and status in ('paid','completed') limit 1`, [userId, config.saleSince])).length > 0;
+/** How many people bought in a limited sale that has just filled up. Only once for each sale. */
+export const takeSaleEnd = () => transaction(async q => (await q<{ value: number }>(`delete from starnex.settings where name = 'saleEnded' returning value`))[0]?.value ?? null);
 export const getShopConfig = () => transaction(readShop);
 
 /** Returns what really changed, as "name: old → new". */
@@ -160,6 +171,8 @@ type NewOrder = Purchase | { kind: 'balance'; amount: number; buy?: Following };
 
 /** What a purchase costs now and how it is called. Throws when it cannot be bought. `follows`: the price may have fallen since the buyer saw it. */
 async function offer(q: Query, userId: number, input: Purchase, config: AppConfig, follows = false, /** Percent off that was promised with an open payment. */ promised = 0) {
+  // Two buyers must not both get the last place of a limited sale.
+  if (config.saleLimit && input.kind !== 'nft') { await q('select pg_advisory_xact_lock(746110)'); config = await readShop(q); }
   const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
   if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
   if (input.kind === 'premium') {
@@ -176,7 +189,7 @@ async function offer(q: Query, userId: number, input: Purchase, config: AppConfi
   }
   if (input.kind === 'stars' && (input.quantity < config.minStars || input.quantity > config.maxStars)) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
   const list = input.kind === 'nft' ? input.price : input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar, sale = currentSale(config);
-  const percent = input.kind === 'nft' ? 0 : Math.max(promised, input.kind === 'premium' ? saleOf(sale, 'premium', input.months) : gift ? saleOf(sale, 'gifts', gift.id) : saleOf(sale, 'stars', input.kind === 'stars' ? input.quantity : 0)), unitPrice = salePrice(list, percent);
+  const percent = input.kind === 'nft' || await usedSale(q, userId, config) ? 0 : Math.max(promised, input.kind === 'premium' ? saleOf(sale, 'premium', input.months) : gift ? saleOf(sale, 'gifts', gift.id) : saleOf(sale, 'stars', input.kind === 'stars' ? input.quantity : 0)), unitPrice = salePrice(list, percent);
   // The buyer must pay the price they saw, not one that changed a moment ago.
   if (input.unitPrice !== undefined && (follows ? input.unitPrice < unitPrice : input.unitPrice !== unitPrice)) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
   const quantity = input.kind === 'stars' ? input.quantity : input.kind === 'premium' ? input.months : input.kind === 'nft' ? input.days : gift.stars;
@@ -195,6 +208,11 @@ async function buyFromBalance(q: Query, user: { id: number; balance: number }, i
   [id, user.id, input.kind, input.recipient, item.quantity, item.unitPrice, item.total, config.cashbackPercent, config.paymentMinutes, item.gift, item.label, input.kind === 'premium' ? input.cost : null, input.kind === 'gift' ? input.note || null : null, item.discount]);
   if (input.kind === 'nft') await q('insert into starnex.rentals(order_id, nft, per_day, extended_from, ends_before) values ($1,$2,$3,$4,to_timestamp($5))', [id, input.nft, input.perDay, input.more?.order ?? null, input.more?.endsAt ?? null]);
   await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -item.total });
+  if (item.discount && config.saleLimit) {
+    const { saleTaken, saleLimit } = await readShop(q);
+    // Written down as ended, so that a refund does not start it again.
+    if (saleLimit && saleTaken >= saleLimit) await q(`insert into starnex.settings(name, value, updated_by) values ('saleUntil', $1, 0), ('saleEnded', $2, 0) on conflict (name) do update set value = excluded.value, updated_by = 0, updated_at = now()`, [Math.floor(Date.now() / 1000), saleTaken]);
+  }
   return queueDelivery(q, order);
 }
 const sellsTo = (config: AppConfig, account: { id: number; blocked: boolean }) => {
@@ -252,7 +270,7 @@ export async function getAccount(user: TelegramWebAppUser) {
     // Money that arrived without an order, so that the app can announce it.
     const credits = await q<{ id: number; amount: number }>(`select id, amount from starnex.ledger
       where user_id = $1 and amount > 0 and type in ('adjustment','weekly_bonus','promo','referral') order by id desc limit 10`, [user.id]);
-    return { balance: account.balance, orders, credits };
+    return { balance: account.balance, orders, credits, saleUsed: await usedSale(q, user.id, await readShop(q)) };
   });
 }
 

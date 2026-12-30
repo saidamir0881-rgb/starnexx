@@ -34,6 +34,8 @@ export const settingLimits = {
   giftNews: [0, 1],
   /** Percent off Stars, gifts and Premium, and when that ends (Unix seconds, 0: when the admin ends it). The prices themselves stay as they are. */
   saleStars: [0, mostSale], saleGifts: [0, mostSale], salePremium: [0, mostSale], saleUntil: [0, 10_000_000_000],
+  /** For how many people the sale is, each buying one thing (0: for everybody), and when it began: places are counted from there. */
+  saleLimit: [0, 100_000], saleSince: [0, 10_000_000_000],
   /** While Premium has no price, the shop shows it with a button that writes to the admin. */
   premiumAsk: [0, 1],
   /** Gifts are given automatically from the shop's Telegram account. */
@@ -94,6 +96,11 @@ export function getConfig() {
     saleGifts: 0,
     salePremium: 0,
     saleUntil: 0,
+    saleLimit: 0,
+    saleSince: 0,
+    /** Counted from the orders: people who bought in a limited sale, and places nobody has taken or is paying for. */
+    saleTaken: 0,
+    saleLeft: 0,
     /** Percent off single goods, as JSON. */
     saleItems: '',
     alertMinutes: 10,
@@ -125,8 +132,8 @@ export type AppConfig = ReturnType<typeof getConfig>;
 
 /** The sale as it is this second: it ends by itself. */
 export function currentSale(config: AppConfig): Sale {
-  const over = config.saleUntil > 0 && config.saleUntil * 1000 <= Date.now();
-  return { stars: over ? 0 : config.saleStars, gifts: over ? 0 : config.saleGifts, premium: over ? 0 : config.salePremium, until: config.saleUntil, items: over || !config.saleItems ? {} : JSON.parse(config.saleItems) as Record<string, number> };
+  const over = (config.saleUntil > 0 && config.saleUntil * 1000 <= Date.now()) || (config.saleLimit > 0 && config.saleLeft <= 0);
+  return { stars: over ? 0 : config.saleStars, gifts: over ? 0 : config.saleGifts, premium: over ? 0 : config.salePremium, until: config.saleUntil, limit: config.saleLimit, left: config.saleLeft, items: over || !config.saleItems ? {} : JSON.parse(config.saleItems) as Record<string, number> };
 }
 /** What a customer pays for a Star now, when buying this many. */
 export const starPrice = (config: AppConfig, quantity = 0) => salePrice(config.pricePerStar, saleOf(currentSale(config), 'stars', quantity));

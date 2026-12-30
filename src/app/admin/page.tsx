@@ -27,7 +27,7 @@ type Overview = {
   missingGift: string[];
   missingRent: string[];
   starsToday: number;
-  /** Percent off single goods. */ saleItems: Record<string, number>;
+  /** Percent off single goods. */ saleItems: Record<string, number>; /** People who bought in the limited sale. */ saleTaken: number;
   /** What waits for the admin besides the paid orders. */
   todo: { checks: number; lowProfit: boolean };
   problems: { id: string; error: string }[];
@@ -214,7 +214,7 @@ function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { da
     {open === 'card' && <><CardForm card={data.card} name={data.cardName} say={say} onChanged={onChanged}/>
       <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Avtomatik tasdiqlash</h2><p>Bot HUMO xabaridagi summani o‘qib, to‘lovni o‘zi taniydi</p></div></div><div className="config-row"><div><strong>Oxirgi HUMO xabari</strong><span>{data.notice ? formatDate(data.notice.receivedAt) : 'Telegram Business orqali hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div></section></>}
     {open === 'stars' && <><SettingsForm title="Stars narxi" hint="Saqlangach darhol ishlaydi" fields={starFields} {...own}/><AutoDelivery {...shared}/></>}
-    {open === 'sale' && <SaleSettings key={`${settings.saleStars}${settings.saleGifts}${settings.salePremium}${settings.saleUntil}${JSON.stringify(data.saleItems)}`} gifts={data.gifts} saved={data.saleItems} {...own}/>}
+    {open === 'sale' && <SaleSettings key={`${settings.saleStars}${settings.saleGifts}${settings.salePremium}${settings.saleUntil}${settings.saleSince}${JSON.stringify(data.saleItems)}`} gifts={data.gifts} saved={data.saleItems} taken={data.saleTaken} {...own}/>}
     {open === 'gifts' && <GiftSettings {...shared}/>}
     {open === 'premium' && <PremiumSettings missing={data.missingDelivery} {...own}/>}
     {open === 'rent' && <RentSettings missing={data.missingRent} {...own}/>}

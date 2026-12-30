@@ -8,7 +8,7 @@ import { DeliveryError } from './delivery-error';
 import { checkLogin } from './fragment';
 import { missingGiftSettings } from './gift-account';
 import { dayOf, getStats, shiftDay } from './stats';
-import { countWaiting, getShopConfig, noteLowProfit, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, takeUnpaid, usernameOf } from './store';
+import { countWaiting, getShopConfig, noteLowProfit, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, takeSaleEnd, takeUnpaid, usernameOf } from './store';
 import { askUnpaid, notifyAdmins, remindRental, telegramCall } from './telegram';
 import { giftSizes } from '@/app/gifts';
 import { premiumMonths } from '@/app/premium';
@@ -29,6 +29,8 @@ export function watchWaiting(after = 1000) {
   timer = setTimeout(async () => {
     timer = undefined;
     try {
+      const buyers = await takeSaleEnd();
+      if (buyers) await notifyAdmins(`🏁 Chegirma o‘zi to‘xtadi: ${buyers} kishi oldi, hammasi tugadi. Eski narxlar qaytdi.\n\nYana qo‘yish: Admin panel → Sozlamalar → Chegirma.`);
       const { late, next } = await takeLateOrders();
       if (late.length) await notifyAdmins(`⏰ ${late.length === 1 ? 'Buyurtma' : `${late.length} ta buyurtma`} sizni kutyapti\n\n${late.slice(0, 20).map(order => order.status === 'paid'
         ? `📦 ${orderLabel(order)}, hali yuborilmagan` : `🧾 ${som(order.paymentAmount)} to‘lov cheki tekshirilmagan`).join('\n')}\n\nAdmin panel → Buyurtmalar bo‘limini oching.`);

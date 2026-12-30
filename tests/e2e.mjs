@@ -986,7 +986,20 @@ const tests = {
     const single = await config(), priceOf = name => single.gifts.find(item => item.id === giftIds[name]); assert.deepEqual([single.pricePerStar, priceOf('heart').price, priceOf('heart').was, priceOf('rose').price, priceOf('rose').was], [200, 2400, 3000, 5000, undefined]);
     assert.equal((await order(180)).status, 409); assert.equal((await order(180, { quantity: 100 })).order.total, 18_000); assert.equal((await call(181, '/api/orders', { kind: 'gift', gift: giftIds.heart, method: 'balance', recipient: 'receiver', unitPrice: 2400 })).order.total, 2400);
     assert.ok(await wait(() => posts(181).length === 2)); assert.match(posts(181)[1].body.caption, /Yurakcha −20%: 2[^]400 so‘m \(avval 3[^]*100 Stars −10%: 18[^]000/); assert.equal((await sale({})).status, 200); assert.equal((await config()).sale, null);
-    assert.equal(posts(181).length, 2); await shop({ pricePerStar: 205, giftsOn: 0 }); await setChannel(ADMIN, 'left');
+    assert.equal(posts(181).length, 2);
+    // For two people: everybody gets one thing, an open payment keeps its place, and the last one ends it for good.
+    const second = () => new Promise(resolve => setTimeout(resolve, 1100)), buy = (id, unitPrice) => call(id, '/api/orders', { kind: 'stars', method: 'balance', recipient: 'receiver', quantity: 50, unitPrice });
+    await second(); assert.equal((await sale({ stars: 10, limit: 2, post: true })).status, 200); assert.ok(await wait(() => posts(181).length === 3)); assert.match(posts(181)[2].body.caption, /Faqat birinchi 2 kishiga/);
+    for (const id of [183, 184]) { await me(id); await fund(id, 50_000); }
+    const places = async () => { const { sale } = await config(); return sale && [sale.limit, sale.left]; }; assert.deepEqual(await places(), [2, 2]);
+    const { order: first } = await buy(181, 180); assert.equal(first.total, 9000); assert.deepEqual(await places(), [2, 1]); assert.equal((await me(181)).saleUsed, true);
+    await hook({ message: { message_id: 1, date: now(), chat: { id: 184, type: 'private' }, from: { id: 184, first_name: 'U184', username: 'user184' }, text: '/start' } }); assert.ok(await wait(() => sent.some(m => m.body.chat_id === 184 && /Hozir chegirma bor: 1 ta qoldi/.test(m.body.caption ?? m.body.text ?? '')))); assert.equal((await buy(181, 180)).status, 409); assert.equal((await buy(181, 200)).order.total, 10_000);
+    const { order: waiting } = await call(182, '/api/orders', { kind: 'balance', amount: 9000, buy: { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice: 180 } }); assert.equal(await places(), null); assert.equal((await buy(183, 180)).status, 409);
+    await call(182, `/api/orders/${waiting.id}`, { action: 'cancel' }); assert.deepEqual(await places(), [2, 1]); assert.equal((await call(ADMIN, '/api/admin')).saleTaken, 1);
+    const race = await Promise.all([183, 184].map(id => buy(id, 180))); assert.deepEqual(race.map(({ order }) => order?.total ?? 0).sort((a, b) => a - b), [0, 9000]);
+    assert.deepEqual([await places(), (await config()).pricePerStar], [null, 200]); assert.ok(await wait(() => sent.some(m => m.body.chat_id === ADMIN && /2 kishi oldi, hammasi tugadi/.test(m.body.text ?? ''))));
+    assert.equal((await admin({ action: 'refund', id: first.id })).ok, true); assert.equal(await places(), null);
+    await shop({ pricePerStar: 205, giftsOn: 0 }); await setChannel(ADMIN, 'left');
   },
   async 'whoever did not pay is asked once, and the admin hears when the profit shrinks'() {
     await me(ADMIN); await me(77); await me(78); const { order } = await call(77, '/api/orders', { kind: 'balance', amount: 5000 }); const { order: said } = await call(78, '/api/orders', { kind: 'balance', amount: 5000 });

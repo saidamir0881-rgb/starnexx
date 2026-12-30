@@ -31,6 +31,7 @@ async function welcome(user: User) {
     `Salom, ${(user.first_name || 'do‘stim').slice(0, 64)}! 👋`, '',
     'STARNEX: Telegram Stars va sovg‘alar do‘koni.', '',
     ...(config.closed ? [`⛔ ${config.closedText || closedNote}`, ''] : []),
+    ...(Math.max(sale.stars, sale.gifts, sale.premium, ...Object.values(sale.items)) ? [`🔥 Hozir chegirma bor${sale.limit ? `: ${sale.left.toLocaleString('ru-RU')} ta qoldi, har kimga bittadan` : ''}`] : []),
     `⭐ Stars: 1 tasi ${som(pricePerStar)}${sale.stars ? ` (−${sale.stars}% 🔥)` : ''}, eng kami ${minStars} ta`,
     ...(gifts.length ? [`🎁 Sovg‘alar: ${som(cheapest)}dan${sale.gifts ? ` (−${sale.gifts}% 🔥)` : ''}`] : []),
     ...(config.rentOn === 2 && !missingRentSettings().length ? ['🖼 NFT ijara: noyob sovg‘a profilingizda turadi'] : []),
