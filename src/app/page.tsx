@@ -228,12 +228,14 @@ export default function Home() {
   // Lets the shop open the invoice before the button is pressed, so that the Stars leave at once.
   const wanted = useRef(0);
   wanted.current = gift || plan ? 0 : quantity;
+  const giftId = useRef(''); // Lets the server get ready to give it.
+  giftId.current = gift?.id ?? '';
   useEffect(() => {
     if (!usernameOk) return;
     let current = true;
     // Waits for a pause in typing, so that half a username is not looked up.
     const timer = window.setTimeout(() => {
-      api<Omit<Recipient, 'username'>>(`/api/recipient?username=${username}${forPremium ? '&premium=1' : wanted.current ? `&quantity=${wanted.current}` : ''}`).catch(() => ({ status: 'unknown' as const }))
+      api<Omit<Recipient, 'username'>>(`/api/recipient?username=${username}${forPremium ? '&premium=1' : giftId.current ? `&gift=${giftId.current}` : wanted.current ? `&quantity=${wanted.current}` : ''}`).catch(() => ({ status: 'unknown' as const }))
         .then(result => { if (current) setRecipient({ ...result, username, premium: forPremium }); });
     }, again ? 4000 : 450);
     return () => { current = false; window.clearTimeout(timer); };

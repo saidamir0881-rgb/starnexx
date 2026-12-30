@@ -1,7 +1,8 @@
 import { starPrice } from './config';
 import { DeliveryError } from './delivery-error';
 import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, warmFragment, type Invoice, type Purchase } from './fragment';
-import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccount } from './gift-account';
+import { explain, missingGiftSettings, openGiftAccount, warmGiftAccount, Refusal, type GiftAccount } from './gift-account';
+import { shopGifts } from './gift-list';
 import { MarketError, missingRentSettings, rentedUntil, rentPayment, showRented } from './rent';
 import { canPay, claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getRental, getShopConfig, markRented, returnRental, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
 import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet, announceRentReturned } from './telegram';
@@ -115,10 +116,11 @@ async function giveGift(delivery: Delivery) {
   try {
     account = await openGiftAccount();
     // Everything that can be refused is asked before any money moves.
-    const peer = await account.find(delivery.recipient);
-    const form = await account.form(peer, delivery.gift, delivery.note);
+    const [peer, held] = await Promise.all([account.find(delivery.recipient), account.balance()]);
+    // The same person may have been given the same gift before: only a payment that is not in this list is ours.
+    const [form, before] = await Promise.all([account.form(peer, delivery.gift, delivery.note), account.payments(peer, delivery.gift)]);
     if (form.currency !== 'XTR' || form.stars !== delivery.quantity) throw new DeliveryError(`Sovg‘a narxi o‘zgargan: ${form.stars} ⭐`);
-    let balance = await account.balance();
+    let balance = held;
     for (let look = 0; delivery.bought && balance < delivery.quantity && look < 20; look += 1) { await wait(accountPause); balance = await account.balance(); }
     if (balance < delivery.quantity) {
       if (delivery.bought) throw new DeliveryError(`${delivery.bought} ⭐ sotib olindi, lekin sovg‘a akkaunti balansida ko‘rinmayapti`);
@@ -128,8 +130,6 @@ async function giveGift(delivery: Delivery) {
       if (!username) throw new DeliveryError('Stars olish uchun sovg‘a akkauntiga username qo‘ying');
       return await buy(delivery, { username, quantity: Math.max(50, short) });
     }
-    // The same person may have been given the same gift before: only a payment that is not in this list is ours.
-    const before = await account.payments(peer, delivery.gift);
     step('gift prepared');
     // From here on the gift may have been paid, whatever happens to this process.
     if (await recordGift(delivery, form.id, before)) await payGift({ ...delivery, state: 'sending', stage: 'gift', formId: form.id, confirm: before, sentAt: now() }, account, peer, true);
@@ -353,6 +353,12 @@ export function prepareDelivery(buyer?: { userId: number; username: string; quan
     waiting.set(key, { invoice, at: Date.now() });
     await invoice.catch(error => { waiting.delete(key); throw error; });
   })().catch(error => console.error('Could not prepare a delivery:', error instanceof Error ? error.message : error));
+}
+
+/** The same for a gift: the shop's account connects while the buyer is still looking. */
+export async function prepareGift(userId: number, id: string) {
+  const config = await getShopConfig(), gift = config.autoGift && config.giftsOn ? (await shopGifts(config)).find(gift => gift.id === id) : undefined;
+  if (gift && await canPay(userId, gift.price) && !shared.starnexDelivery) warmGiftAccount();
 }
 
 /** While true, the gift account and the wallet are in use and should not be opened a second time. */

@@ -578,6 +578,10 @@ const tests = {
     // Enough Stars: straight from the balance, with the sender's name hidden.
     account.balance = 60;
     const bought = world.payments.length;
+    // The account connects while the buyer types the username, but only for one who can pay.
+    const hellos = account.hellos ?? 0, look = who => call(who, `/api/recipient?username=receiver&gift=${giftIds.angel}`);
+    await me(12396); await look(12396); await new Promise(resolve => setTimeout(resolve, 700)); assert.equal(account.hellos ?? 0, hellos);
+    await look(id); for (let i = 0; i < 50 && account.hellos === hellos; i += 1) await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(account.hellos, hellos + 1);
     let order = await gift('angel', 10000);
     await reach(order, 'done');
     assert.deepEqual([account.balance, account.given.length, account.given[0].hidden, account.given[0].stars, world.payments.length], [10, 1, true, 50, bought]);
@@ -717,7 +721,8 @@ const tests = {
   },
   async 'the owner hears about waiting orders and gets a morning report'() {
     const about = text => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes(text));
-    assert.equal(about('sizni kutyapti\n').length, 1); // Each order once, also after another restart.
+    // Each order once, also after another restart. On a slow computer more orders become late during the run, and those are other messages.
+    const late = about('sizni kutyapti\n').map(m => m.body.text); assert.ok(late.length >= 1); assert.equal(new Set(late).size, late.length, late.join('\n---\n'));
     assert.match(about('sizni kutyapti\n')[0].body.text, /⏰ \d+ ta buyurtma/);
     const mornings = about('Xayrli tong');
     assert.equal(mornings.length, 3); // The first start and two days that were turned back.

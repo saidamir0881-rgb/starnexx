@@ -43,6 +43,25 @@ async function connect(): Promise<Connection> {
   };
 }
 
+/** A connection opened while the buyer is still deciding. Used by one delivery, or closed after a minute: the login must not stay open. */
+const shared = globalThis as typeof globalThis & { starnexGiftLine?: { connection: Promise<Connection>; timer: NodeJS.Timeout } };
+export function warmGiftAccount() {
+  // Right after a start the server before this one may still be using the login.
+  if (shared.starnexGiftLine || missingGiftSettings().length || (process.uptime() < 90 && !process.env.GIFT_ACCOUNT_URL)) return;
+  const connection = connect().then(async line => {
+    try { await line.call({ _: 'users.getUsers', id: [{ _: 'inputUserSelf' }] }); return line; } catch (error) { await line.close(); throw error; }
+  });
+  const line = shared.starnexGiftLine = { connection, timer: setTimeout(() => { if (shared.starnexGiftLine === line) shared.starnexGiftLine = undefined; void connection.then(({ close }) => close(), () => {}); }, 60_000) };
+  line.timer.unref();
+  connection.catch(() => { clearTimeout(line.timer); if (shared.starnexGiftLine === line) shared.starnexGiftLine = undefined; });
+}
+async function takeLine() {
+  const ready = shared.starnexGiftLine;
+  shared.starnexGiftLine = undefined;
+  clearTimeout(ready?.timer);
+  return await ready?.connection.catch(() => null) ?? connect(); // Whatever went wrong is met again, and reported.
+}
+
 const refusals: [RegExp, string][] = [
   [/^(AUTH_KEY|SESSION_|USER_DEACTIVATED)/, 'Sovg‘a akkaunti uzilgan. Uni qayta ulab, GIFT_ACCOUNT’ni yangilang.'],
   [/^USERNAME_/, 'Bunday username topilmadi'],
@@ -65,7 +84,7 @@ const text = (value: unknown) => String(value);
 
 export async function openGiftAccount() {
   const { Long } = await import('@mtcute/node');
-  const { call, close } = await connect();
+  const { call, close } = await takeLine();
   const invoice = (peer: Answer, gift: string, note: string | null) => ({ _: 'inputInvoiceStarGift', hideName: true, peer, giftId: Long.fromString(gift), ...(note ? { message: { _: 'textWithEntities', text: note, entities: [] } } : {}) });
   return {
     close,

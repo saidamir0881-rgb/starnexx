@@ -124,6 +124,7 @@ const refuse = (code, text) => { throw Object.assign(new Error(text), { refusal:
 function telegramAccount(request) {
   const { account } = world, id = name => String(1000 + [...name].reduce((sum, letter) => sum + letter.charCodeAt(0), 0));
   if (account.refuse?.startsWith('AUTH')) refuse(401, account.refuse);
+  if (request._ === 'users.getUsers') account.hellos = (account.hellos ?? 0) + 1;
   if (request._ === 'users.getUsers') return [{ firstName: 'STARNEX', username: account.username }];
   if (request._ === 'contacts.resolveUsername') return { peer: { _: 'peerUser', userId: id(request.username) }, users: [{ id: id(request.username), accessHash: '5' }] };
   if (request._ === 'payments.getStarsStatus') return { balance: { _: 'starsAmount', amount: String(account.balance), nanos: 0 } };
