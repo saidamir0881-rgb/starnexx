@@ -20,10 +20,10 @@ export async function noteStart(user: { id: number; username?: string; first_nam
   });
 }
 
-export async function getReferral(userId: number, bonus: number) {
+export async function getReferral(userId: number, bonus: number, least: number) {
   const [row] = await transaction(q => q<{ invited: number; earned: number }>(`select (select count(*) from starnex.users where invited_by = $1)::int as invited,
     (select coalesce(sum(amount), 0) from starnex.ledger where user_id = $1 and type = 'referral')::bigint as earned`, [userId]));
-  return { bonus, link: `https://t.me/${await getBotName()}?start=r${userId}`, ...row };
+  return { bonus, least, link: `https://t.me/${await getBotName()}?start=r${userId}`, ...row };
 }
 
 const wrong = new Map<number, number[]>();
@@ -84,10 +84,9 @@ export async function getGrowth() {
   });
 }
 
-type Message = { text: string; photo: string | null; button: boolean };
+type Message = { text: string; photo: string | null; button: boolean; /** Sent without a sound. */ quiet?: boolean };
 const buttons = (on: boolean) => on ? { reply_markup: { inline_keyboard: [[{ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().openUrl } }]] } } : {};
-const post = (chat: number, { text, photo, button }: Message) => photo
-  ? telegramCall('sendPhoto', { chat_id: chat, photo, caption: text, ...buttons(button) }) : telegramCall('sendMessage', { chat_id: chat, text, ...buttons(button) });
+const post = (chat: number, { text, photo, button, quiet }: Message) => telegramCall(photo ? 'sendPhoto' : 'sendMessage', { chat_id: chat, ...(photo ? { photo, caption: text } : { text }), ...buttons(button), ...(quiet ? { disable_notification: true } : {}) });
 
 /** The admin gets the message first, exactly as customers will. Telegram keeps the picture and gives back its number. */
 export async function draftBroadcast(adminId: number, text: string, button: boolean, picture: Blob | null) {
@@ -106,6 +105,12 @@ export async function draftBroadcast(adminId: number, text: string, button: bool
   return id;
 }
 
+/** A message the shop sends by itself. It waits behind one that is being sent. */
+export async function broadcastAlone(text: string, photo: string | null) {
+  await transaction(q => q(`insert into starnex.broadcasts(id, text, photo, button, state, created_by) values ($1,$2,$3,true,'sending',0)`, [randomUUID(), text, photo]));
+  runBroadcasts();
+}
+
 export async function startBroadcast(id: string) {
   await transaction(async q => {
     await q('select pg_advisory_xact_lock(746107)');
@@ -120,7 +125,7 @@ export const stopBroadcast = (id: string) => transaction(async q => {
 
 /** Takes the next customer. The place in the list is saved before the message leaves, so a restart never writes to anybody twice. */
 const nextReader = () => transaction(async q => {
-  const [message] = await q<Message & { id: string; cursor: number }>(`select id, text, photo, button, cursor from starnex.broadcasts where state = 'sending' order by created_at limit 1 for update`);
+  const [message] = await q<Message & { id: string; cursor: number }>(`select id, text, photo, button, cursor, created_by = 0 and extract(hour from now() at time zone 'Asia/Tashkent') not between 8 and 22 as quiet from starnex.broadcasts where state = 'sending' order by created_at limit 1 for update`);
   if (!message) return null;
   const [{ reader }] = await q<{ reader: number | null }>('select min(id) as reader from starnex.users where id > $1 and not blocked and not silent', [message.cursor]);
   if (reader !== null) { await q('update starnex.broadcasts set cursor = $2 where id = $1', [message.id, reader]); return { message, reader, result: null }; }

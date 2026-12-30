@@ -48,6 +48,7 @@ const refusals: [RegExp, string][] = [
   [/^USERNAME_/, 'Bunday username topilmadi'],
   [/DISALLOWED|USER_PRIVACY|PEER_ID_INVALID/, 'Qabul qiluvchi sovg‘a olishni yopib qo‘ygan'],
   [/^BALANCE_TOO_LOW/, 'Sovg‘a akkauntida Stars yetmadi'],
+  [/MESSAGE_(INVALID|TOO_LONG)/, 'Telegram sovg‘aga yozilgan tabrikni qabul qilmadi'],
   [/^STARGIFT_(USAGE_LIMITED|SOLD_OUT|INVALID|NOT)/, 'Telegram bu sovg‘ani hozir sotmayapti'],
   [/FROZEN|RESTRICTED|PEER_FLOOD/, 'Telegram sovg‘a akkauntini chekladi'],
 ];
@@ -65,7 +66,7 @@ const text = (value: unknown) => String(value);
 export async function openGiftAccount() {
   const { Long } = await import('@mtcute/node');
   const { call, close } = await connect();
-  const invoice = (peer: Answer, gift: string) => ({ _: 'inputInvoiceStarGift', hideName: true, peer, giftId: Long.fromString(gift) });
+  const invoice = (peer: Answer, gift: string, note: string | null) => ({ _: 'inputInvoiceStarGift', hideName: true, peer, giftId: Long.fromString(gift), ...(note ? { message: { _: 'textWithEntities', text: note, entities: [] } } : {}) });
   return {
     close,
     async who() {
@@ -83,13 +84,13 @@ export async function openGiftAccount() {
       return { _: 'inputPeerUser', userId: user.id, accessHash: user.accessHash };
     },
     /** Opens a payment. Nothing is paid yet; Telegram takes each form's payment only once. */
-    async form(peer: Answer, gift: string) {
-      const form = await call({ _: 'payments.getPaymentForm', invoice: invoice(peer, gift) });
+    async form(peer: Answer, gift: string, note: string | null) {
+      const form = await call({ _: 'payments.getPaymentForm', invoice: invoice(peer, gift, note) });
       const stars = form.invoice.prices.reduce((sum: number, price: Answer) => sum + Number(price.amount), 0);
       return { id: text(form.formId), stars, currency: form.invoice.currency as string };
     },
-    async pay(form: string, peer: Answer, gift: string) {
-      const answer = await call({ _: 'payments.sendStarsForm', formId: Long.fromString(form), invoice: invoice(peer, gift) });
+    async pay(form: string, peer: Answer, gift: string, note: string | null) {
+      const answer = await call({ _: 'payments.sendStarsForm', formId: Long.fromString(form), invoice: invoice(peer, gift, note) });
       if (answer._ !== 'payments.paymentResult') throw new Refusal(400, 'VERIFICATION_NEEDED');
     },
     /** The account's latest payments for this gift to this person. */

@@ -5,13 +5,16 @@ import { prepareDelivery } from '@/lib/server/delivery';
 import { refreshGifts } from '@/lib/server/gift-list';
 import { allow, readJson } from '@/lib/server/guard';
 import { requireUser, respond } from '@/lib/server/http';
+import { leastTopup, mostTopup } from '@/app/client';
+import { noteAllowed, noteLength } from '@/app/gifts';
 import { longestRent, rentPrice } from '@/app/rent';
 import { DeliveryError } from '@/lib/server/delivery-error';
 import { findRent, hideRent, linkTelegram, missingRentSettings, moreDays, rentPayment, rentTerms } from '@/lib/server/rent';
 import { findRecipient, premiumCosts } from '@/lib/server/recipient';
 import type { TelegramWebAppUser } from '@/lib/server/telegram-auth';
 import { tonPrice, walletState } from '@/lib/server/ton';
-import { createOrder, getRunningRental, getShopConfig, madeBefore, UserError } from '@/lib/server/store';
+import { createOrder, getRunningRental, getShopConfig, madeBefore, UserError, type Following } from '@/lib/server/store';
+import { watchUnpaid } from '@/lib/server/watch';
 import { announceLowWallet, announcePaidOrder, ensureTelegramWebhook, mayExtend } from '@/lib/server/telegram';
 
 /** Kept with the order, so that the profit is known also when the admin delivers it by hand. */
@@ -55,37 +58,44 @@ export function POST(request: Request) {
     const user = requireUser(request);
     const config = await getShopConfig();
     if (missingSettings(config).length) throw new UserError('Do‘kon hozircha buyurtma qabul qilmayapti', 503);
-    const requestId = z.object({ requestId: z.string().uuid().optional() });
+    const requestId = z.object({ requestId: z.string().uuid().optional() }), recipient = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice = z.number().int().optional();
+    const goods = {
+      stars: z.object({ kind: z.literal('stars'), recipient, quantity: z.number().int().min(1).max(1_000_000), unitPrice }),
+      gift: z.object({ kind: z.literal('gift'), gift: z.string().max(30), recipient, unitPrice, note: z.string().trim().max(noteLength).optional() }),
+      premium: z.object({ kind: z.literal('premium'), months: z.union([z.literal(3), z.literal(6), z.literal(12)]), recipient, unitPrice }),
+    };
+    const paid = z.object({ method: z.enum(['card', 'balance']) }).extend(requestId.shape);
     const input = z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('stars'), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), quantity: z.number().int().min(1).max(1_000_000), unitPrice: z.number().int().optional() }).extend(requestId.shape),
-      z.object({ kind: z.literal('gift'), gift: z.string().max(30), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
-      z.object({ kind: z.literal('premium'), months: z.union([z.literal(3), z.literal(6), z.literal(12)]), method: z.enum(['card', 'balance']), recipient: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice: z.number().int().optional() }).extend(requestId.shape),
+      goods.stars.extend(paid.shape), goods.gift.extend(paid.shape), goods.premium.extend(paid.shape),
       z.object({ kind: z.literal('nft'), nft: z.string().max(80), days: z.number().int().positive(), method: z.literal('balance'), unitPrice: z.number().int().positive(), extend: z.string().uuid().optional() }).extend(requestId.shape),
-      z.object({ kind: z.literal('balance'), amount: z.number().int().min(10_000).max(10_000_000) }).extend(requestId.shape),
+      z.object({ kind: z.literal('balance'), amount: z.number().int().min(leastTopup).max(mostTopup), /** Bought by itself as soon as the money is in. */ buy: z.discriminatedUnion('kind', [goods.stars, goods.gift, goods.premium]).optional() }).extend(requestId.shape),
     ]).safeParse(await readJson(request));
     if (!input.success) throw new UserError('Buyurtma ma’lumotlari noto‘g‘ri. Username va miqdorni tekshiring.', 400);
     // Stars and gifts are bought from the balance only; a card just fills the balance.
     if (input.data.kind !== 'balance' && input.data.method === 'card') throw new UserError('Avval balansingizni to‘ldiring, keyin balansdan xarid qiling');
-    const premium = input.data.kind === 'premium';
-    const [join, recipient] = await Promise.all([channelToJoin(user.id), input.data.kind === 'balance' || input.data.kind === 'nft' ? null : findRecipient(input.data.recipient, user.id, premium), ensureTelegramWebhook(config)]);
+    const wish = input.data.kind === 'balance' ? input.data.buy : input.data.kind === 'nft' ? undefined : input.data, premium = wish?.kind === 'premium';
+    if (wish?.kind === 'gift' && wish.note && !noteAllowed(wish.note)) throw new UserError('Tabrikda havola yoki @username bo‘lmasin', 400);
+    const [join, recipientFound] = await Promise.all([channelToJoin(user.id), wish ? findRecipient(wish.recipient, user.id, premium) : null, ensureTelegramWebhook(config)]);
     if (join) throw new UserError('Avval kanalimizga obuna bo‘ling', 403);
     if (premium && !config.premiumOn) throw new UserError('Telegram Premium hozir sotuvda yo‘q');
-    if (input.data.kind !== 'balance' && input.data.kind !== 'nft' && recipient) {
-      const { status } = recipient;
+    if (wish && recipientFound) {
+      const { status } = recipientFound;
       if (status === 'missing') throw new UserError('Bunday username topilmadi. To‘g‘ri username kiriting.', 400);
-      if (status === 'premium') throw new UserError(`@${input.data.recipient} da Telegram Premium bor. Muddati tugagach olish mumkin.`);
+      if (status === 'premium') throw new UserError(`@${wish.recipient} da Telegram Premium bor. Muddati tugagach olish mumkin.`);
       // Without an answer nobody knows whether Premium could be delivered at all.
       if (premium && status === 'unknown') throw new UserError('Hozir tekshirib bo‘lmadi. Birozdan keyin qayta urinib ko‘ring.', 503);
     }
     // Its gift has left the shelf by now, so it is looked for before the shelf is.
     const made = input.data.kind === 'nft' && input.data.requestId ? await madeBefore(user.id, input.data.requestId) : null;
     if (made) return { order: made };
-    if (input.data.kind === 'gift') await refreshGifts(60_000);
-    const { order, repeated } = await createOrder(user, input.data.kind === 'nft' ? await rental(user, input.data, config) : input.data.kind === 'premium' ? { ...input.data, cost: await premiumCost(input.data.months, config.tonRate) } : input.data, input.data.requestId);
+    if (wish?.kind === 'gift') await refreshGifts(60_000);
+    const cost = wish?.kind === 'premium' ? await premiumCost(wish.months, config.tonRate) : null;
+    const buy: Following | undefined = !wish ? undefined : wish.kind === 'premium' ? { ...wish, method: 'balance', cost } : { ...wish, method: 'balance' };
+    const { order, repeated } = await createOrder(user, input.data.kind === 'nft' ? await rental(user, input.data, config) : input.data.kind === 'balance' ? { kind: 'balance', amount: input.data.amount, buy } : buy!, input.data.requestId);
     if (order.kind === 'nft' && order.gift) hideRent(order.gift);
     if (repeated) return { order }; // The first request has already told everybody.
     if (order.status === 'paid') await announcePaidOrder(order);
-    else prepareDelivery(); // A purchase usually follows a top-up.
+    else { prepareDelivery(); watchUnpaid(); } // A purchase usually follows a top-up.
     return { order };
   }, 201);
 }

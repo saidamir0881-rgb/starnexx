@@ -8,6 +8,7 @@ export type Gift = { id: string; emoji: string; name: string; stars: GiftSize; p
 
 /** Names for the gifts we know. Those with `art` have a picture drawn from Telegram's animation in public/gifts/. */
 const known: { id: string; slug: string; emoji: string; name: string; tint: string; art?: false }[] = [
+  { id: '5884084605446784134', slug: 'newyear-bear', emoji: '🧸', name: 'Yangi yil ayiqchasi', tint: '#ff5a4d' },
   { id: '5170233102089322756', slug: 'bear', emoji: '🧸', name: 'Ayiqcha', tint: '#d99a5b', art: false }, { id: '5868290979907241513', slug: 'angel-bear', emoji: '🧸', name: 'Farishta ayiqcha', tint: '#ffc94d' },
   { id: '5170145012310081615', slug: 'heart', emoji: '💝', name: 'Yurakcha', tint: '#ff4f9a' }, { id: '5170250947678437525', slug: 'box', emoji: '🎁', name: 'Sovg‘a qutisi', tint: '#ff6a3d' },
   { id: '5168103777563050263', slug: 'rose', emoji: '🌹', name: 'Atirgul', tint: '#ff3b52' }, { id: '5170144170496491616', slug: 'cake', emoji: '🎂', name: 'Tort', tint: '#ffb199' },
@@ -25,6 +26,11 @@ export function sortGifts<T extends { id: string; emoji: string; stars: number }
   const place = (gift: T) => (gift.emoji === '🧸' ? 0 : 1000) + gift.stars + (known.findIndex(item => item.id === gift.id) + 1) / 100;
   return [...gifts].sort((a, b) => place(a) - place(b));
 }
+
+/** Words that go with a gift. They leave from the shop's own Telegram account, so nobody may advertise with them. */
+export const noteLength = 100;
+export const noteAllowed = (note: string) => note.length <= noteLength && !/https?:|www\.|t\.me|@\w|\b[\w-]+\.(?:com|uz|ru|me|net|org|io|app|shop|xyz)\b/i.test(note);
+export const noteIdeas = ['Tug‘ilgan kuning bilan!', 'Yangi yil muborak!', 'Rahmat senga!'];
 
 /** What was ordered, without the receiver. */
 export function itemLabel(order: Pick<Order, 'kind' | 'gift' | 'giftLabel' | 'quantity'>) {

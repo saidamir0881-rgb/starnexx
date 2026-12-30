@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +23,7 @@ const telegram = createServer((request, response) => {
   let raw = '';
   request.on('data', chunk => { raw += chunk; });
   request.on('end', () => {
+    if (request.url.startsWith('/file/')) return response.end(readFileSync('public/gifts/newyear-bear.tgs'));
     const method = request.url.split('/').pop(), body = request.headers['content-type']?.startsWith('multipart/') ? { form: raw } : JSON.parse(raw || '{}');
     if (body.chat_id === 32 && (dropped += 1) <= 2) return request.socket.destroy();
     sent.push({ method, body });
@@ -40,14 +41,14 @@ const telegram = createServer((request, response) => {
 await new Promise(resolve => telegram.listen(0, resolve));
 
 const dataDir = mkdtempSync(join(tmpdir(), 'starnex-test-'));
-const launch = () => spawn(process.execPath, ['node_modules/next/dist/bin/next', databaseUrl ? 'start' : 'dev', '-p', String(PORT)], {
+const launch = more => spawn(process.execPath, ['node_modules/next/dist/bin/next', databaseUrl ? 'start' : 'dev', '-p', String(PORT)], {
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, DATABASE_URL: databaseUrl, STARNEX_DATA_DIR: dataDir, TELEGRAM_API_URL: `http://localhost:${telegram.address().port}`, TELEGRAM_BOT_TOKEN: TOKEN,
     TELEGRAM_WEBHOOK_SECRET: SECRET, TELEGRAM_WEB_APP_URL: 'https://example.test', TELEGRAM_OPEN_URL: 'https://wait.example.test', ADMIN_TELEGRAM_IDS: String(ADMIN), HUMO_PAYMENT_CARD: '9860 0000 0000 0000',
-    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', GIFT_CHECK_MS: '400', MORNING_HOUR: '0', ...worldEnv },
+    PRICE_PER_STAR: '200', MIN_STARS: '50', MAX_STARS: '10000', CASHBACK_PERCENT: '1', WEEKLY_BONUS: '10000', PAYMENT_WINDOW_MINUTES: '30', GIFT_CHECK_MS: '400', MORNING_HOUR: '0', UNPAID_ALWAYS: '1', ...worldEnv, ...more },
 });
 let log = '', app;
-function startApp() { app = launch(); app.stdout.on('data', d => { log += d; }); app.stderr.on('data', d => { log += d; }); }
+function startApp(more) { app = launch(more); app.stdout.on('data', d => { log += d; }); app.stderr.on('data', d => { log += d; }); }
 function stopApp() { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(app.pid), '/t', '/f']); else app.kill('SIGKILL'); }
 async function untilReady() {
   for (let i = 0; ; i += 1) {
@@ -794,15 +795,15 @@ const tests = {
     for (let i = 0; i < 9; i += 1) await redeem(54, `WRONG${i}`);
     assert.equal((await redeem(54, 'YANGI')).status, 429);
 
-    assert.equal((await me(51)).referral, null);
-    await shop({ referralBonus: 500 });
+    await shop({ referralBonus: 0 }); assert.equal((await me(51)).referral, null);
+    await shop({ referralBonus: 500, referralMin: 20_000 }); assert.equal((await me(51)).referral.least, 20_000);
     assert.equal((await me(51)).referral.link, 'https://t.me/shop_bot?start=r51');
     await begin(61, 'r51'); await begin(62, 'r62'); await begin(63, 'r999999999'); await begin(64, 'instagram'); await begin(52, 'r51'); await begin(61, 'instagram');
     const { sources } = await call(ADMIN, '/api/admin/growth'), from = code => sources.find(item => item.code === code).users;
     assert.deepEqual([from('dost'), from('instagram')], [1, 1]); // Nobody invites themselves or a known customer, and the first link stays.
     await fund(61, 50_000);
-    for (let i = 0; i < 2; i += 1) { const { order } = await stars(61, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); }
-    assert.equal((await me(51)).balance, 2500); assert.ok(await heard(51, 'birinchi xaridini'));
+    for (let i = 0; i < 3; i += 1) { const { order } = await stars(61, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); if (!i) assert.equal((await me(51)).balance, 2000); } // One purchase is not enough yet.
+    assert.equal((await me(51)).balance, 2500); assert.ok(await heard(51, 'bizdan xarid'));
     assert.deepEqual((({ invited, earned }) => [invited, earned])((await me(51)).referral), [1, 500]);
     assert.deepEqual([(await grow({ action: 'source', code: 'aziza', name: 'Aziza blogi' })).status, (await grow({ action: 'source', code: 'aziza', name: 'Yana' })).status, (await grow({ action: 'source', code: 'r12', name: 'Soxta' })).status], [200, 409, 409]);
     await shop({ referralBonus: 0 });
@@ -820,6 +821,7 @@ const tests = {
     assert.equal((await call(ADMIN, '/api/admin/growth', { action: 'send', id })).status, 409);
     for (let i = 0; i < 100 && got('Bayram muborak').length < 6; i += 1) await new Promise(resolve => setTimeout(resolve, 20));
     stopApp(); startApp(); await untilReady();
+    for (let i = 0; i < 100 && (await call(ADMIN, '/api/admin/growth')).broadcasts.find(item => item.id === id).state !== 'done'; i += 1) await new Promise(resolve => setTimeout(resolve, 100));
     assert.ok(await heard(ADMIN, 'hammaga yuborildi'));
     const readers = got('Bayram muborak').slice(1).map(m => m.body.chat_id);
     assert.equal(new Set(readers).size, readers.length); assert.ok(readers.length >= reach - 1 && readers.length <= reach); // A restart may cost one message, never repeat one.
@@ -904,6 +906,72 @@ const tests = {
     await deliver(92); await new Promise(resolve => setTimeout(resolve, 500)); assert.equal(count(), asks); // Not again within a week.
     await shop({ reviewsOn: 0 }); assert.equal(await reviews(), null); await deliver(95); await new Promise(resolve => setTimeout(resolve, 500)); assert.equal(asked(95), undefined);
     await shop({ reviewsOn: 1 });
+  },
+  async 'a top-up goes on to the purchase by itself, once, and never loses the money'() {
+    const want = (id, amount, buy) => call(id, '/api/orders', { kind: 'balance', amount, buy }), bought = async id => (await me(id)).orders.filter(o => o.kind !== 'balance');
+    const wish = { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice: 200 };
+    await shop({ giftsOn: 1, gift15: 3000, channelRequired: 0, autoDelivery: 0, autoGift: 0, pricePerStar: 200 });
+    for (const id of [170, 171, 172, 173, 174, 175]) await me(id);
+    // At least 5 000, and as little as possible is taken off.
+    assert.equal((await want(170, 4999)).status, 400);
+    const { order: small } = await want(170, 5000), { order: next } = await want(171, 5000);
+    assert.ok(small.paymentAmount >= 4990 && small.paymentAmount < 5000 && next.paymentAmount < 5000 && small.paymentAmount !== next.paymentAmount, `${small.paymentAmount} ${next.paymentAmount}`);
+    assert.equal((await want(171, 5000, wish)).status, 400); // Not enough for it.
+    assert.equal((await want(171, 10_000, { ...wish, unitPrice: 150 })).status, 409);
+    // A gift for 3 000: 5 000 is paid, the rest stays. The notice comes three times.
+    const heart = { kind: 'gift', gift: giftIds.heart, recipient: 'receiver', unitPrice: 3000 };
+    assert.equal((await want(172, 5000, { ...heart, note: 'Kir: t.me/reklama' })).status, 400);
+    const { order: first } = await want(172, 5000, { ...heart, note: 'Tug‘ilgan kuning bilan!' });
+    assert.deepEqual(first.thenBuy, { label: '💝 Yurakcha', recipient: 'receiver' });
+    assert.equal((await want(172, 5000, { ...heart, note: 'Tug‘ilgan kuning bilan!' })).order.id, first.id); // Pressed again: still one payment.
+    await Promise.all([business(first.paymentAmount), business(first.paymentAmount), forward(ADMIN, first.paymentAmount)]);
+    const made = await bought(172); assert.equal(made.length, 1); assert.deepEqual([made[0].status, made[0].note, (await me(172)).balance], ['paid', 'Tug‘ilgan kuning bilan!', 2000]);
+    assert.equal((await me(172)).orders.find(o => o.id === first.id).thenOrder, made[0].id);
+    assert.ok(await heard(172, 'yo‘lga chiqdi')); assert.ok(await heard(ADMIN, 'Sovg‘a yuborish kerak', 'Tug‘ilgan kuning', made[0].id));
+    { const { order: exact } = await want(171, 10_250, wish); assert.equal(exact.total, 10_250); assert.ok(exact.paymentAmount >= 10_151 && exact.paymentAmount < 10_250); } // Not rounded up.
+    // Confirmed by hand; cheaper by then is fine, dearer is not.
+    await shop({ pricePerStar: 210 }); const { order: cheaper } = await want(173, 11_000, { ...wish, unitPrice: 210 }), { order: dearer } = await want(174, 11_000, { ...wish, unitPrice: 210 });
+    await shop({ pricePerStar: 200 }); assert.equal((await admin({ action: 'confirm', id: cheaper.id })).status, 200); assert.deepEqual([(await bought(173))[0].total, (await me(173)).balance], [10_000, 1000]);
+    await shop({ pricePerStar: 220 }); assert.equal((await admin({ action: 'confirm', id: dearer.id })).status, 200); assert.deepEqual([(await bought(174)).length, (await me(174)).balance], [0, 11_000]);
+    assert.ok(await heard(174, 'Xarid o‘zi ketmadi', 'Narx yangilandi')); await shop({ pricePerStar: 200 });
+    // Cancelled before the money came: only the balance grows.
+    const { order: cancelled } = await want(175, 10_000, wish); await call(175, `/api/orders/${cancelled.id}`, { action: 'cancel' });
+    assert.equal((await admin({ action: 'confirm', id: cancelled.id })).status, 200); assert.deepEqual([(await bought(175)).length, (await me(175)).balance], [0, 10_000]);
+    // The words leave with the gift.
+    await shop({ autoGift: 1 }); world.account.balance = 100; const given = world.account.given.length;
+    const { order: last } = await want(175, 5000, { ...heart, note: 'Rahmat!' }); await business(last.paymentAmount);
+    for (let i = 0; i < 100 && world.account.given.length === given; i += 1) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(world.account.given.at(-1).note, 'Rahmat!');
+    for (const id of [170, 171]) for (const open of (await me(id)).orders) await call(id, `/api/orders/${open.id}`, { action: 'cancel' });
+    await admin({ action: 'refund', id: made[0].id }); await admin({ action: 'refund', id: (await bought(173))[0].id }); await shop({ giftsOn: 0, autoGift: 0, pricePerStar: 205 });
+  },
+  async 'a new gift is announced with a picture, once'() {
+    await setChannel(ADMIN); await shop({ giftsOn: 1, giftNews: 1, channelRequired: 0 }); stopApp(); await sql('update starnex.gifts set announced_at = null'); startApp(); await untilReady(); await me(76);
+    const before = catalog, news = id => sent.filter(m => m.body.chat_id === id && /Yangi sovg‘a sotuvda/.test(m.body.caption ?? '')), wait = async test => { for (let i = 0; i < 150 && !test(); i += 1) await new Promise(resolve => setTimeout(resolve, 100)); return test(); };
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    catalog = [gift('5884084605446784134', '🧸', 50), ...before];
+    assert.ok(await wait(() => news(76).length), 'no news'); assert.equal(news(76)[0].body.photo, 'big'); assert.match(news(76)[0].body.caption, /Yangi yil ayiqchasi![^]*10[^]000 so‘m/);
+    assert.ok(sent.some(m => m.method === 'sendPhoto' && m.body.form?.includes('Yangi sovg‘a rasmi') && m.body.form.length > 20_000)); // A real picture was drawn.
+    assert.ok(await wait(() => news(channel.id).length));
+    // Another one on the same day waits for the admin, and the first is not told again.
+    catalog = [gift('888', '🐰', 25), ...catalog]; await new Promise(resolve => setTimeout(resolve, 1500)); assert.equal(news(76).length, 1);
+    assert.equal((await call(76, '/api/admin', { action: 'gift_news', gift: '888' })).status, 403);
+    assert.equal((await admin({ action: 'gift_news', gift: '888' })).status, 200); assert.ok(await wait(() => news(76).length === 2)); assert.equal((await admin({ action: 'gift_news', gift: '888' })).status, 409);
+    catalog = before; await new Promise(resolve => setTimeout(resolve, 1500)); await shop({ giftsOn: 0 }); await setChannel(ADMIN, 'left');
+  },
+  async 'whoever did not pay is asked once, and the admin hears when the profit shrinks'() {
+    await me(ADMIN); await me(77); await me(78); const { order } = await call(77, '/api/orders', { kind: 'balance', amount: 5000 }); const { order: said } = await call(78, '/api/orders', { kind: 'balance', amount: 5000 });
+    await shop({ autoDelivery: 1, premiumOn: 0, giftsOn: 0, cashbackPercent: 0 });
+    const { test } = await admin({ action: 'test_delivery' }), star = test.cost / test.quantity, asked = id => sent.filter(m => m.body.chat_id === id && m.body.text?.includes('Yordam kerakmi')).length, alerts = text => sent.filter(m => m.body.chat_id === ADMIN && m.body.text?.includes(text)).length;
+    await shop({ pricePerStar: Math.ceil(star * 1.01) }); stopApp();
+    await sql(`update starnex.orders set expires_at = now() - interval '5 minutes' where id in ('${order.id}', '${said.id}')`); await sql(`update starnex.orders set claimed_at = now() where id = '${said.id}'`);
+    startApp({ PROFIT_WATCH_MS: '1500' }); await untilReady();
+    for (let i = 0; i < 60 && !asked(77); i += 1) await new Promise(resolve => setTimeout(resolve, 150)); for (let i = 0; i < 100 && !alerts('Foyda juda kamaydi'); i += 1) await new Promise(resolve => setTimeout(resolve, 150));
+    await new Promise(resolve => setTimeout(resolve, 4000)); assert.deepEqual([asked(77), asked(78), alerts('Foyda juda kamaydi')], [1, 0, 1]);
+    const { todo } = await call(ADMIN, '/api/admin'); assert.equal(todo.lowProfit, true); assert.ok(todo.checks >= 1);
+    await shop({ pricePerStar: Math.ceil(star * 1.2) }); for (let i = 0; i < 60 && !alerts('Foyda yana joyida'); i += 1) await new Promise(resolve => setTimeout(resolve, 150)); assert.equal(alerts('Foyda yana joyida'), 1);
+    stopApp(); startApp(); await untilReady(); await shop({ pricePerStar: 205, autoDelivery: 0, cashbackPercent: 1 }); await admin({ action: 'reject', id: said.id });
+    assert.equal(asked(77), 1); assert.equal((await call(77, '/api/config')).premiumAsk, true);
   },
   async 'a flood, a huge body, an old login or a foreign notice does no harm'() {
     const old = (id, hours) => { const params = new URLSearchParams({ auth_date: String(now() - hours * 3600), user: JSON.stringify({ id, first_name: 'Old' }) });
@@ -1042,8 +1110,8 @@ const tests = {
 let failed = 0;
 try {
   await untilReady();
-  // ONLY=gifts runs just the tests with that word in their name.
-  for (const [name, test] of Object.entries(tests).filter(([name]) => name.includes(process.env.ONLY ?? ''))) {
+  // ONLY=gifts runs just the tests with that word in their name; ONLY="gifts|rent" either.
+  for (const [name, test] of Object.entries(tests).filter(([name]) => new RegExp(process.env.ONLY ?? '').test(name))) {
     try { await test(); console.log(`ok   ${name}`); } catch (error) { failed += 1; console.log(`FAIL ${name}\n${error.stack}`); }
   }
   if (process.env.KEEP_OPEN) { await setChannel(ADMIN); console.log(`Open at ${base}\ncustomer: ${initData(1)}\nadmin: ${initData(ADMIN)}`); await new Promise(() => {}); }

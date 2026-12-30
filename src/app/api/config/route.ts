@@ -17,7 +17,7 @@ export function GET(request: Request) {
     return {
       pricePerStar: config.pricePerStar, minStars: config.minStars, maxStars: config.maxStars,
       cashbackPercent: config.cashbackPercent, ranking: config.rankingOn === 1, weeklyPrizes: config.rankingOn ? weeklyPrizes(config) : [], gifts: config.giftsOn ? await shopGifts(config) : [],
-      premium: config.premiumOn ? premiumPlans(config) : [],
+      premium: config.premiumOn ? premiumPlans(config) : [], premiumAsk: !config.premiumOn && config.premiumAsk === 1,
       renting: config.rentOn === 2 && !missingRentSettings().length,
       promo: config.promoOn === 1,
       reviews: config.reviewsOn ? await shopReviews().catch(() => null) : null, // The shop sells without them too.

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../client';
 
-export type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; promoOn: number; rankingOn: number; autoGift: number; giftsOn: number; morningReport: number; alertMinutes: number; closed: number; weeklyBackup: number; referralBonus: number; gift15: number; gift25: number; gift50: number; gift100: number; season: number; reviewsOn: number; premiumOn: number; autoPremium: number; dailyPremium: number; premium3: number; premium6: number; premium12: number; rentOn: number; rentFee: number; rentDaily: number; rentPercent: number; rentMax: number };
+export type Settings = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; weeklyBonus: number; weeklyBonus2: number; weeklyBonus3: number; autoDelivery: number; dailyStars: number; tonRate: number; lowTon: number; channelPosts: number; channelReport: number; channelRequired: number; promoOn: number; rankingOn: number; autoGift: number; giftsOn: number; morningReport: number; alertMinutes: number; closed: number; weeklyBackup: number; referralBonus: number; referralMin: number; remindUnpaid: number; profitAlert: number; giftNews: number; premiumAsk: number; gift15: number; gift25: number; gift50: number; gift100: number; season: number; reviewsOn: number; premiumOn: number; autoPremium: number; dailyPremium: number; premium3: number; premium6: number; premium12: number; rentOn: number; rentFee: number; rentDaily: number; rentPercent: number; rentMax: number };
 export type Say = (text: string, bad?: boolean) => void;
 export const problem = (error: unknown) => error instanceof Error ? error.message : 'Xatolik';
 
@@ -32,9 +32,18 @@ export function SettingsForm({ title, hint, fields, settings, say, onChanged, ch
   </section>;
 }
 
+/** One thing that is on or off. */
+export function Switch({ name, title, hint, settings, say, onChanged }: { name: keyof Settings; title: React.ReactNode; hint: string; settings: Settings; say: Say; onChanged: () => void }) {
+  const on = settings[name] === 1;
+  const toggle = async () => {
+    try { await api('/api/admin', { action: 'settings', values: { [name]: on ? 0 : 1 } }); say(on ? 'O‘chirildi.' : 'Yoqildi.'); onChanged(); } catch (error) { say(problem(error), true); }
+  };
+  return <div className="config-row"><div><strong className={on ? 'auto-on' : ''}>{title}</strong><span>{hint}</span></div><Confirm key={String(on)} className={`admin-action${on ? '' : ' complete'}`} label={on ? 'O‘chirish' : 'Yoqish'} onConfirm={toggle}/></div>;
+}
+
 const names: Partial<Record<keyof Settings, string>> = {
   pricePerStar: '1 Star narxi', minStars: 'Eng kam miqdor', maxStars: 'Eng ko‘p miqdor', cashbackPercent: 'Keshbek', weeklyBonus: 'Haftalik 1-o‘rin', weeklyBonus2: 'Haftalik 2-o‘rin', weeklyBonus3: 'Haftalik 3-o‘rin',
   autoDelivery: 'Avtomatik Stars', autoGift: 'Avtomatik sovg‘a', dailyStars: 'Kunlik limit', tonRate: '1 TON narxi', lowTon: 'TON ogohlantirish', channelPosts: 'Kanalga sotuv chiqishi', channelReport: 'Kanaldagi kunlik hisob',
-  channelRequired: 'Majburiy obuna', giftsOn: 'Sovg‘alar sotuvda', gift15: '15 ⭐ sovg‘a', gift25: '25 ⭐ sovg‘a', gift50: '50 ⭐ sovg‘a', gift100: '100 ⭐ sovg‘a', season: 'Do‘kon mavzusi', reviewsOn: 'Mijozlar bahosi', promoOn: 'Promokod joyi', rankingOn: 'Haftalik reyting', premiumOn: 'Telegram Premium sotuvda', autoPremium: 'Avtomatik Premium', dailyPremium: 'Kunlik Premium', premium3: 'Premium 3 oy', premium6: 'Premium 6 oy', premium12: 'Premium 12 oy', rentOn: 'NFT ijara', rentFee: 'Ijara: tarmoq haqi', rentDaily: 'Ijara: kunlik foyda', rentPercent: 'Ijara: eng kam foiz', rentMax: 'Ijara: eng qimmati', morningReport: 'Ertalabki hisobot', alertMinutes: 'Kutish eslatmasi', closed: 'Do‘kon yopiq', weeklyBackup: 'Haftalik zaxira', referralBonus: 'Taklif bonusi',
+  channelRequired: 'Majburiy obuna', giftsOn: 'Sovg‘alar sotuvda', gift15: '15 ⭐ sovg‘a', gift25: '25 ⭐ sovg‘a', gift50: '50 ⭐ sovg‘a', gift100: '100 ⭐ sovg‘a', season: 'Do‘kon mavzusi', reviewsOn: 'Mijozlar bahosi', promoOn: 'Promokod joyi', rankingOn: 'Haftalik reyting', premiumOn: 'Telegram Premium sotuvda', autoPremium: 'Avtomatik Premium', dailyPremium: 'Kunlik Premium', premium3: 'Premium 3 oy', premium6: 'Premium 6 oy', premium12: 'Premium 12 oy', rentOn: 'NFT ijara', rentFee: 'Ijara: tarmoq haqi', rentDaily: 'Ijara: kunlik foyda', rentPercent: 'Ijara: eng kam foiz', rentMax: 'Ijara: eng qimmati', morningReport: 'Ertalabki hisobot', alertMinutes: 'Kutish eslatmasi', closed: 'Do‘kon yopiq', weeklyBackup: 'Haftalik zaxira', referralBonus: 'Taklif bonusi', referralMin: 'Taklif uchun eng kam xarid', remindUnpaid: 'To‘lamaganlarga eslatma', profitAlert: 'Foyda ogohlantirishi', giftNews: 'Yangi sovg‘a e’loni', premiumAsk: 'Premium admin orqali',
 };
 export const settingName = (name: string) => names[name as keyof Settings] ?? name;

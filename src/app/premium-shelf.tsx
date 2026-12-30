@@ -15,5 +15,9 @@ export function PremiumShelf({ plans, onPick }: { plans: PremiumPlan[]; onPick: 
       <PremiumArt size={50}/><span className="premium-text"><strong>{plan.months} oy{saved > 0 && <em>−{saved}%</em>}</strong><small>oyiga {money(Math.round(plan.price / plan.months))}</small></span><span className="card-price">{money(plan.price)}</span></button>; })}</div></>;
 }
 
+/** Premium without prices yet: the admin sells it in a chat. */
+export const PremiumAsk = ({ onAsk }: { onAsk: () => void }) => <div className="premium-ask"><PremiumArt size={84}/><strong>Telegram Premium</strong><em>Hozircha admin orqali</em>
+  <p>Adminga yozing: narxini aytadi va o‘zingizga yoki do‘stingizga olib beradi.</p><button className="primary-button" onClick={onAsk}>Adminga yozish <ArrowRight size={18}/></button></div>;
+
 /** Tells about Premium until the customer has looked at it once. */
 export const PremiumNews = ({ onOpen }: { onOpen: () => void }) => <button className="premium-news" onClick={onOpen}><PremiumArt size={46}/><span><em>YANGI</em><strong>Telegram Premium ham bor!</strong><small>So‘mda, balansingizdan oling</small></span><ArrowRight size={20}/></button>;

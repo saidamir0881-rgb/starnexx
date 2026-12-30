@@ -131,7 +131,7 @@ function telegramAccount(request) {
   if (request._ === 'payments.getPaymentForm') {
     if (account.refuse) refuse(400, account.refuse);
     const formId = String(9_007_199_254_740_993n + BigInt(account.forms.size)); // Larger than a plain number can hold.
-    account.forms.set(formId, { gift: request.invoice.giftId, to: request.invoice.peer.userId, hidden: request.invoice.hideName, paid: false });
+    account.forms.set(formId, { gift: request.invoice.giftId, to: request.invoice.peer.userId, hidden: request.invoice.hideName, note: request.invoice.message?.text, paid: false });
     return { formId, invoice: { currency: 'XTR', prices: [{ amount: String(giftPrices[request.invoice.giftId]) }] } };
   }
   if (request._ === 'payments.sendStarsForm') {

@@ -115,7 +115,7 @@ async function giveGift(delivery: Delivery) {
     account = await openGiftAccount();
     // Everything that can be refused is asked before any money moves.
     const peer = await account.find(delivery.recipient);
-    const form = await account.form(peer, delivery.gift);
+    const form = await account.form(peer, delivery.gift, delivery.note);
     if (form.currency !== 'XTR' || form.stars !== delivery.quantity) throw new DeliveryError(`Sovg‘a narxi o‘zgargan: ${form.stars} ⭐`);
     let balance = await account.balance();
     for (let look = 0; delivery.bought && balance < delivery.quantity && look < 20; look += 1) { await wait(accountPause); balance = await account.balance(); }
@@ -139,7 +139,7 @@ async function giveGift(delivery: Delivery) {
 
 /** Pays the saved form. Telegram takes a form only once, so repeating it after a lost answer is safe. */
 async function payGift(delivery: Delivery, account: GiftAccount, peer: Awaited<ReturnType<GiftAccount['find']>>, first: boolean) {
-  try { await account.pay(delivery.formId, peer, delivery.gift); }
+  try { await account.pay(delivery.formId, peer, delivery.gift, delivery.note); }
   catch (error) {
     if (!(error instanceof Refusal) || error.code === 420 || error.code >= 500) return; // Unknown: the same form is tried again.
     if (error.text !== 'FORM_SUBMIT_DUPLICATE') {

@@ -221,6 +221,17 @@ create index if not exists rentals_nft on starnex.rentals(nft);
 -- More days for a running rental are an order of their own. 'ends_before': when the rental would have ended without them. 'reminded_at': the renter was told that the end is near.
 alter table starnex.rentals add column if not exists extended_from uuid references starnex.orders(id), add column if not exists ends_before timestamptz, add column if not exists reminded_at timestamptz;
 
+-- When customers were told that this gift is on sale.
+alter table starnex.gifts add column if not exists announced_at timestamptz;
+-- The buyer's words that go with a gift.
+alter table starnex.orders add column if not exists note text;
+-- A top-up made for one purchase: what to buy once the money is in, the order that came of it, or why there is none.
+alter table starnex.orders add column if not exists then_buy jsonb;
+alter table starnex.orders add column if not exists then_order uuid references starnex.orders(id);
+alter table starnex.orders add column if not exists then_note text;
+-- When the buyer was asked about a top-up they opened and never paid.
+alter table starnex.orders add column if not exists nudged_at timestamptz;
+
 create table if not exists starnex.last_notice (
   id boolean primary key default true check (id),
   received_at timestamptz not null,

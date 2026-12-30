@@ -1,18 +1,27 @@
 # STARNEX
 
-Telegram Stars sotadigan Mini App: do‘kon, balans, haftalik reyting va admin panel. Next.js + Postgres.
+Telegram Stars, sovg‘alar, NFT ijara va Premium sotadigan Mini App: do‘kon, balans, bot va admin panel. Next.js + Postgres.
 
 ## Qanday ishlaydi
 
 1. Mijoz botdan do‘konni ochadi. Kirish Telegram `initData` imzosi bilan serverda tekshiriladi.
-2. Buyurtma beradi: balansdan to‘laydi yoki HUMO kartaga o‘tkazadi. Har bir ochiq buyurtmaga 1–99 so‘m kamaytirilgan, takrorlanmaydigan summa beriladi — to‘lov shu summa orqali taniladi.
+2. Stars yoki sovg‘ani tanlaydi. Balansi yetmasa, kartaga to‘laydi (eng kami 5 000 so‘m). Har bir to‘lovga iloji boricha kam, 1–99 so‘m kamaytirilgan, takrorlanmaydigan summa beriladi: to‘lov shu summa orqali taniladi. Pul tushishi bilan tanlangan xarid o‘zi yo‘lga chiqadi, ortgani balansda qoladi.
 3. To‘lov uch yo‘ldan biri bilan tasdiqlanadi:
    - admin `@HUMOcardbot` xabarini botga forward qiladi;
    - admin Telegram Business orqali botni ulagan bo‘lsa va Telegram xabarni botga yetkazsa — avtomatik;
-   - mijoz “To‘lov qildim”ni bosadi, adminga “Pul tushgan” tugmali xabar keladi (yoki admin panel).
-4. Admin Stars’ni yuboradi (masalan, fragment.com orqali) va “Yetkazildi”ni bosadi. Mijozga xabar va keshbek boradi.
+   - mijoz “To‘ladim”ni bosadi, adminga “Pul tushgan” tugmali xabar keladi (yoki admin panel).
+4. Avtomatik yuborish yoqilgan bo‘lsa, Stars hamyondan Fragment orqali, sovg‘a esa do‘kon akkauntidan o‘zi ketadi. O‘chiq bo‘lsa, admin yuborib, “Yetkazildi”ni bosadi. Mijozga xabar boradi.
 
 Mijoz forward qilgan HUMO xabari to‘lovni **tasdiqlamaydi**: u faqat qaysidir HUMO kartaga pul tushganini isbotlaydi.
+
+## O‘zi bajaradigan ishlar
+
+- Telegram yangi sovg‘a chiqarsa, do‘konga qo‘shadi, rasm chizadi (`src/lib/server/gift-news.ts`) va hamma mijozga hamda kanalga yozadi, kuniga ko‘pi bilan 2 marta.
+- To‘lov ochib, to‘lamagan mijozdan bir marta yordam kerakligini so‘raydi.
+- Foyda 3% dan kamaysa, adminga yangi narxni tavsiya qiladi.
+- Ertalabki hisobot, kutayotgan buyurtma eslatmasi, haftalik zaxira nusxa.
+
+Hammasi admin panelda yoqiladi va o‘chiriladi.
 
 ## Lokal ishga tushirish
 
@@ -44,7 +53,7 @@ Telegram hujjatida boshqa bot yuborgan xabar biznes-botga yetkazilishi aniq yozi
 
 ## Admin panel
 
-`/admin` — faqat `ADMIN_TELEGRAM_IDS` dagi akkauntlar uchun, do‘kon ichidagi menyu tugmasidan ochiladi. To‘lovni tasdiqlash, yetkazilgan deb belgilash, balansga qaytarish va o‘tgan hafta top-3 bonusini (o‘rinlarga qarab) berish mumkin. Balansdagi har bir o‘zgarish `starnex.ledger` da yoziladi.
+`/admin` — faqat `ADMIN_TELEGRAM_IDS` dagi akkauntlar uchun, do‘kon ichidagi menyu tugmasidan ochiladi. Yuqorida hozir nima qilish kerakligi yoziladi, Sozlamalar bo‘limlarga ajratilgan. To‘lovni tasdiqlash, yetkazilgan deb belgilash, balansga qaytarish va o‘tgan hafta top-3 bonusini (o‘rinlarga qarab) berish mumkin. Balansdagi har bir o‘zgarish `starnex.ledger` da yoziladi.
 
 ## Tekshirish
 

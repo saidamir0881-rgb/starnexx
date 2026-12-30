@@ -11,11 +11,11 @@ export const dynamic = 'force-dynamic';
 export function GET(request: Request) {
   return respond(async () => {
     const user = requireUser(request);
-    const [account, join, { card, cardName, adminIds, referralBonus, rentOn }] = await Promise.all([getAccount(user), channelToJoin(user.id), getShopConfig()]);
+    const [account, join, { card, cardName, adminIds, referralBonus, referralMin, rentOn }] = await Promise.all([getAccount(user), channelToJoin(user.id), getShopConfig()]);
     // After the account, which makes sure the customer is known.
     await noteVisit(user.id).catch(error => console.error('Could not count a visit:', error instanceof Error ? error.message : error));
     const renting = !missingRentSettings().length && rentOn >= (adminIds.includes(user.id) ? 1 : 2);
     const extending = account.orders.some(({ extendable }) => extendable) && renting && await mayExtend(user.id);
-    return { ...account, renting, extending, join, referral: referralBonus ? await getReferral(user.id, referralBonus).catch(() => null) : null, card, cardName, isAdmin: adminIds.includes(user.id) };
+    return { ...account, renting, extending, join, referral: referralBonus ? await getReferral(user.id, referralBonus, referralMin).catch(() => null) : null, card, cardName, isAdmin: adminIds.includes(user.id) };
   });
 }

@@ -1,8 +1,8 @@
 import { rentLabel } from '@/app/rent';
 import { premiumLabel, type PremiumMonths } from '@/app/premium';
-import { giftName, giftSizes, type GiftSize } from '@/app/gifts';
+import { giftName, giftSizes, itemLabel, type GiftSize } from '@/app/gifts';
 import { closedNote, supportName } from '@/app/support';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { DeliveryError } from './delivery-error';
 import { getConfig, weeklyPrizes, settingLimits, type AppConfig, type SettingName } from './config';
 import { transaction, type Query } from './db';
@@ -23,6 +23,10 @@ export type Order = {
   extension: boolean;
   /** The rental still runs, and this order says when it ends. */
   extendable: boolean;
+  /** The buyer's words that go with a gift. */
+  note: string | null;
+  /** Of a top-up: what is bought by itself once the money is in, the order that came of it, or why there is none. */
+  thenBuy: { label: string; recipient: string } | null; thenOrder: string | null; thenNote: string | null;
 };
 export type DeliveryState = 'queued' | 'preparing' | 'sending' | 'landed' | 'done' | 'failed' | 'review' | 'cancelled';
 export type AdminOrder = Order & { buyerUsername: string | null; buyerName: string | null };
@@ -41,7 +45,8 @@ const columns = `o.id, o.user_id as "userId", o.kind, o.gift, o.gift_label as "g
   (select d.state from starnex.deliveries d where d.order_id = o.id) as delivery,
   exists(select 1 from starnex.deliveries d where d.order_id = o.id and d.state = 'failed' and d.error like 'Hamyonda pul yetmaydi%') as "outOfStock",
   (select r.ends_at from starnex.rentals r where r.order_id = o.id) as "rentEndsAt",
-  exists(select 1 from starnex.rentals r where r.order_id = o.id and r.extended_from is not null) as extension, (${lastRental}) as extendable`;
+  exists(select 1 from starnex.rentals r where r.order_id = o.id and r.extended_from is not null) as extension, (${lastRental}) as extendable,
+  o.note, case when o.then_buy is not null then jsonb_build_object('label', o.then_buy->>'label', 'recipient', o.then_buy->>'recipient') end as "thenBuy", o.then_order as "thenOrder", o.then_note as "thenNote"`;
 const weekStart = `(date_trunc('week', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent')`;
 const MAX_OPEN_ORDERS = 3, MAX_UNPAID = 12;
 
@@ -127,24 +132,71 @@ async function lockOrder(q: Query, id: string): Promise<Order> {
 }
 
 /** A card payment is recognised by its amount, so every open order gets a slightly different one. */
-async function reserveAmount(q: Query, total: number) {
+async function reserveAmount(q: Query, total: number, userId: number) {
   await q('select pg_advisory_xact_lock(746101)');
   // Recently closed orders keep their amount reserved, so that a late notice cannot match somebody else's order.
-  const used = await q<{ amount: number }>(`select payment_amount as amount from starnex.orders
-    where method = 'card' and payment_amount between $1 and $2 and (status = 'awaiting_payment' or expires_at > now() - interval '2 hours')`, [total - 99, total - 1]);
-  const taken = new Set(used.map(row => row.amount));
-  const start = randomInt(0, 99);
-  for (let i = 0; i < 99; i += 1) {
-    const amount = total - (((start + i) % 99) + 1);
-    if (amount > 0 && !taken.has(amount)) return amount;
-  }
+  const used = await q<{ amount: number; taken: boolean }>(`select payment_amount as amount, bool_or(status = 'awaiting_payment' or expires_at > now() - interval '2 hours') as taken from starnex.orders
+    where method = 'card' and payment_amount between $1 and $2 and (status = 'awaiting_payment' or expires_at > now() - interval '2 hours' or (paid_at is null and user_id <> $3 and created_at > now() - interval '1 day'))
+    group by payment_amount`, [total - 99, total - 1, userId]);
+  const taken = new Set(used.filter(row => row.taken).map(row => row.amount)), risky = new Set(used.map(row => row.amount));
+  // The smallest difference comes first. An amount somebody else left unpaid today is the last choice: they may still pay it, hours too late.
+  const amounts = Array.from({ length: 99 }, (_, i) => total - i - 1).filter(amount => amount > 0 && !taken.has(amount));
+  const amount = amounts.find(amount => !risky.has(amount)) ?? amounts[0];
+  if (amount) return amount;
   throw new UserError('Hozir bu summa uchun buyurtmalar juda ko‘p. Boshqa summa tanlang yoki birozdan keyin urinib ko‘ring.', 503);
 }
 
-type NewOrder = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number }
+type Purchase = { kind: 'stars'; method: 'card' | 'balance'; recipient: string; quantity: number; unitPrice?: number }
   | { kind: 'premium'; months: PremiumMonths; method: 'card' | 'balance'; recipient: string; unitPrice?: number; /** What it costs the shop now. */ cost: number | null }
   | { kind: 'nft'; nft: string; name: string; days: number; price: number; perDay: number; method: 'balance'; recipient: string; unitPrice?: number; /** The running rental that gets these days, and when it ends without them (Unix time). */ more?: { order: string; endsAt: number } }
-  | { kind: 'gift'; gift: string; method: 'card' | 'balance'; recipient: string; unitPrice?: number } | { kind: 'balance'; amount: number };
+  | { kind: 'gift'; gift: string; method: 'card' | 'balance'; recipient: string; unitPrice?: number; note?: string };
+/** A purchase that can follow its top-up by itself. A rental cannot: the buyer has to link Telegram first, and the market does not wait. */
+export type Following = Exclude<Purchase, { kind: 'nft' }>;
+type NewOrder = Purchase | { kind: 'balance'; amount: number; buy?: Following };
+
+/** What a purchase costs now and how it is called. Throws when it cannot be bought. `follows`: the price may have fallen since the buyer saw it. */
+async function offer(q: Query, userId: number, input: Purchase, config: AppConfig, follows = false) {
+  const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
+  if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
+  if (input.kind === 'premium') {
+    if (!config.premiumOn || !config[`premium${input.months}`]) throw new UserError('Telegram Premium hozir sotuvda yo‘q');
+    // Telegram gives Premium only to those who have none, so a second one for the same person could not be delivered.
+    await q('select pg_advisory_xact_lock(746108)');
+    if ((await q(`select 1 from starnex.orders where kind = 'premium' and lower(recipient) = lower($1) and (status = 'paid' or (status = 'completed' and completed_at > now() - interval '15 minutes')) limit 1`, [input.recipient])).length) throw new UserError(`@${input.recipient} uchun Premium allaqachon olingan`);
+  }
+  if (input.kind === 'nft') {
+    if (config.rentOn < (config.adminIds.includes(userId) ? 1 : 2)) throw new UserError('NFT ijara hozir sotuvda yo‘q');
+    await q('select pg_advisory_xact_lock(746109)');
+    if (input.more) await runningRental(q, userId, input.more.order);
+    else if ((await q(`select 1 from starnex.rentals r join starnex.orders o on o.id = r.order_id where r.nft = $1 and (o.status = 'paid' or r.ends_at > now()) limit 1`, [input.nft])).length) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
+  }
+  if (input.kind === 'stars' && (input.quantity < config.minStars || input.quantity > config.maxStars)) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
+  const unitPrice = input.kind === 'nft' ? input.price : input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar;
+  // The buyer must pay the price they saw, not one that changed a moment ago.
+  if (input.unitPrice !== undefined && (follows ? input.unitPrice < unitPrice : input.unitPrice !== unitPrice)) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
+  const quantity = input.kind === 'stars' ? input.quantity : input.kind === 'premium' ? input.months : input.kind === 'nft' ? input.days : gift.stars;
+  return {
+    unitPrice, quantity, total: input.kind === 'stars' ? quantity * unitPrice : unitPrice, gift: input.kind === 'nft' ? input.nft : gift?.id ?? null,
+    label: input.kind === 'nft' ? rentLabel(input.name, input.days, Boolean(input.more)) : gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null,
+  };
+}
+
+/** Takes the price from the balance and queues the delivery. The caller has locked the buyer's row. */
+async function buyFromBalance(q: Query, user: { id: number; balance: number }, input: Purchase, item: Awaited<ReturnType<typeof offer>>, config: AppConfig, id: string) {
+  if (user.balance < item.total) throw new UserError('Balansingizda mablag‘ yetarli emas');
+  const [order] = await q<Order>(`insert into starnex.orders as o
+    (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label, cost_guess, note)
+    values ($1,$2,$3,'balance',$4,$5,$6,$7,$7,$8,'paid', now(), now() + make_interval(mins => $9), $10, $11, $12, $13) returning ${columns}`,
+  [id, user.id, input.kind, input.recipient, item.quantity, item.unitPrice, item.total, config.cashbackPercent, config.paymentMinutes, item.gift, item.label, input.kind === 'premium' ? input.cost : null, input.kind === 'gift' ? input.note || null : null]);
+  if (input.kind === 'nft') await q('insert into starnex.rentals(order_id, nft, per_day, extended_from, ends_before) values ($1,$2,$3,$4,to_timestamp($5))', [id, input.nft, input.perDay, input.more?.order ?? null, input.more?.endsAt ?? null]);
+  await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -item.total });
+  return queueDelivery(q, order);
+}
+const sellsTo = (config: AppConfig, account: { id: number; blocked: boolean }) => {
+  if (account.blocked) throw new UserError(`Akkauntingiz uchun xaridlar to‘xtatilgan. Yordam: @${supportName}`, 403);
+  // The owner may still try the shop out.
+  if (config.closed && !config.adminIds.includes(account.id)) throw new UserError(config.closedText || closedNote, 503);
+};
 
 /** `requestId` becomes the order's id: a request repeated after a lost answer finds the first order instead of paying again. */
 export async function createOrder(user: TelegramWebAppUser, input: NewOrder, requestId?: string): Promise<{ order: Order; repeated: boolean }> {
@@ -156,56 +208,30 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
       if (made?.userId === user.id) return { order: made, repeated: true };
       if (made) throw new UserError('Buyurtma topilmadi', 404);
     }
-    if (account.blocked) throw new UserError(`Akkauntingiz uchun xaridlar to‘xtatilgan. Yordam: @${supportName}`, 403);
     const config = await readShop(q);
-    // The owner may still try the shop out.
-    if (config.closed && !config.adminIds.includes(user.id)) throw new UserError(config.closedText || closedNote, 503);
-    const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
-    if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
-    if (input.kind === 'premium') {
-      if (!config.premiumOn || !config[`premium${input.months}`]) throw new UserError('Telegram Premium hozir sotuvda yo‘q');
-      // Telegram gives Premium only to those who have none, so a second one for the same person could not be delivered.
-      await q('select pg_advisory_xact_lock(746108)');
-      if ((await q(`select 1 from starnex.orders where kind = 'premium' and lower(recipient) = lower($1) and (status = 'paid' or (status = 'completed' and completed_at > now() - interval '15 minutes')) limit 1`, [input.recipient])).length) throw new UserError(`@${input.recipient} uchun Premium allaqachon olingan`);
-    }
-    if (input.kind === 'nft') {
-      if (config.rentOn < (config.adminIds.includes(user.id) ? 1 : 2)) throw new UserError('NFT ijara hozir sotuvda yo‘q');
-      await q('select pg_advisory_xact_lock(746109)');
-      if (input.more) await runningRental(q, user.id, input.more.order);
-      else if ((await q(`select 1 from starnex.rentals r join starnex.orders o on o.id = r.order_id where r.nft = $1 and (o.status = 'paid' or r.ends_at > now()) limit 1`, [input.nft])).length) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
-    }
-    const unitPrice = input.kind === 'nft' ? input.price : input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar;
-    if (input.kind === 'stars') {
-      if (input.quantity < config.minStars || input.quantity > config.maxStars) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
-    }
-    if (input.kind !== 'balance') {
-      // The buyer must pay the price they saw, not one that changed a moment ago.
-      if (input.unitPrice !== undefined && input.unitPrice !== unitPrice) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
-    }
-    await expireOrders(q);
+    sellsTo(config, { id: user.id, blocked: account.blocked });
     const id = requestId ?? randomUUID();
-    const quantity = input.kind === 'stars' ? input.quantity : input.kind === 'premium' ? input.months : input.kind === 'nft' ? input.days : gift?.stars ?? 0;
-    const total = input.kind === 'balance' ? input.amount : gift || input.kind === 'premium' || input.kind === 'nft' ? unitPrice : quantity * unitPrice;
-    const method = input.kind === 'balance' ? 'card' : input.method;
-    let paymentAmount = total;
-    if (method === 'balance') {
-      if (account.balance < total) throw new UserError('Balansingizda mablag‘ yetarli emas');
-    } else {
-      const [open] = await q<{ count: number }>(`select count(*)::int as count from starnex.orders where user_id = $1 and status = 'awaiting_payment'`, [user.id]);
-      if (open.count >= MAX_OPEN_ORDERS) throw new UserError(`Sizda ${MAX_OPEN_ORDERS} ta to‘lanmagan buyurtma bor. Avval ularni to‘lang yoki bekor qiling.`);
-      // Every order keeps its amount reserved for hours, and a sum has only 99 of them: one person must not take them all.
-      const [idle] = await q<{ count: number }>(`select count(*)::int as count from starnex.orders where user_id = $1 and method = 'card' and paid_at is null and created_at > now() - interval '2 hours'`, [user.id]);
-      if (idle.count >= MAX_UNPAID) throw new UserError(`Ko‘p to‘lov ochib, to‘lamadingiz. Birozdan keyin urinib ko‘ring yoki @${supportName} ga yozing.`, 429);
-      paymentAmount = await reserveAmount(q, total);
+    if (input.kind !== 'balance') {
+      const item = await offer(q, user.id, input, config);
+      await expireOrders(q);
+      return { order: await buyFromBalance(q, { id: user.id, balance: account.balance }, input, item, config, id), repeated: false };
     }
-    const [order] = await q<Order>(`insert into starnex.orders as o
-      (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label, cost_guess)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, case when $4 = 'balance' then now() end, now() + make_interval(mins => $12), $13, $14, $15) returning ${columns}`,
-    [id, user.id, input.kind, method, input.kind === 'balance' ? '' : input.recipient, quantity, input.kind === 'balance' ? 1 : unitPrice, total, paymentAmount,
-      input.kind === 'balance' ? 0 : config.cashbackPercent, method === 'balance' ? 'paid' : 'awaiting_payment', config.paymentMinutes, input.kind === 'nft' ? input.nft : gift?.id ?? null, input.kind === 'nft' ? rentLabel(input.name, input.days, Boolean(input.more)) : gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null, input.kind === 'premium' ? input.cost : null]);
-    if (input.kind === 'nft') await q('insert into starnex.rentals(order_id, nft, per_day, extended_from, ends_before) values ($1,$2,$3,$4,to_timestamp($5))', [id, input.nft, input.perDay, input.more?.order ?? null, input.more?.endsAt ?? null]);
-    if (method === 'balance') await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -total });
-    return { order: await queueDelivery(q, order), repeated: false };
+    const next = input.buy ? { ...input.buy, ...await offer(q, user.id, input.buy, config) } : null;
+    if (next && account.balance + input.amount < next.total) throw new UserError('Bu summa xaridga yetmaydi. Ko‘proq summa yozing.', 400);
+    await expireOrders(q);
+    const buy = next && input.buy && { ...input.buy, unitPrice: next.unitPrice, label: itemLabel({ kind: input.buy.kind, gift: next.gift, giftLabel: next.label, quantity: next.quantity }) };
+    // The same purchase asked for again gets the payment that is already open: two of them could both be paid.
+    const [same] = buy ? await q<Order>(`select ${columns} from starnex.orders o where o.user_id = $1 and o.status = 'awaiting_payment' and o.claimed_at is null and o.total = $2 and o.then_buy - 'cost' = $3::jsonb - 'cost' and o.expires_at > now() + interval '5 minutes' order by o.created_at desc limit 1`, [user.id, input.amount, JSON.stringify(buy)]) : [];
+    if (same) return { order: same, repeated: true };
+    const [open] = await q<{ count: number }>(`select count(*)::int as count from starnex.orders where user_id = $1 and status = 'awaiting_payment'`, [user.id]);
+    if (open.count >= MAX_OPEN_ORDERS) throw new UserError(`Sizda ${MAX_OPEN_ORDERS} ta to‘lanmagan buyurtma bor. Avval ularni to‘lang yoki bekor qiling.`);
+    // Every order keeps its amount reserved for hours, and a sum has only 99 of them: one person must not take them all.
+    const [idle] = await q<{ count: number }>(`select count(*)::int as count from starnex.orders where user_id = $1 and method = 'card' and paid_at is null and created_at > now() - interval '2 hours'`, [user.id]);
+    if (idle.count >= MAX_UNPAID) throw new UserError(`Ko‘p to‘lov ochib, to‘lamadingiz. Birozdan keyin urinib ko‘ring yoki @${supportName} ga yozing.`, 429);
+    const [order] = await q<Order>(`insert into starnex.orders as o (id, user_id, kind, method, unit_price, total, payment_amount, status, expires_at, then_buy)
+      values ($1,$2,'balance','card',1,$3,$4,'awaiting_payment', now() + make_interval(mins => $5), $6::jsonb) returning ${columns}`,
+    [id, user.id, input.amount, await reserveAmount(q, input.amount, user.id), config.paymentMinutes, buy ? JSON.stringify(buy) : null]);
+    return { order, repeated: false };
   });
 }
 
@@ -276,9 +302,45 @@ async function markPaid(q: Query, order: Order, adminId: number | null): Promise
   const status = order.kind === 'balance' ? 'completed' : 'paid';
   const [updated] = await q<Order>(`update starnex.orders o set status = $2, paid_at = now(), completed_at = case when $2 = 'completed' then now() end, closed_by = $3
     where o.id = $1 returning ${columns}`, [order.id, status, adminId]);
-  if (order.kind === 'balance') await changeBalance(q, { key: `topup:${order.id}`, userId: order.userId, orderId: order.id, type: 'topup', amount: order.total });
-  return queueDelivery(q, updated);
+  if (order.kind !== 'balance') return queueDelivery(q, updated);
+  await changeBalance(q, { key: `topup:${order.id}`, userId: order.userId, orderId: order.id, type: 'topup', amount: order.total });
+  return order.thenBuy ? { ...updated, ...await buyNext(q, order) } : updated;
 }
+
+/** Makes the purchase the top-up was for. Whatever goes wrong here, the money stays on the balance. */
+async function buyNext(q: Query, topup: Order): Promise<Pick<Order, 'thenOrder' | 'thenNote'>> {
+  await q('savepoint next_purchase');
+  let thenOrder: string | null = null, thenNote: string | null = null;
+  try {
+    // Cancelled or paid a day late: the buyer has probably changed their mind.
+    if (topup.status === 'cancelled' || Date.now() - new Date(topup.createdAt).getTime() > 24 * 3600_000) throw new UserError('To‘lov kechikib keldi.');
+    const [{ buy }] = await q<{ buy: Following }>('select then_buy as buy from starnex.orders where id = $1', [topup.id]);
+    const [account] = await q<{ id: number; balance: number; blocked: boolean }>('select id, balance, blocked from starnex.users where id = $1 for update', [topup.userId]);
+    const config = await readShop(q);
+    sellsTo(config, account);
+    thenOrder = (await buyFromBalance(q, account, buy, await offer(q, topup.userId, buy, config, true), config, randomUUID())).id;
+  } catch (error) {
+    await q('rollback to savepoint next_purchase');
+    if (!(error instanceof UserError)) console.error('Could not go on with a purchase:', error instanceof Error ? error.message : error);
+    thenNote = error instanceof UserError ? error.message : 'Kutilmagan xato.';
+  }
+  await q('update starnex.orders set then_order = $2, then_note = $3 where id = $1', [topup.id, thenOrder, thenNote]);
+  return { thenOrder, thenNote };
+}
+export const getOrder = (id: string) => transaction(q => lockOrder(q, id));
+
+/** Top-ups that were opened and never paid, whose buyer has not been asked yet. At most one question a week for each. `next`: seconds until another one runs out. */
+export const takeUnpaid = () => transaction(async q => {
+  const { remindUnpaid } = await readShop(q);
+  if (!remindUnpaid) return { unpaid: [], next: null };
+  const open = `from starnex.orders o join starnex.users u on u.id = o.user_id where o.kind = 'balance' and o.status in ('awaiting_payment','expired') and o.claimed_at is null and o.check_at is null and o.nudged_at is null
+    and o.expires_at > now() - interval '14 hours' and not u.blocked and not u.silent
+    and not exists(select 1 from starnex.orders p where p.user_id = o.user_id and p.id <> o.id and (p.paid_at > o.created_at or p.nudged_at > now() - interval '7 days' or (p.status = 'awaiting_payment' and p.created_at > o.created_at)))`;
+  const ids = await q<{ id: string }>(`select distinct on (o.user_id) o.id ${open} and o.expires_at < now() - interval '1 minute' order by o.user_id, o.created_at desc`);
+  const unpaid = ids.length ? await q<Order>(`update starnex.orders o set nudged_at = now() where o.id = any($1::uuid[]) and o.nudged_at is null returning ${columns}`, [ids.map(({ id }) => id)]) : [];
+  const [{ next }] = await q<{ next: number | null }>(`select ceil(extract(epoch from min(o.expires_at) - now()) + 61)::int as next ${open}`);
+  return { unpaid, next };
+});
 
 const receiptKey = (amount: number, paidAt: Date) => `humo:${Math.floor(paidAt.getTime() / 1000)}:${amount}`;
 const orderOfReceipt = async (q: Query, amount: number, paidAt: Date) => (await q<Order>(`select ${columns} from starnex.orders o
@@ -322,10 +384,12 @@ export async function confirmManually(id: string, adminId: number, evenRejected 
 }
 
 export type Finished = { order: Order; cashback: number; referral: { userId: number; amount: number } | null };
-/** Thanks the one who invited this customer, once for each customer. */
+/** Thanks the one who invited this customer, once for each customer, when they have bought enough to earn it: else made-up friends would cost more than they bring. */
 async function rewardInviter(q: Query, userId: number) {
-  const { referralBonus } = await readShop(q);
+  const { referralBonus, referralMin } = await readShop(q);
   if (!referralBonus) return null;
+  const [{ spent }] = await q<{ spent: number }>(`select coalesce(sum(total), 0)::bigint as spent from starnex.orders where user_id = $1 and kind <> 'balance' and status = 'completed'`, [userId]);
+  if (spent < referralMin) return null;
   const [inviter] = await q<{ id: number }>('select i.id from starnex.users u join starnex.users i on i.id = u.invited_by where u.id = $1 and not i.blocked and not u.blocked', [userId]);
   const paid = inviter && await changeBalance(q, { key: `referral:${userId}`, userId: inviter.id, orderId: null, type: 'referral', amount: referralBonus });
   return paid ? { userId: inviter.id, amount: referralBonus } : null;
@@ -359,14 +423,14 @@ export async function refundOrder(id: string, adminId: number) {
 }
 
 export type Delivery = {
-  orderId: string; state: DeliveryState; attempts: number; userId: number; kind: 'stars' | 'gift' | 'premium' | 'nft'; gift: string; recipient: string; quantity: number;
+  orderId: string; state: DeliveryState; attempts: number; userId: number; kind: 'stars' | 'gift' | 'premium' | 'nft'; gift: string; note: string | null; recipient: string; quantity: number;
   /** Of a gift: what is being paid now, and how many Stars were bought for it. */
   stage: 'topup' | 'gift' | null; bought: number | null; formId: string; sentAt: number;
   /** What the shop keeps from the order after cashback. */
   income: number;
   boc: string; bodyHash: string; seqno: number; validUntil: number; payTo: string; payNano: number; confirm: unknown; landedAt: number;
 };
-const deliveryColumns = `d.order_id as "orderId", d.state, d.attempts, o.user_id as "userId", o.kind, o.gift, o.recipient, o.quantity,
+const deliveryColumns = `d.order_id as "orderId", d.state, d.attempts, o.user_id as "userId", o.kind, o.gift, o.note, o.recipient, o.quantity,
   d.stage, d.bought, d.form_id as "formId", extract(epoch from d.sent_at)::bigint as "sentAt",
   (o.payment_amount - o.total * o.cashback_percent / 100)::bigint as income, d.boc, d.body_hash as "bodyHash", d.seqno, d.valid_until as "validUntil",
   d.pay_to as "payTo", d.pay_nano as "payNano", d.confirm, extract(epoch from d.landed_at)::bigint as "landedAt"`;
@@ -592,7 +656,7 @@ export const giftsOnSale = () => transaction(q => q<ListedGift>('select id, emoj
 /** Saves what Telegram sells now and tells what changed. The first list ever is no news. */
 export const saveGiftList = (gifts: ListedGift[]) => transaction(async q => {
   await q('select pg_advisory_xact_lock(746106)');
-  const before = await q<ListedGift & { on: boolean }>('select id, emoji, stars, on_sale as "on" from starnex.gifts');
+  const before = await q<ListedGift & { on: boolean; rested: boolean }>(`select id, emoji, stars, on_sale as "on", updated_at < now() - interval '3 days' as rested from starnex.gifts`);
   const was = new Map(before.map(gift => [gift.id, gift])), now = new Set(gifts.map(gift => gift.id));
   const removed = before.filter(gift => gift.on && !now.has(gift.id));
   for (const { id } of removed) await q('update starnex.gifts set on_sale = false, updated_at = now() where id = $1', [id]);
@@ -601,9 +665,22 @@ export const saveGiftList = (gifts: ListedGift[]) => transaction(async q => {
     if (!old?.on || old.stars !== stars || old.emoji !== emoji) await q(`insert into starnex.gifts(id, emoji, stars) values ($1,$2,$3)
       on conflict (id) do update set emoji = excluded.emoji, stars = excluded.stars, on_sale = true, updated_at = now()`, [id, emoji, stars]);
   }
-  return { first: !before.length, added: gifts.filter(gift => !was.get(gift.id)?.on), removed };
+  const added = gifts.filter(gift => !was.get(gift.id)?.on);
+  // One that was missing for an hour is no news to customers.
+  return { first: !before.length, added, fresh: added.filter(gift => was.get(gift.id)?.rested ?? true), removed };
 });
+/** Marks gifts as announced and returns those that may be: each once a month, and without `asked` customers hear of new gifts at most twice a day. */
+export const claimGiftNews = (ids: string[], asked: boolean) => transaction(async q => {
+  await q('select pg_advisory_xact_lock(746106)');
+  if (!asked && (await q(`select 1 from starnex.gifts where announced_at > now() - interval '12 hours' limit 1`)).length) return [];
+  return q<ListedGift>(`update starnex.gifts set announced_at = now() where id = any($1::text[]) and on_sale and (announced_at is null or announced_at < now() - ($2::int * interval '1 hour')) returning id, emoji, stars`, [ids, asked ? 1 : 720]);
+});
+export const returnGiftNews = (ids: string[]) => transaction(async q => { await q('update starnex.gifts set announced_at = null where id = any($1::text[])', [ids]); });
 
+/** Remembers whether something is sold too close to its cost. True when that has just changed. */
+export const noteLowProfit = (low: boolean) => transaction(async q => (await q(low
+  ? `insert into starnex.settings(name, value, updated_by) values ('profitLow', 1, 0) on conflict (name) do update set value = 1, updated_at = now() where settings.value = 0 returning name`
+  : `update starnex.settings set value = 0, updated_at = now() where name = 'profitLow' and value = 1 returning name`)).length > 0);
 /** Remembers whether Fragment is reachable with the shop's login. True when that has just changed. */
 export async function noteFragmentLogin(lost: boolean) {
   return transaction(async q => (await q(lost
@@ -721,6 +798,8 @@ export async function getAdminOverview(search: string, status: string) {
     const starsToday = await starsSentToday(q);
     const problems = await q<{ id: string; error: string }>(`select d.order_id as id, d.error from ${deliveryJoin} where o.status = 'paid' and d.state in ('failed','review') and d.error <> 'off'`);
     const [notice] = await q<{ receivedAt: Date; result: NoticeResult }>('select received_at as "receivedAt", result from starnex.last_notice');
-    return { stats, orders, notice: notice ?? null, starsToday, problems };
+    const [todo] = await q<{ checks: number; lowProfit: boolean }>(`select (select count(*) from starnex.orders where claimed_at is not null and status in ('awaiting_payment','expired') and created_at > now() - interval '3 days')::int as checks,
+      exists(select 1 from starnex.settings where name = 'profitLow' and value = 1) as "lowProfit"`);
+    return { stats, orders, notice: notice ?? null, starsToday, problems, todo };
   });
 }

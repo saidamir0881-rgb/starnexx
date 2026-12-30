@@ -39,7 +39,11 @@ export function useParties(orders: Order[] | undefined, credits: Credit[] | unde
     const key = `starnex-seen-${userId}`;
     if (!seen.current) { try { seen.current = JSON.parse(localStorage.getItem(key) || '{}'); } catch { /* storage may be blocked */ } }
     const before = seen.current ?? {};
-    const news = orders.flatMap(order => partyFor(order, before[order.id]) ?? []).filter(news => !shown.current.has(news.id)).reverse();
+    const news = orders.flatMap(order => {
+      // A top-up whose purchase has already gone out: the purchase is the news, not the money.
+      const next = order.thenOrder && before[order.id] && before[order.id] !== order.status ? orders.find(other => other.id === order.thenOrder) : undefined;
+      return next ? partyFor(next, before[next.id] ?? 'awaiting_payment') ?? [] : order.thenOrder ? [] : partyFor(order, before[order.id]) ?? [];
+    }).filter(news => !shown.current.has(news.id)).reverse();
     news.forEach(item => shown.current.add(item.id));
     seen.current = Object.fromEntries(orders.map(order => [order.id, stageOf(order)]));
     try { localStorage.setItem(key, JSON.stringify(seen.current)); } catch { /* storage may be blocked */ }

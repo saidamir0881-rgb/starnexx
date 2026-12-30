@@ -16,7 +16,14 @@ export type Order = {
   id: string; userId: number; kind: 'stars' | 'gift' | 'premium' | 'nft' | 'balance'; gift: string | null; giftLabel: string | null; method: 'card' | 'balance'; recipient: string; quantity: number;
   total: number; paymentAmount: number; status: OrderStatus; createdAt: string; expiresAt: string; claimedAt: string | null; checkAt: string | null; rejectedAt: string | null;
   paidAt: string | null; delivery: DeliveryState | null; outOfStock: boolean; rentEndsAt: string | null; /** Bought more days for a running rental. */ extension: boolean; /** The rental still runs and this order says when it ends. */ extendable: boolean;
+  /** The buyer's words that go with a gift. */ note: string | null;
+  /** Of a top-up: what is bought by itself once the money is in, the order that came of it, or why there is none. */
+  thenBuy: { label: string; recipient: string } | null; thenOrder: string | null; thenNote: string | null;
 };
+/** The least and the most that can be put on the balance at once, in so'm. */
+export const leastTopup = 5_000, mostTopup = 10_000_000;
+/** What to transfer when this much is missing: exactly that, so nobody pays more than they need. Only below the least does a rest stay on the balance. */
+export const topupFor = (short: number) => Math.min(mostTopup, Math.max(leastTopup, short));
 /** A paid order that the shop is not delivering by itself: the admin sends it. */
 export const isByHand = (order: Order) => order.status === 'paid' && !['queued', 'preparing', 'sending', 'landed', 'done'].includes(order.delivery ?? '');
 export const minutesSincePaid = (order: Order) => (Date.now() - Date.parse(order.paidAt ?? order.createdAt)) / 60_000;

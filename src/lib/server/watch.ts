@@ -8,9 +8,12 @@ import { DeliveryError } from './delivery-error';
 import { checkLogin } from './fragment';
 import { missingGiftSettings } from './gift-account';
 import { dayOf, getStats, shiftDay } from './stats';
-import { countWaiting, getShopConfig, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, usernameOf } from './store';
-import { notifyAdmins, remindRental, telegramCall } from './telegram';
-import { walletState } from './ton';
+import { countWaiting, getShopConfig, noteLowProfit, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, takeUnpaid, usernameOf } from './store';
+import { askUnpaid, notifyAdmins, remindRental, telegramCall } from './telegram';
+import { giftSizes } from '@/app/gifts';
+import { premiumMonths } from '@/app/premium';
+import { premiumCosts } from './recipient';
+import { tonPrice, walletState } from './ton';
 
 /** Keeps an eye on the shop for its owner: orders that wait too long, the morning report and the state of every part. */
 const minute = 60_000, som = (amount: number) => `${Math.round(amount).toLocaleString('ru-RU')} so‘m`;
@@ -49,12 +52,52 @@ export function watchRentals(after = 1000) {
   rentalTimer.unref();
 }
 
+let unpaidTimer: NodeJS.Timeout | undefined;
+const tashkentHour = () => new Date(Date.now() + 5 * 60 * minute).getUTCHours();
+/** Asks whoever opened a top-up and did not pay whether they need help. Not at night: then it waits for the morning. */
+export function watchUnpaid(after = minute) {
+  clearTimeout(unpaidTimer);
+  unpaidTimer = setTimeout(async () => {
+    try {
+      const hour = tashkentHour();
+      if ((hour < 8 || hour >= 23) && !process.env.UNPAID_ALWAYS) return watchUnpaid(((32 - hour) % 24) * 60 * minute);
+      const { unpaid, next } = await takeUnpaid();
+      for (const order of unpaid) await askUnpaid(order);
+      if (next !== null) watchUnpaid(Math.min(12 * 60 * minute, Math.max(1000, next * 1000 + 500)));
+    } catch (error) { console.error('Could not check the unpaid top-ups:', message(error)); watchUnpaid(5 * minute); }
+  }, after);
+  unpaidTimer.unref();
+}
+
+/** Looks what Stars cost now and tells the admin once when something is sold for less than 3% above that, and once when it is well again. */
+async function checkProfit() {
+  const config = await getShopConfig();
+  if (!config.profitAlert || !config.autoDelivery || missingDeliverySettings().length || isDelivering()) return;
+  const username = await usernameOf(config.adminIds[0]);
+  if (!username) return;
+  const test = await testDelivery(username), star = test.cost / test.quantity, keeps = 1 - config.cashbackPercent / 100;
+  const premium = config.premiumOn ? await Promise.all([premiumCosts(), tonPrice(config.tonRate)]).then(([ton, rate]) => premiumMonths.map(months => ({ name: `👑 Premium ${months} oy`, price: config[`premium${months}`], cost: ton[months] * rate }))).catch(() => []) : [];
+  const goods = [{ name: '⭐ 1 Star', price: config.pricePerStar, cost: star }, ...(config.giftsOn ? giftSizes.map(size => ({ name: `🎁 ${size} ⭐ sovg‘a`, price: config[`gift${size}`], cost: size * star })) : []), ...premium].filter(item => item.price > 0);
+  const low = goods.filter(({ price, cost }) => price * keeps - cost < price * 0.03);
+  // Between 3 and 4% nothing changes, so that a trembling rate does not write every few hours.
+  if (!low.length && goods.some(({ price, cost }) => price * keeps - cost < price * 0.04)) return;
+  if (!await noteLowProfit(low.length > 0)) return;
+  // What leaves 5%, rounded up: single so'm for a Star, hundreds for the rest.
+  const better = ({ price, cost }: { price: number; cost: number }) => { const step = price < 1000 ? 1 : 100; return Math.ceil(cost / (keeps - 0.05) / step) * step; };
+  await notifyAdmins(low.length ? `🔺 Foyda juda kamaydi: TON kursi yoki Stars narxi o‘zgardi\n\n${low.map(item => `${item.name}: tannarxi ${som(item.cost)}, narxingiz ${som(item.price)}\n   Tavsiya: ${som(better(item))}`).join('\n')}\n\nNarxni o‘zgartirish: Admin panel → Sozlamalar. Zararga buyurtma ketmaydi: bunday buyurtmalar to‘xtab, sizni kutadi.`
+    : '✅ Foyda yana joyida. Narxni o‘zgartirish shart emas.');
+}
+export function watchProfit() {
+  const every = Number(process.env.PROFIT_WATCH_MS) || 3 * 60 * minute;
+  setInterval(() => void checkProfit().catch(error => console.error('Could not check the profit:', message(error))), every).unref();
+}
+
 const change = (now: number, before: number) => before ? ` (${now >= before ? '+' : '−'}${Math.abs(Math.round((now - before) / before * 100))}%)` : '';
 
 let told = '', retryAt = 0;
 /** At 09:00, or as soon as the server wakes after that: yesterday in numbers and what needs a hand today. */
 export async function morning() {
-  const today = dayOf(Date.now()), hour = new Date(Date.now() + 5 * 60 * minute).getUTCHours();
+  const today = dayOf(Date.now()), hour = tashkentHour();
   if (told === today || Date.now() < retryAt || hour < Number(process.env.MORNING_HOUR ?? 9)) return;
   const config = await getShopConfig(), number = Date.parse(today) / (24 * 60 * minute);
   if (!config.morningReport || !config.adminIds.length || !await takeMorning(number)) { told = today; return; }

@@ -10,9 +10,11 @@ export async function register() {
     runDeliveries();
     watchFragment();
     (await import('./lib/server/report')).watchReports();
-    const { watchWaiting, watchRentals } = await import('./lib/server/watch');
+    const { watchWaiting, watchRentals, watchUnpaid, watchProfit } = await import('./lib/server/watch');
     watchWaiting(0);
     watchRentals(0);
+    watchUnpaid(0);
+    watchProfit();
     (await import('./lib/server/gift-list')).watchGifts();
     const [{ warmRents }, { getShopConfig }] = await Promise.all([import('./lib/server/rent'), import('./lib/server/store')]);
     void getShopConfig().then(warmRents).catch(error => console.error('Could not read the rentals:', error instanceof Error ? error.message : error));

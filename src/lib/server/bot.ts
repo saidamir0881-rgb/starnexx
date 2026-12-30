@@ -1,8 +1,10 @@
 import { orderLabel } from '@/app/gifts';
-import { statusLabel } from '@/app/client';
+import { leastTopup, statusLabel } from '@/app/client';
 import { closedNote, supportName, supportUrl } from '@/app/support';
 import { getChannel, picture, setChannelPhoto } from './channel';
 import { getConfig, weeklyPrizes } from './config';
+import { shopGifts } from './gift-list';
+import { missingRentSettings } from './rent';
 import { getAccount, getBotProfile, getShopConfig, saveBotProfile } from './store';
 import { telegramCall, telegramUpload } from './telegram';
 
@@ -24,14 +26,18 @@ const back = (screen: Screen) => ({ inline_keyboard: [[screen === 'support' ? wr
 async function welcome(user: User) {
   const config = await getShopConfig(), prizes = config.rankingOn ? weeklyPrizes(config) : [];
   const { pricePerStar, minStars, cashbackPercent } = config;
+  const gifts = config.giftsOn ? await shopGifts(config) : [], cheapest = Math.min(...gifts.map(gift => gift.price));
   return [
     `Salom, ${(user.first_name || 'do‘stim').slice(0, 64)}! 👋`, '',
-    'STARNEX — Telegram Stars do‘koni.', '',
+    'STARNEX: Telegram Stars va sovg‘alar do‘koni.', '',
     ...(config.closed ? [`⛔ ${config.closedText || closedNote}`, ''] : []),
-    `⭐ 1 Star — ${som(pricePerStar)}, eng kami ${minStars} ta`,
-    '💳 Balansni istalgan kartadan to‘ldirasiz',
+    `⭐ Stars: 1 tasi ${som(pricePerStar)}, eng kami ${minStars} ta`,
+    ...(gifts.length ? [`🎁 Sovg‘alar: ${som(cheapest)}dan`] : []),
+    ...(config.rentOn === 2 && !missingRentSettings().length ? ['🖼 NFT ijara: noyob sovg‘a profilingizda turadi'] : []),
+    ...(config.premiumOn ? ['👑 Telegram Premium: so‘mda'] : config.premiumAsk ? [`👑 Telegram Premium: hozircha admin orqali, @${supportName}`] : []), '',
+    `💳 Istalgan kartadan, ${som(leastTopup)}dan boshlab`,
     '👥 O‘zingizga yoki do‘stingizga, faqat username kerak',
-    ...(cashbackPercent ? [`🎁 Har xariddan ${cashbackPercent}% keshbek`] : []),
+    ...(cashbackPercent ? [`💰 Har xariddan ${cashbackPercent}% keshbek`] : []),
     ...(prizes.some(Boolean) ? [`🏆 Haftalik reyting: ${prizes.map((prize, i) => prize && `${['🥇', '🥈', '🥉'][i]} ${som(prize)}`).filter(Boolean).join(', ')}`] : []),
     '', 'Boshlash uchun do‘konni oching 👇',
   ].join('\n');
@@ -39,10 +45,12 @@ async function welcome(user: User) {
 
 async function text(screen: Exclude<Screen, 'start'>, user: User) {
   if (screen === 'help') return [
-    '❓ Stars qanday olinadi', '',
-    '1️⃣ “Do‘konni ochish” tugmasini bosing', '2️⃣ Balansni to‘ldiring: ko‘rsatilgan summani aynan o‘tkazing',
-    '3️⃣ Pul avtomatik tushmasa, “To‘ladim”ni bosib, chekni shu botga yuboring', '4️⃣ Miqdorni tanlab, kimga yuborilishini yozing va balansdan to‘lang', '',
-    'Stars yuborilgach, shu yerga xabar keladi.', '',
+    '❓ Qanday olinadi', '',
+    '1️⃣ “Do‘konni ochish”ni bosing va Stars yoki sovg‘ani tanlang', '2️⃣ Kimga yuborilishini yozing: @username',
+    '3️⃣ Ko‘rsatilgan summani kartaga aynan o‘tkazing. Yaxlitlamang: to‘lov shu son orqali taniladi',
+    '4️⃣ Tamom! Pul tushishi bilan xaridingiz o‘zi yo‘lga chiqadi, yetgach shu yerga yozamiz', '',
+    'Pul 5 daqiqada tushmasa: “To‘ladim”ni bosib, chekni shu botga yuboring.', '',
+    '🖼 NFT ijara uchun avval balansni to‘ldirasiz, keyin NFT’ni tanlaysiz.', '',
     '🔒 Parol, SMS kod yoki karta kodini hech qachon so‘ramaymiz.', `Savol bo‘lsa: @${supportName}`,
   ].join('\n');
   if (screen === 'support') return [
@@ -52,8 +60,8 @@ async function text(screen: Exclude<Screen, 'start'>, user: User) {
     '🔒 Parol, SMS kod yoki kartaning to‘liq raqamini hech kimga yubormang, bizga ham.',
   ].join('\n');
   const { balance, orders } = await getAccount(user);
-  if (screen === 'balance') return `💰 Balansingiz: ${som(balance)}\n\nBalansni do‘kon ichida to‘ldirib, Stars’ni undan bir bosishda olasiz.`;
-  if (!orders.length) return '📦 Sizda hali buyurtma yo‘q.\n\nBirinchi Stars’ingizni do‘kondan oling.';
+  if (screen === 'balance') return `💰 Balansingiz: ${som(balance)}\n\nBu pulga do‘kondan Stars, sovg‘a yoki NFT ijara olasiz.`;
+  if (!orders.length) return '📦 Sizda hali buyurtma yo‘q.\n\nBirinchi xaridingizni do‘kondan qiling.';
   const icons = { awaiting_payment: '⏳', paid: '🚀', completed: '✅', expired: '⌛', cancelled: '✖️', refunded: '↩️' };
   return ['📦 Oxirgi buyurtmalaringiz', '', ...orders.slice(0, 5).map(order =>
     `${icons[order.status]} ${orderLabel(order)} · ${som(order.total)}\n     ${statusLabel(order)}`)].join('\n');
@@ -74,7 +82,7 @@ export async function show(screen: Screen, chatId: number, user: User) {
 }
 
 /** Raise this to publish a changed profile. Between versions the owner's own edits in BotFather are left alone. */
-const PROFILE = 8, TEXTS = 7, AVATAR = 8;
+const PROFILE = 9, TEXTS = 9, AVATAR = 8;
 export async function setUpBot() {
   // The address may change with a setting, so the button is set on every start.
   await telegramCall('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Do‘kon', web_app: { url: getConfig().openUrl } } });
@@ -99,7 +107,7 @@ async function publishTexts() {
     { command: 'orders', description: '📦 Buyurtmalarim' }, { command: 'help', description: '❓ Qanday olinadi' },
     { command: 'support', description: '💬 Yordam xizmati' },
   ] });
-  await telegramCall('setMyDescription', { description: `⭐ STARNEX — Telegram Stars do‘koni\n\n💳 To‘lov so‘mda, istalgan kartadan\n👥 O‘zingizga yoki do‘stingizga: faqat username kerak\n🎁 Xaridlardan keshbek va haftalik bonuslar\n🔒 Parol va SMS kod so‘ralmaydi${channel ? `\n📢 Kanalimiz: ${channel}` : ''}\n\nBoshlash uchun pastdagi tugmani bosing 👇` });
+  await telegramCall('setMyDescription', { description: `⭐ STARNEX: Telegram Stars va sovg‘alar do‘koni\n\n⭐ Stars, 🎁 sovg‘alar, 🖼 NFT ijara\n💳 To‘lov so‘mda, istalgan kartadan\n👥 O‘zingizga yoki do‘stingizga: faqat username kerak\n⚡ Pul tushishi bilan o‘zi yetib boradi\n🔒 Parol va SMS kod so‘ralmaydi${channel ? `\n📢 Kanalimiz: ${channel}` : ''}\n\nBoshlash uchun pastdagi tugmani bosing 👇` });
   // Telegram allows 120 characters here.
-  await telegramCall('setMyShortDescription', { short_description: ['⭐ Telegram Stars va sovg‘alar', '💳 Istalgan kartadan so‘mda', channel ? `📢 Kanal: ${channel}` : '🎁 Keshbek va bonuslar', `💬 Yordam: @${supportName}`].join('\n') });
+  await telegramCall('setMyShortDescription', { short_description: ['⭐ Telegram Stars va sovg‘alar', '💳 Istalgan kartadan so‘mda', channel ? `📢 Kanal: ${channel}` : '⚡ Tez va avtomatik', `💬 Yordam: @${supportName}`].join('\n') });
 }

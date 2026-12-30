@@ -23,8 +23,16 @@ export const settingLimits = {
   morningReport: [0, 1], alertMinutes: [0, 1440],
   /** The shop takes no orders, and a copy of the data goes to the admin every Monday. */
   closed: [0, 1], weeklyBackup: [0, 1],
-  /** So'm for whoever invited a customer, once that customer's first purchase is delivered (0: off). */
+  /** So'm for whoever invited a customer, once that customer has bought enough (0: off). */
   referralBonus: [0, 100_000],
+  /** So'm the invited customer has to spend before that. */
+  referralMin: [0, 10_000_000],
+  /** Ask once whoever opened a top-up and did not pay; tell the admin when something is sold too close to its cost. */
+  remindUnpaid: [0, 1], profitAlert: [0, 1],
+  /** Tell all customers and the channel, with a picture, when Telegram brings out a new gift that the shop sells. */
+  giftNews: [0, 1],
+  /** While Premium has no price, the shop shows it with a button that writes to the admin. */
+  premiumAsk: [0, 1],
   /** Gifts are given automatically from the shop's Telegram account. */
   autoGift: [0, 1],
   /** Gifts: on sale or not, and the price in so'm of a gift that costs 15, 25, 50 or 100 Stars. */
@@ -73,7 +81,12 @@ export function getConfig() {
     /** What customers read while the shop is closed. */
     closedText: '',
     weeklyBackup: 1,
-    referralBonus: 0,
+    referralBonus: 1_000,
+    referralMin: 50_000,
+    remindUnpaid: 1,
+    profitAlert: 1,
+    giftNews: 1,
+    premiumAsk: 1,
     alertMinutes: 10,
     autoGift: 0,
     giftsOn: 0,

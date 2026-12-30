@@ -22,7 +22,7 @@ async function check() {
   // An unchanged list leaves the database asleep.
   const list = JSON.stringify(ordinary);
   if (list === saved) { checkedAt = Date.now(); return; }
-  const { first, added, removed } = await saveGiftList(ordinary);
+  const { first, added, fresh, removed } = await saveGiftList(ordinary);
   saved = list;
   checkedAt = Date.now();
   if (first || !(added.length + removed.length)) return;
@@ -33,6 +33,8 @@ async function check() {
     ...removed.map(gift => `❌ Telegram sotuvdan oldi: ${line(gift)}\nDo‘kondan ham olindi. To‘langan, lekin yuborilmagan buyurtma qolgan bo‘lsa, pulini balansga qaytaring.`),
     ...(config.giftsOn ? [] : ['Sovg‘alar bo‘limi hozir o‘chiq.']),
   ].join('\n\n'));
+  const news = fresh.filter(gift => isSize(gift.stars)).map(({ id }) => id);
+  if (news.length && config.giftsOn && config.giftNews && !config.closed) void import('./gift-news').then(({ announceNewGifts }) => announceNewGifts(news)).catch(failed('Could not announce a new gift'));
 }
 
 /** Makes sure the list is not older than this. When Telegram does not answer, the last list stays in force. */

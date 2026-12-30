@@ -8,6 +8,7 @@ import { DeliveryError } from '@/lib/server/delivery-error';
 import { missingDeliverySettings, runDeliveries, testDelivery, testGiftAccount } from '@/lib/server/delivery';
 import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
+import { announceNewGifts } from '@/lib/server/gift-news';
 import { missingRentSettings, testRent } from '@/lib/server/rent';
 import { audit } from '@/lib/server/stats';
 import { readJson } from '@/lib/server/guard';
@@ -59,6 +60,7 @@ export function POST(request: Request) {
       z.object({ action: z.literal('test_gift') }),
       z.object({ action: z.literal('premium_costs') }),
       z.object({ action: z.literal('test_rent') }),
+      z.object({ action: z.literal('gift_news'), gift: z.string().max(30) }),
       z.object({ action: z.literal('adjust'), userId: z.number().int().positive(), amount: z.number().int().min(-10_000_000).max(10_000_000).refine(n => n !== 0), note: z.string().trim().max(200), requestId: z.string().uuid() }),
       z.object({ action: z.literal('card'), card: z.string().trim().max(23), name: z.string().trim().max(60) }),
       z.object({ action: z.literal('close'), closed: z.boolean(), text: z.string().trim().max(300) }),
@@ -81,6 +83,9 @@ export function POST(request: Request) {
     } else if (command.action === 'test_rent') {
       if (missingRentSettings().length) throw new UserError(`Avval Render’ga kiriting: ${missingRentSettings().join(', ')}`, 400);
       return { ok: true, test: await testRent(await getShopConfig()) };
+    } else if (command.action === 'gift_news') {
+      await announceNewGifts([command.gift], true);
+      void audit(admin.id, 'broadcast', `Sovg‘a e’loni: ${command.gift}`);
     } else if (command.action === 'premium_costs') {
       const { tonRate } = await getShopConfig();
       const [ton, rate] = await Promise.all([premiumCosts(), tonPrice(tonRate)]).catch(() => { throw new UserError('Fragment’dan narxni olib bo‘lmadi. Birozdan keyin urinib ko‘ring.', 503); });

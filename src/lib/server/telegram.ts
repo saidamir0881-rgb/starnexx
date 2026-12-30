@@ -1,5 +1,5 @@
 import { itemLabel, orderLabel } from '@/app/gifts';
-import { supportName } from '@/app/support';
+import { supportName, supportUrl } from '@/app/support';
 import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
 import { getConfig, type AppConfig } from './config';
@@ -8,7 +8,7 @@ import { noteStart } from './growth';
 import { addWords, mayAsk, rate, showReview } from './reviews';
 import { audit } from './stats';
 import { watchWaiting } from './watch';
-import { attachCheck, completeOrder, confirmByReceipt, confirmManually, extendingWorks, findByReceipt, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
+import { attachCheck, completeOrder, confirmByReceipt, confirmManually, extendingWorks, findByReceipt, getOrder, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
 type TelegramFile = { file_id: string; file_unique_id: string; mime_type?: string };
@@ -86,7 +86,7 @@ export async function announcePaidOrder(order: Order) {
   watchWaiting();
   // The queue delivers it and speaks up only when it cannot.
   if (order.delivery === 'queued') return void import('./delivery').then(({ runDeliveries }) => runDeliveries());
-  if (order.kind === 'gift') return void await notifyAdmins(`🎁 Sovg‘a yuborish kerak\n${promise}\n\nKimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\n1. Profilni oching va “Sovg‘a yuborish”ni (Send a Gift) bosing.\n2. ${itemLabel(order)}ni tanlab, “Ismimni yashirish”ni (Hide My Name) yoqing.\n3. Yuborgandan keyingina “Yetkazildi”ni bosing.`,
+  if (order.kind === 'gift') return void await notifyAdmins(`🎁 Sovg‘a yuborish kerak\n${promise}\n\nKimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)${noteLine(order)}\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\n1. Profilni oching va “Sovg‘a yuborish”ni (Send a Gift) bosing.\n2. ${itemLabel(order)}ni tanlab, “Ismimni yashirish”ni (Hide My Name) yoqing${order.note ? ', tabrikni ham yozing' : ''}.\n3. Yuborgandan keyingina “Yetkazildi”ni bosing.`,
     [openProfile(order), delivered(order)]);
   if (order.kind === 'premium') return void await notifyAdmins(`👑 Telegram Premium yuborish kerak\n${promise}\n\n${premiumLines(order)}\nTo‘langan: ${som(order.paymentAmount)}\n\nFragment’da username va muddatni tanlab to‘lang, keyingina “Yetkazildi”ni bosing.\nFragment “already subscribed” desa, bu odamda Premium bor: admin panelda “Balansga qaytarish”ni bosing.`, premiumButtons(order));
   await notifyAdmins(`⭐ Yetkazish kerak\n${promise}\n\nKimga: @${order.recipient}\nMiqdor: ${order.quantity} Stars\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\nStars yuborilgandan keyingina “Yetkazildi”ni bosing.`,
@@ -95,7 +95,8 @@ export async function announcePaidOrder(order: Order) {
 
 const delivered = (order: Order) => [{ text: '✅ Yetkazildi', callback_data: `done:${order.id}` }];
 const openProfile = (order: Order) => [{ text: `@${order.recipient} profilini ochish`, url: `https://t.me/${order.recipient}` }];
-const giftLines = (order: Order) => `Kimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)\nBuyurtma: ${order.id}`;
+const noteLine = (order: Order) => order.note ? `\nTabrik: ${order.note}` : '';
+const giftLines = (order: Order) => `Kimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)${noteLine(order)}\nBuyurtma: ${order.id}`;
 const premiumLines = (order: Order) => `Kimga: @${order.recipient}\nMuddati: ${order.quantity} oy\nBuyurtma: ${order.id}`;
 const premiumButtons = (order: Order) => [[{ text: 'Fragment’ni ochish', url: 'https://fragment.com/premium/gift' }], delivered(order)];
 /** What the shop tells the buyer of an order that is delivered by hand (`DeliveryTrack` in src/app/celebrate.tsx). */
@@ -149,13 +150,22 @@ export const announceFragmentLogin = (problem: string | null) => notifyAdmins(pr
   : '✅ Fragment yana ulandi. Yangi buyurtmalar avtomatik yuboriladi.');
 
 export async function announceConfirmedPayment(order: Order) {
-  if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.`);
+  if (order.thenOrder) {
+    const next = await getOrder(order.thenOrder);
+    return void await Promise.all([announcePaidOrder(next), notify(order.userId, `🎉 To‘lov tasdiqlandi!\n\n${itemLabel(next)} → @${next.recipient} yo‘lga chiqdi. Boshqa hech narsa qilish shart emas, yetib borgach shu yerga yozamiz.`)]);
+  }
+  if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.${order.thenNote ? `\n\nXarid o‘zi ketmadi: ${order.thenNote}\nPulingiz balansda, do‘konni ochib qaytadan olishingiz mumkin.` : ''}`, order.thenNote ? shopButton() : undefined);
   // The delivery does not wait for this message.
   await Promise.all([announcePaidOrder(order), notify(order.userId, `✅ To‘lov tasdiqlandi! @${order.recipient} uchun ${itemLabel(order)} tez orada yuboriladi.`)]);
 }
 
+const shopButton = () => [[{ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().openUrl } }]];
+/** One friendly question to somebody who opened a top-up and never paid. */
+export const askUnpaid = (order: Order) => notify(order.userId, `👋 Yordam kerakmi?\n\n${order.thenBuy ? `${order.thenBuy.label} olmoqchi edingiz` : `${som(order.total)} to‘ldirmoqchi edingiz`}, lekin to‘lov kelmadi.\n\n• Hali o‘tkazmagan bo‘lsangiz: do‘konni ochib, qaytadan bosing, summa yangi bo‘ladi.\n• O‘tkazgan bo‘lsangiz: chekni shu yerga yuboring, qayta to‘lamang.\n• Savol bo‘lsa: yordamga yozing.`,
+  [...shopButton(), [{ text: '💬 Yordamga yozish', url: supportUrl(order.id) }]]);
+
 const decide = (order: Order) => [{ text: '✅ Qabul qilish', callback_data: `paid:${order.id}` }, { text: '❌ Rad etish', callback_data: `reject:${order.id}` }];
-const claimLines = (order: Order, username?: string) => `Summa: ${som(order.paymentAmount)}\n${order.kind === 'balance' ? `Balansga tushadi: ${som(order.total)}` : orderLabel(order)}\nMijoz: ${username ? `@${username}, ` : ''}ID ${order.userId}`;
+const claimLines = (order: Order, username?: string) => `Summa: ${som(order.paymentAmount)}\n${order.kind === 'balance' ? `Balansga tushadi: ${som(order.total)}${order.thenBuy ? `\nKeyin o‘zi olinadi: ${order.thenBuy.label} → @${order.thenBuy.recipient}` : ''}` : orderLabel(order)}\nMijoz: ${username ? `@${username}, ` : ''}ID ${order.userId}`;
 
 /** The buyer pressed "To‘ladim": the bot asks for a picture of the transfer. */
 export async function askForCheck(order: Order) {
@@ -206,7 +216,7 @@ async function handleWords(user: TelegramUser, text: string) {
   await notifyAdmins(`💬 Yangi fikr ${'⭐'.repeat(review.stars)}\n\n${words}\n\nMijoz: ${user.username ? `@${user.username}, ` : ''}ID ${user.id}`, [[{ text: '✅ Do‘konda ko‘rsatish', callback_data: `show:${review.orderId}` }]]);
 }
 
-export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz birinchi xaridini qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), postSale(order), announceDone(order, cashback)]);
+export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz bizdan xarid qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), postSale(order), announceDone(order, cashback)]);
 export const announceRefund = (order: Order) =>
   notify(order.userId, `↩️ ${itemLabel(order)} buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
 export const announceBonus = (userId: number, place: number, amount: number) =>
@@ -250,7 +260,7 @@ async function handleBusinessMessage(message: TelegramMessage) {
   await recordNotice(receivedAt, result);
   if (!order) return;
   await announceConfirmedPayment(order);
-  if (order.kind === 'balance') await notifyAdmins(`💰 ${som(order.paymentAmount)} avtomatik tasdiqlandi. Mijoz ${order.userId} balansi to‘ldirildi.`);
+  if (order.kind === 'balance') await notifyAdmins(`💰 ${som(order.paymentAmount)} avtomatik tasdiqlandi. Mijoz ${order.userId} balansi to‘ldirildi${order.thenOrder && order.thenBuy ? ` va xaridi yo‘lga chiqdi: ${order.thenBuy.label} → @${order.thenBuy.recipient}` : ''}.`);
 }
 
 async function handleConnection(connection: NonNullable<TelegramUpdate['business_connection']>) {
