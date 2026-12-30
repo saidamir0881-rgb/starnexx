@@ -1,4 +1,5 @@
 import { premiumMonths, type PremiumPlan } from '@/app/premium';
+import { mostSale, saleOf, salePrice, type Sale } from '@/app/sale';
 
 function int(name: string, fallback: number, min: number, max: number) {
   const raw = process.env[name]?.trim();
@@ -31,6 +32,8 @@ export const settingLimits = {
   remindUnpaid: [0, 1], profitAlert: [0, 1],
   /** Tell all customers and the channel, with a picture, when Telegram brings out a new gift that the shop sells. */
   giftNews: [0, 1],
+  /** Percent off Stars, gifts and Premium, and when that ends (Unix seconds, 0: when the admin ends it). The prices themselves stay as they are. */
+  saleStars: [0, mostSale], saleGifts: [0, mostSale], salePremium: [0, mostSale], saleUntil: [0, 10_000_000_000],
   /** While Premium has no price, the shop shows it with a button that writes to the admin. */
   premiumAsk: [0, 1],
   /** Gifts are given automatically from the shop's Telegram account. */
@@ -87,6 +90,12 @@ export function getConfig() {
     profitAlert: 1,
     giftNews: 1,
     premiumAsk: 1,
+    saleStars: 0,
+    saleGifts: 0,
+    salePremium: 0,
+    saleUntil: 0,
+    /** Percent off single goods, as JSON. */
+    saleItems: '',
     alertMinutes: 10,
     autoGift: 0,
     giftsOn: 0,
@@ -114,7 +123,15 @@ export function getConfig() {
 
 export type AppConfig = ReturnType<typeof getConfig>;
 
-export const premiumPlans = (config: AppConfig): PremiumPlan[] => premiumMonths.map(months => ({ months, price: config[`premium${months}`] })).filter(plan => plan.price > 0);
+/** The sale as it is this second: it ends by itself. */
+export function currentSale(config: AppConfig): Sale {
+  const over = config.saleUntil > 0 && config.saleUntil * 1000 <= Date.now();
+  return { stars: over ? 0 : config.saleStars, gifts: over ? 0 : config.saleGifts, premium: over ? 0 : config.salePremium, until: config.saleUntil, items: over || !config.saleItems ? {} : JSON.parse(config.saleItems) as Record<string, number> };
+}
+/** What a customer pays for a Star now, when buying this many. */
+export const starPrice = (config: AppConfig, quantity = 0) => salePrice(config.pricePerStar, saleOf(currentSale(config), 'stars', quantity));
+
+export const premiumPlans = (config: AppConfig): PremiumPlan[] => premiumMonths.map(months => { const was = config[`premium${months}`], price = salePrice(was, saleOf(currentSale(config), 'premium', months)); return { months, price, ...(price < was ? { was } : {}) }; }).filter(plan => plan.price > 0);
 
 export const weeklyPrizes = (config: AppConfig) => [config.weeklyBonus, config.weeklyBonus2, config.weeklyBonus3];
 

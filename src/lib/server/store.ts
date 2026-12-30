@@ -1,10 +1,11 @@
 import { rentLabel } from '@/app/rent';
+import { saleOf, salePrice } from '@/app/sale';
 import { premiumLabel, type PremiumMonths } from '@/app/premium';
 import { giftName, giftSizes, itemLabel, type GiftSize } from '@/app/gifts';
 import { closedNote, supportName } from '@/app/support';
 import { randomUUID } from 'node:crypto';
 import { DeliveryError } from './delivery-error';
-import { getConfig, weeklyPrizes, settingLimits, type AppConfig, type SettingName } from './config';
+import { currentSale, getConfig, weeklyPrizes, settingLimits, type AppConfig, type SettingName } from './config';
 import { transaction, type Query } from './db';
 import type { TelegramWebAppUser } from './telegram-auth';
 
@@ -68,7 +69,7 @@ export async function changeBalance(q: Query, entry: { key: string; userId: numb
 /** Env settings with the admin's changes on top. */
 async function readShop(q: Query): Promise<AppConfig> {
   const rows = await q<{ name: string; value: number }>('select name, value from starnex.settings');
-  const words = await q<{ name: string; value: string }>("select name, value from starnex.texts where name in ('card','cardName','closedText')");
+  const words = await q<{ name: string; value: string }>("select name, value from starnex.texts where name in ('card','cardName','closedText','saleItems')");
   return { ...getConfig(), ...Object.fromEntries([...rows.filter(row => row.name in settingLimits), ...words].map(row => [row.name, row.value])) };
 }
 export const getShopConfig = () => transaction(readShop);
@@ -91,7 +92,7 @@ export async function saveSettings(changes: Partial<Record<SettingName, number>>
   });
 }
 
-export async function saveTexts(texts: Partial<Record<'card' | 'cardName' | 'closedText', string>>, adminId: number) {
+export async function saveTexts(texts: Partial<Record<'card' | 'cardName' | 'closedText' | 'saleItems', string>>, adminId: number) {
   return transaction(async q => {
     const before = await readShop(q);
     for (const [name, value] of Object.entries(texts)) await q(`insert into starnex.texts(name, value, updated_by) values ($1,$2,$3)
@@ -158,7 +159,7 @@ export type Following = Exclude<Purchase, { kind: 'nft' }>;
 type NewOrder = Purchase | { kind: 'balance'; amount: number; buy?: Following };
 
 /** What a purchase costs now and how it is called. Throws when it cannot be bought. `follows`: the price may have fallen since the buyer saw it. */
-async function offer(q: Query, userId: number, input: Purchase, config: AppConfig, follows = false) {
+async function offer(q: Query, userId: number, input: Purchase, config: AppConfig, follows = false, /** Percent off that was promised with an open payment. */ promised = 0) {
   const [gift] = input.kind === 'gift' ? await q<ListedGift & { stars: GiftSize }>('select id, emoji, stars from starnex.gifts where id = $1 and on_sale and stars = any($2::int[])', [input.gift, [...giftSizes]]) : [];
   if (input.kind === 'gift' && (!gift || !config.giftsOn)) throw new UserError('Bu sovg‘a hozir sotuvda yo‘q');
   if (input.kind === 'premium') {
@@ -174,12 +175,13 @@ async function offer(q: Query, userId: number, input: Purchase, config: AppConfi
     else if ((await q(`select 1 from starnex.rentals r join starnex.orders o on o.id = r.order_id where r.nft = $1 and (o.status = 'paid' or r.ends_at > now()) limit 1`, [input.nft])).length) throw new UserError('Bu NFT’ni hozirgina olib qo‘yishdi. Boshqasini tanlang.');
   }
   if (input.kind === 'stars' && (input.quantity < config.minStars || input.quantity > config.maxStars)) throw new UserError(`${config.minStars} dan ${config.maxStars} gacha Stars tanlang`, 400);
-  const unitPrice = input.kind === 'nft' ? input.price : input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar;
+  const list = input.kind === 'nft' ? input.price : input.kind === 'premium' ? config[`premium${input.months}`] : gift ? config[`gift${gift.stars}`] : config.pricePerStar, sale = currentSale(config);
+  const percent = input.kind === 'nft' ? 0 : Math.max(promised, input.kind === 'premium' ? saleOf(sale, 'premium', input.months) : gift ? saleOf(sale, 'gifts', gift.id) : saleOf(sale, 'stars', input.kind === 'stars' ? input.quantity : 0)), unitPrice = salePrice(list, percent);
   // The buyer must pay the price they saw, not one that changed a moment ago.
   if (input.unitPrice !== undefined && (follows ? input.unitPrice < unitPrice : input.unitPrice !== unitPrice)) throw new UserError('Narx yangilandi. Yangi narxni ko‘rib, qaytadan bosing.');
   const quantity = input.kind === 'stars' ? input.quantity : input.kind === 'premium' ? input.months : input.kind === 'nft' ? input.days : gift.stars;
   return {
-    unitPrice, quantity, total: input.kind === 'stars' ? quantity * unitPrice : unitPrice, gift: input.kind === 'nft' ? input.nft : gift?.id ?? null,
+    percent, discount: (list - unitPrice) * (input.kind === 'stars' ? quantity : 1), unitPrice, quantity, total: input.kind === 'stars' ? quantity * unitPrice : unitPrice, gift: input.kind === 'nft' ? input.nft : gift?.id ?? null,
     label: input.kind === 'nft' ? rentLabel(input.name, input.days, Boolean(input.more)) : gift ? `${gift.emoji} ${giftName(gift.id, gift.emoji)}` : input.kind === 'premium' ? premiumLabel(input.months) : null,
   };
 }
@@ -188,9 +190,9 @@ async function offer(q: Query, userId: number, input: Purchase, config: AppConfi
 async function buyFromBalance(q: Query, user: { id: number; balance: number }, input: Purchase, item: Awaited<ReturnType<typeof offer>>, config: AppConfig, id: string) {
   if (user.balance < item.total) throw new UserError('Balansingizda mablag‘ yetarli emas');
   const [order] = await q<Order>(`insert into starnex.orders as o
-    (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label, cost_guess, note)
-    values ($1,$2,$3,'balance',$4,$5,$6,$7,$7,$8,'paid', now(), now() + make_interval(mins => $9), $10, $11, $12, $13) returning ${columns}`,
-  [id, user.id, input.kind, input.recipient, item.quantity, item.unitPrice, item.total, config.cashbackPercent, config.paymentMinutes, item.gift, item.label, input.kind === 'premium' ? input.cost : null, input.kind === 'gift' ? input.note || null : null]);
+    (id, user_id, kind, method, recipient, quantity, unit_price, total, payment_amount, cashback_percent, status, paid_at, expires_at, gift, gift_label, cost_guess, note, discount)
+    values ($1,$2,$3,'balance',$4,$5,$6,$7,$7,$8,'paid', now(), now() + make_interval(mins => $9), $10, $11, $12, $13, $14) returning ${columns}`,
+  [id, user.id, input.kind, input.recipient, item.quantity, item.unitPrice, item.total, config.cashbackPercent, config.paymentMinutes, item.gift, item.label, input.kind === 'premium' ? input.cost : null, input.kind === 'gift' ? input.note || null : null, item.discount]);
   if (input.kind === 'nft') await q('insert into starnex.rentals(order_id, nft, per_day, extended_from, ends_before) values ($1,$2,$3,$4,to_timestamp($5))', [id, input.nft, input.perDay, input.more?.order ?? null, input.more?.endsAt ?? null]);
   await changeBalance(q, { key: `purchase:${id}`, userId: user.id, orderId: id, type: 'purchase', amount: -item.total });
   return queueDelivery(q, order);
@@ -222,7 +224,7 @@ export async function createOrder(user: TelegramWebAppUser, input: NewOrder, req
     const next = input.buy ? { ...input.buy, ...await offer(q, user.id, input.buy, config) } : null;
     if (next && account.balance + input.amount < next.total) throw new UserError('Bu summa xaridga yetmaydi. Ko‘proq summa yozing.', 400);
     await expireOrders(q);
-    const buy = next && input.buy && { ...input.buy, unitPrice: next.unitPrice, label: itemLabel({ kind: input.buy.kind, gift: next.gift, giftLabel: next.label, quantity: next.quantity }) };
+    const buy = next && input.buy && { ...input.buy, unitPrice: next.unitPrice, sale: next.percent, label: itemLabel({ kind: input.buy.kind, gift: next.gift, giftLabel: next.label, quantity: next.quantity }) };
     // The same purchase asked for again gets the payment that is already open: two of them could both be paid.
     const [same] = buy ? await q<Order>(`select ${columns} from starnex.orders o where o.user_id = $1 and o.status = 'awaiting_payment' and o.claimed_at is null and o.total = $2 and o.then_buy - 'cost' = $3::jsonb - 'cost' and o.expires_at > now() + interval '5 minutes' order by o.created_at desc limit 1`, [user.id, input.amount, JSON.stringify(buy)]) : [];
     if (same) return { order: same, repeated: true };
@@ -317,11 +319,13 @@ async function buyNext(q: Query, topup: Order): Promise<Pick<Order, 'thenOrder' 
   try {
     // Cancelled or paid a day late: the buyer has probably changed their mind.
     if (topup.status === 'cancelled' || Date.now() - new Date(topup.createdAt).getTime() > 24 * 3600_000) throw new UserError('To‘lov kechikib keldi.');
-    const [{ buy }] = await q<{ buy: Following }>('select then_buy as buy from starnex.orders where id = $1', [topup.id]);
+    const [{ buy }] = await q<{ buy: Following & { sale?: number } }>('select then_buy as buy from starnex.orders where id = $1', [topup.id]);
     const [account] = await q<{ id: number; balance: number; blocked: boolean }>('select id, balance, blocked from starnex.users where id = $1 for update', [topup.userId]);
     const config = await readShop(q);
     sellsTo(config, account);
-    thenOrder = (await buyFromBalance(q, account, buy, await offer(q, topup.userId, buy, config, true), config, randomUUID())).id;
+    // Whoever pays in time gets the price they saw, also when the sale has just ended.
+    const promised = Date.now() - new Date(topup.expiresAt).getTime() < 30 * 60_000 ? buy.sale ?? 0 : 0;
+    thenOrder = (await buyFromBalance(q, account, buy, await offer(q, topup.userId, buy, config, true, promised), config, randomUUID())).id;
   } catch (error) {
     await q('rollback to savepoint next_purchase');
     if (!(error instanceof UserError)) console.error('Could not go on with a purchase:', error instanceof Error ? error.message : error);
@@ -435,7 +439,7 @@ export type Delivery = {
 };
 const deliveryColumns = `d.order_id as "orderId", d.state, d.attempts, o.user_id as "userId", o.kind, o.gift, o.note, o.recipient, o.quantity,
   d.stage, d.bought, d.form_id as "formId", extract(epoch from d.sent_at)::bigint as "sentAt",
-  (o.payment_amount - o.total * o.cashback_percent / 100)::bigint as income, d.boc, d.body_hash as "bodyHash", d.seqno, d.valid_until as "validUntil",
+  (o.payment_amount + o.discount - o.total * o.cashback_percent / 100)::bigint as income, d.boc, d.body_hash as "bodyHash", d.seqno, d.valid_until as "validUntil",
   d.pay_to as "payTo", d.pay_nano as "payNano", d.confirm, extract(epoch from d.landed_at)::bigint as "landedAt"`;
 const deliveryJoin = 'starnex.deliveries d join starnex.orders o on o.id = d.order_id';
 

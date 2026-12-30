@@ -229,6 +229,8 @@ alter table starnex.orders add column if not exists note text;
 alter table starnex.orders add column if not exists then_buy jsonb;
 alter table starnex.orders add column if not exists then_order uuid references starnex.orders(id);
 alter table starnex.orders add column if not exists then_note text;
+-- What a sale took off the price: the loss check counts with the full one, because the sale was the admin's own choice.
+alter table starnex.orders add column if not exists discount bigint not null default 0;
 -- When the buyer was asked about a top-up they opened and never paid.
 alter table starnex.orders add column if not exists nudged_at timestamptz;
 

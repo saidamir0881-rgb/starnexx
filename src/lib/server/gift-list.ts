@@ -1,6 +1,7 @@
 import { giftLook, giftName, giftSizes, sortGifts, type Gift, type GiftSize } from '@/app/gifts';
 import { failed } from './channel';
-import type { AppConfig } from './config';
+import { saleOf, salePrice } from '@/app/sale';
+import { currentSale, type AppConfig } from './config';
 import { getShopConfig, giftsOnSale, saveGiftList } from './store';
 import { announceGifts, telegramCall } from './telegram';
 
@@ -51,7 +52,8 @@ export function watchGifts() {
 
 /** What customers can order, with the shop's prices. */
 export async function shopGifts(config: AppConfig): Promise<Gift[]> {
-  return sortGifts((await giftsOnSale()).flatMap(({ id, emoji, stars }) => isSize(stars) ? [{ id, emoji, stars, name: giftName(id, emoji), price: priceOf(stars, config), ...giftLook(id) }] : []));
+  const sale = currentSale(config);
+  return sortGifts((await giftsOnSale()).flatMap(({ id, emoji, stars }) => isSize(stars) ? [{ id, emoji, stars, name: giftName(id, emoji), price: salePrice(priceOf(stars, config), saleOf(sale, 'gifts', id)), ...(saleOf(sale, 'gifts', id) ? { was: priceOf(stars, config) } : {}), ...giftLook(id) }] : []));
 }
 
 export async function giftFile(id: string, kind: 'still' | 'moving') {

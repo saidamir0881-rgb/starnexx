@@ -2,7 +2,7 @@ import { orderLabel } from '@/app/gifts';
 import { leastTopup, statusLabel } from '@/app/client';
 import { closedNote, supportName, supportUrl } from '@/app/support';
 import { getChannel, picture, setChannelPhoto } from './channel';
-import { getConfig, weeklyPrizes } from './config';
+import { currentSale, starPrice, getConfig, weeklyPrizes } from './config';
 import { shopGifts } from './gift-list';
 import { missingRentSettings } from './rent';
 import { getAccount, getBotProfile, getShopConfig, saveBotProfile } from './store';
@@ -25,14 +25,14 @@ const back = (screen: Screen) => ({ inline_keyboard: [[screen === 'support' ? wr
 
 async function welcome(user: User) {
   const config = await getShopConfig(), prizes = config.rankingOn ? weeklyPrizes(config) : [];
-  const { pricePerStar, minStars, cashbackPercent } = config;
+  const { minStars, cashbackPercent } = config, sale = currentSale(config), pricePerStar = starPrice(config);
   const gifts = config.giftsOn ? await shopGifts(config) : [], cheapest = Math.min(...gifts.map(gift => gift.price));
   return [
     `Salom, ${(user.first_name || 'do‘stim').slice(0, 64)}! 👋`, '',
     'STARNEX: Telegram Stars va sovg‘alar do‘koni.', '',
     ...(config.closed ? [`⛔ ${config.closedText || closedNote}`, ''] : []),
-    `⭐ Stars: 1 tasi ${som(pricePerStar)}, eng kami ${minStars} ta`,
-    ...(gifts.length ? [`🎁 Sovg‘alar: ${som(cheapest)}dan`] : []),
+    `⭐ Stars: 1 tasi ${som(pricePerStar)}${sale.stars ? ` (−${sale.stars}% 🔥)` : ''}, eng kami ${minStars} ta`,
+    ...(gifts.length ? [`🎁 Sovg‘alar: ${som(cheapest)}dan${sale.gifts ? ` (−${sale.gifts}% 🔥)` : ''}`] : []),
     ...(config.rentOn === 2 && !missingRentSettings().length ? ['🖼 NFT ijara: noyob sovg‘a profilingizda turadi'] : []),
     ...(config.premiumOn ? ['👑 Telegram Premium: so‘mda'] : config.premiumAsk ? [`👑 Telegram Premium: hozircha admin orqali, @${supportName}`] : []), '',
     `💳 Istalgan kartadan, ${som(leastTopup)}dan boshlab`,

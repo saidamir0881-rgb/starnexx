@@ -12,6 +12,7 @@ import { RentAgain, RentOrder, RentShelf, RentWait } from './rent-shelf';
 import { Reviews, type ShopReviews } from './reviews';
 import { PremiumArt, PremiumAsk, PremiumNews, PremiumShelf } from './premium-shelf';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
+import { saleEnd, saleOf, salePrice, type Sale } from './sale';
 import { premiumUrl, supportName, supportUrl } from './support';
 import { Celebration, CountUp, DeliveryTrack, PayTimer, useParties, type Credit } from './celebrate';
 import { Forest, Garland, NewYearCountdown, NewYearGreeting, Snow, useFestive, Welcome } from './festive';
@@ -39,7 +40,7 @@ type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
+type Config = { pricePerStar: number; /** Before any sale. */ starList: number; sale: Sale | null; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; /** So'm put in this week. */ amount: number; isMe: boolean }> };
 
 const cleanUsername = (value: string) => value.replace(/^(https?:\/\/)?t\.me\//, '').replace(/[^a-zA-Z0-9_]/g, '');
@@ -188,7 +189,7 @@ export default function Home() {
     return () => window.removeEventListener('keydown', close);
   }, [modal]);
 
-  const price = config?.pricePerStar ?? 0;
+  const starFor = (n: number) => salePrice(config?.starList ?? 0, saleOf(config?.sale, 'stars', n)), price = starFor(quantity);
   const minStars = config?.minStars ?? 50;
   const maxStars = config?.maxStars ?? 10_000;
   const prizes = config?.weeklyPrizes ?? [], hasPrizes = prizes.some(Boolean);
@@ -200,12 +201,13 @@ export default function Home() {
   const plans = config?.premium ?? [];
   const shelves: Shelf[] = ['stars', ...(plans.length || config?.premiumAsk ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : []), ...((rents ? rents.open : config?.renting || account?.renting) ? ['rent' as const] : [])]; // The market's list may take seconds; its button does not wait for it.
   const shown = shelves.includes(shelf) ? shelf : 'stars';
+  const saleOff = config?.sale && shown !== 'rent' ? config.sale[shown] : 0;
   const openShelf = (next: Shelf) => {
     window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
     setShelf(next);
     if (next === 'premium') { setPremiumSeen(true); try { localStorage.setItem('premium-seen', '1'); } catch { /* storage may be blocked */ } }
   };
-  const total = plan ? plan.price : gift ? gift.price : quantity * price;
+  const total = plan ? plan.price : gift ? gift.price : quantity * price, was = plan ? plan.was ?? 0 : gift ? gift.was ?? 0 : quantity * (config?.starList ?? 0);
   const payOrder = orders.find(order => order.id === payOrderId) ?? null;
   const ready = Boolean(account && config?.paymentsReady);
   const profileName = identity?.username ? `@${identity.username}` : identity?.firstName || authError || 'Profil yuklanmoqda';
@@ -346,8 +348,9 @@ export default function Home() {
       {plans.length > 0 && !premiumSeen && <PremiumNews onOpen={() => openShelf('premium')}/>}
       {shelves.length > 1 && <ShelfSwitch shelf={shown} shelves={shelves} fresh={plans.length > 0 && !premiumSeen} onChange={openShelf}/>}
       {!config && <div className="shelf-grid" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>}
-      {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' && !plans.length ? <PremiumAsk onAsk={() => openLink(premiumUrl)}/> : shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' ? rents ? <RentShelf first={rents} onPick={startRent}/> : <><div className="shelf-note"><span>NFT’lar yuklanmoqda…</span></div><RentWait/></> : shown === 'gifts' ? <GiftShelf gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf amounts={presets.filter(quantityOk)} price={price} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
-      {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * price)}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
+      {config?.sale && saleOff > 0 && <div className="sale-strip"><strong>−{saleOff}%</strong><span>Chegirma{config.sale.until > 0 && ` ${saleEnd(config.sale.until)} gacha`}</span></div>}
+      {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' && !plans.length ? <PremiumAsk onAsk={() => openLink(premiumUrl)}/> : shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' ? rents ? <RentShelf first={rents} onPick={startRent}/> : <><div className="shelf-note"><span>NFT’lar yuklanmoqda…</span></div><RentWait/></> : shown === 'gifts' ? <GiftShelf sale={config.sale} gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf list={config.starList} sale={config.sale} amounts={presets.filter(quantityOk)} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
+      {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * starFor(customAmount))}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>
       {config?.reviews && <Reviews reviews={config.reviews}/>}
     </>}
@@ -386,7 +389,7 @@ export default function Home() {
         {gift && <div className="gift-note"><label className="field-label" htmlFor="gift-note">Tabrik yozuvi <small>shart emas</small></label><input className="note-input" id="gift-note" maxLength={noteLength} autoComplete="off" placeholder="Masalan: Tug‘ilgan kuning bilan!" value={note} onChange={event => setNote(event.target.value)}/>
           {noteWrong ? <p className="adjust-error">Havola yoki @username yozib bo‘lmaydi</p> : <div className="note-ideas">{noteIdeas.map(idea => <button key={idea} className={note === idea ? 'selected' : ''} onClick={() => setNote(note === idea ? '' : idea)}>{idea}</button>)}</div>}</div>}
         {gift && <div className="service-note"><GiftIcon size={17}/><span>Sovg‘ani sizning o‘rningizga STARNEX yuboradi. Qabul qiluvchi yuborgan akkauntni ko‘radi, boshqalarga ismi ko‘rinmaydi.</span></div>}
-        <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div><span>Balansingiz</span><strong>{money(balance)}</strong></div><div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
+        <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div><span>Balansingiz</span><strong>{money(balance)}</strong></div>{was > total && <div><span>Avvalgi narx</span><strong><s className="was">{money(was)}</s></strong></div>}<div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
         {short > 0 && <div className="service-note"><Zap size={17}/><span>{balance > 0 ? `Balansingizda ${money(short)} yetmaydi. ` : ''}Kartadan <b>{money(topupFor(short))}</b> o‘tkazasiz, pul tushishi bilan xarid o‘zi yo‘lga chiqadi.{topupFor(short) > short ? ` Ortgan ${money(topupFor(short) - short)} balansingizda qoladi.` : ''}</span></div>}
         <button className="primary-button shine" disabled={busy || noteWrong || (!gift && !plan && !quantityOk(quantity)) || !checked || checked.status === 'missing' || (plan !== null && checked.status !== 'found')} onClick={() => submit(short > 0 ? { kind: 'balance', amount: topupFor(short), buy: buying } : { ...buying, method: 'balance' })}>{busy ? 'Kuting…' : !username ? 'Avval username kiriting' : short > 0 ? `Kartadan to‘lash, ${money(topupFor(short))}` : 'Balansdan to‘lash'} <ArrowRight size={18}/></button>
         {!gift && !plan && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}

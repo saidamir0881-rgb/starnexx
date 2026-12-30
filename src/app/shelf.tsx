@@ -1,5 +1,6 @@
 'use client';
 
+import { saleOf, salePrice, type Sale } from './sale';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { money } from './client';
@@ -21,12 +22,13 @@ export function ShelfSwitch({ shelf, shelves, fresh, onChange }: { shelf: Shelf;
     {shelves.includes('rent') && <button role="tab" aria-selected={shelf === 'rent'} onClick={() => onChange('rent')}><NftArt size={24}/> Ijara</button>}</div>;
 }
 
-export function StarShelf({ amounts, price, onPick, onHelp }: { amounts: number[]; price: number; onPick: (amount: number) => void; onHelp: () => void }) {
-  return <><div className="shelf-note"><span>1 Star = <b>{money(price)}</b></span><button className="text-link" onClick={onHelp}>Stars nima uchun kerak? <CircleHelp size={16}/></button></div>
-    <div className="shelf-grid">{amounts.map((n, i) => { const best = n === 250; return <button className={`shelf-card star-card${best ? ' best' : ''}`} key={n} style={{ '--i': i } as React.CSSProperties} onClick={() => onPick(n)}>
-      {best && <em className="shelf-tag">Ommabop</em>}
+export const Was = ({ price }: { price?: number | null }) => price ? <s className="was">{price.toLocaleString('ru-RU')}</s> : null;
+export function StarShelf({ amounts, list, sale, onPick, onHelp }: { amounts: number[]; /** One Star before any sale. */ list: number; sale: Sale | null; onPick: (amount: number) => void; onHelp: () => void }) {
+  return <><div className="shelf-note"><span>1 Star = <Was price={sale?.stars ? list : null}/><b>{money(salePrice(list, sale?.stars ?? 0))}</b></span><button className="text-link" onClick={onHelp}>Stars nima uchun kerak? <CircleHelp size={16}/></button></div>
+    <div className="shelf-grid">{amounts.map((n, i) => { const best = n === 250, off = saleOf(sale, 'stars', n); return <button className={`shelf-card star-card${best ? ' best' : ''}`} key={n} style={{ '--i': i } as React.CSSProperties} onClick={() => onPick(n)}>
+      {off > (sale?.stars ?? 0) ? <em className="shelf-tag">−{off}%</em> : best && <em className="shelf-tag">Ommabop</em>}
       <span className={`card-stars count-${starCount(n)}`}>{Array.from({ length: starCount(n) }, (_, star) => <Stars key={star} size={[54, 44, 40, 36][starCount(n) - 1]}/>)}</span>
-      <span className="card-name"><strong>{n.toLocaleString('ru-RU')}</strong><small>Stars</small></span><span className="card-price">{money(n * price)}</span></button>; })}</div></>;
+      <span className="card-name"><strong>{n.toLocaleString('ru-RU')}</strong><small>Stars</small></span><span className="card-price"><Was price={off ? n * list : null}/>{money(n * salePrice(list, off))}</span></button>; })}</div></>;
 }
 
 type Player = { destroy: () => void; addEventListener: (name: 'complete' | 'DOMLoaded', done: () => void) => void };
@@ -66,7 +68,7 @@ export function GiftArt({ gift, size, play, loop = false, onDone }: { gift: Gift
 }
 
 /** One gift after another moves, never all at once: phones would get hot. */
-export function GiftShelf({ gifts, paused, onPick }: { gifts: Gift[]; paused: boolean; onPick: (gift: Gift) => void }) {
+export function GiftShelf({ gifts, sale, paused, onPick }: { sale: Sale | null; gifts: Gift[]; paused: boolean; onPick: (gift: Gift) => void }) {
   const grid = useRef<HTMLDivElement>(null);
   const [turn, setTurn] = useState(0);
   const star = gifts[0]?.emoji === '🧸' ? 0 : -1;
@@ -79,7 +81,7 @@ export function GiftShelf({ gifts, paused, onPick }: { gifts: Gift[]; paused: bo
   useEffect(() => { const timer = window.setTimeout(next, 700); return () => window.clearTimeout(timer); }, [next]);
   return <><div className="shelf-note"><span>Do‘stingizning Telegram profiliga boradi</span></div>
     <div className="shelf-grid" ref={grid}>{gifts.map((gift, i) => <button className={`shelf-card gift-card${i === star ? ' best' : ''}`} key={gift.id} style={{ '--i': i, '--tint': gift.tint } as React.CSSProperties} onClick={() => onPick(gift)}>
-      {i === star && gift.stars !== 15 && <em className="shelf-tag">Yangi</em>}
+      {saleOf(sale, 'gifts', gift.id) > (sale?.gifts ?? 0) ? <em className="shelf-tag">−{saleOf(sale, 'gifts', gift.id)}%</em> : i === star && gift.stars !== 15 && <em className="shelf-tag">Yangi</em>}
       <GiftArt gift={gift} size={i === star ? 124 : 96} play={!paused && i === turn} onDone={next}/>
-      <span className="card-name"><strong>{gift.name}</strong></span><span className="card-price">{money(gift.price)}</span></button>)}</div></>;
+      <span className="card-name"><strong>{gift.name}</strong></span><span className="card-price"><Was price={gift.was}/>{money(gift.price)}</span></button>)}</div></>;
 }

@@ -4,7 +4,7 @@ import type { Order } from './client';
 export const giftSizes = [15, 25, 50, 100] as const;
 export type GiftSize = typeof giftSizes[number];
 /** A gift Telegram sells right now; `id` is Telegram's own. */
-export type Gift = { id: string; emoji: string; name: string; stars: GiftSize; price: number; picture: string; animation: string; /** The light behind it in the shop. */ tint: string };
+export type Gift = { id: string; emoji: string; name: string; stars: GiftSize; price: number; /** Before the sale. */ was?: number; picture: string; animation: string; /** The light behind it in the shop. */ tint: string };
 
 /** Names for the gifts we know. Those with `art` have a picture drawn from Telegram's animation in public/gifts/. */
 const known: { id: string; slug: string; emoji: string; name: string; tint: string; art?: false }[] = [

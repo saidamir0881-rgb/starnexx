@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { giftName, giftSizes, type GiftSize } from '@/app/gifts';
+import { saleOf, salePrice } from '@/app/sale';
 import { buyButton, failed, getChannel } from './channel';
-import { getConfig } from './config';
+import { currentSale, getConfig } from './config';
 import { giftFile } from './gift-list';
 import { broadcastAlone } from './growth';
 import { claimGiftNews, getShopConfig, returnGiftNews, UserError, type ListedGift } from './store';
@@ -42,13 +43,27 @@ async function drawGift(gift: ListedGift) {
   return new Blob([new Uint8Array(await sharp(background).composite([{ input: art, left: 190, top: 115 }]).jpeg({ quality: 88 }).toBuffer())], { type: 'image/jpeg' });
 }
 
+/** Sends a post to every customer and to the channel. The picture is uploaded once, into the admin's chat with this caption: Telegram then knows it by its number. */
+export async function publish(text: string, picture: Blob | null, caption: string) {
+  let photo: string | null = null;
+  if (picture) for (const id of getConfig().adminIds) {
+    const form = new FormData();
+    form.set('chat_id', String(id)); form.set('photo', picture, 'starnex.jpg'); form.set('caption', caption);
+    photo = await telegramUpload('sendPhoto', form).then(answer => (answer as { photo?: { file_id: string }[] }).photo?.at(-1)?.file_id ?? null, failed('Could not upload a picture'));
+    if (photo) break;
+  }
+  await broadcastAlone(text, photo);
+  const channel = await getChannel().catch(() => null);
+  if (channel) await telegramCall(photo ? 'sendPhoto' : 'sendMessage', { chat_id: channel.id, ...(photo ? { photo, caption: text } : { text }), reply_markup: await buyButton() }).catch(failed('Could not post to the channel'));
+}
+
 /** Sends the news to every customer and to the channel. `asked`: the admin pressed the button. */
 export async function announceNewGifts(ids: string[], asked = false) {
   const gifts = await claimGiftNews(ids, asked);
   if (!gifts.length) { if (asked) throw new UserError('Bu sovg‘a hozirgina e’lon qilingan yoki sotuvda yo‘q'); return; }
   try {
     const config = await getShopConfig(), one = gifts.length === 1;
-    const price = (gift: ListedGift) => `${config[`gift${gift.stars as GiftSize}`].toLocaleString('ru-RU')} so‘m`;
+    const price = (gift: ListedGift) => `${salePrice(config[`gift${gift.stars as GiftSize}`], saleOf(currentSale(config), 'gifts', gift.id)).toLocaleString('ru-RU')} so‘m`;
     if (gifts.some(gift => !(giftSizes as readonly number[]).includes(gift.stars))) throw new UserError('Bu sovg‘a do‘konda sotilmaydi');
     const text = [
       one ? `${gifts[0].emoji} Yangi sovg‘a sotuvda: ${giftName(gifts[0].id, gifts[0].emoji)}!` : '🎁 Telegram’da yangi sovg‘alar chiqdi!', '',
@@ -56,18 +71,6 @@ export async function announceNewGifts(ids: string[], asked = false) {
       '👤 O‘zingizga yoki yaqiningizga: faqat username kerak', ...(config.autoGift ? ['⚡ To‘lovdan keyin o‘zi yetib boradi'] : []), '',
       'Bunday sovg‘alar sotuvda uzoq turmasligi mumkin, ulguring 👇',
     ].join('\n');
-    // Uploaded once, into the admin's chat: Telegram then knows the picture by its number.
-    const picture = await drawGift(gifts[0]).catch(failed('Could not draw a gift'));
-    let photo: string | null = null;
-    if (picture) for (const id of config.adminIds) {
-      const form = new FormData();
-      form.set('chat_id', String(id)); form.set('photo', picture, 'sovga.jpg');
-      form.set('caption', '🖼 Yangi sovg‘a rasmi. Shu rasm va matn hozir hamma mijozga va kanalga yuborilyapti.\n\nO‘chirish: Admin panel → Sozlamalar → Sovg‘alar.');
-      photo = await telegramUpload('sendPhoto', form).then(answer => (answer as { photo?: { file_id: string }[] }).photo?.at(-1)?.file_id ?? null, failed('Could not upload the picture of a gift'));
-      if (photo) break;
-    }
-    await broadcastAlone(text, photo);
-    const channel = await getChannel().catch(() => null);
-    if (channel) await telegramCall(photo ? 'sendPhoto' : 'sendMessage', { chat_id: channel.id, ...(photo ? { photo, caption: text } : { text }), reply_markup: await buyButton() }).catch(failed('Could not post a new gift to the channel'));
+    await publish(text, await drawGift(gifts[0]).catch(failed('Could not draw a gift')), '🖼 Yangi sovg‘a rasmi. Shu rasm va matn hozir hamma mijozga va kanalga yuborilyapti.\n\nO‘chirish: Admin panel → Sozlamalar → Sovg‘alar.');
   } catch (error) { await returnGiftNews(gifts.map(({ id }) => id)); throw error; }
 }

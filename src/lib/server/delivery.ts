@@ -1,3 +1,4 @@
+import { starPrice } from './config';
 import { DeliveryError } from './delivery-error';
 import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, reportPayment, warmFragment, type Invoice, type Purchase } from './fragment';
 import { explain, missingGiftSettings, openGiftAccount, Refusal, type GiftAccount } from './gift-account';
@@ -341,7 +342,7 @@ export function prepareDelivery(buyer?: { userId: number; username: string; quan
     const shop = await getShopConfig();
     if (!shop.autoDelivery) return;
     const [address] = await Promise.all([walletAddress(), warmFragment(buyer?.username), tonPrice(shop.tonRate)]);
-    if (!buyer || buyer.quantity < shop.minStars || buyer.quantity > shop.maxStars || !await canPay(buyer.userId, buyer.quantity * shop.pricePerStar)) return;
+    if (!buyer || buyer.quantity < shop.minStars || buyer.quantity > shop.maxStars || !await canPay(buyer.userId, buyer.quantity * starPrice(shop, buyer.quantity))) return;
     for (const [key, { at }] of waiting) if (Date.now() - at > 90_000) waiting.delete(key);
     // Trying many amounts must not flood Fragment.
     const recent = (openers.get(buyer.userId) ?? []).filter(at => at > Date.now() - 60_000), key = invoiceKey(buyer);

@@ -1,5 +1,5 @@
 import { closedNote } from '@/app/support';
-import { getConfig, missingSettings, premiumPlans, weeklyPrizes } from '@/lib/server/config';
+import { currentSale, starPrice, getConfig, missingSettings, premiumPlans, weeklyPrizes } from '@/lib/server/config';
 import { shopGifts } from '@/lib/server/gift-list';
 import { limitVisitor } from '@/lib/server/guard';
 import { respond } from '@/lib/server/http';
@@ -14,8 +14,9 @@ export function GET(request: Request) {
     limitVisitor(request);
     const { appUrl, openUrl } = getConfig();
     const config = await getShopConfig();
+    const sale = currentSale(config);
     return {
-      pricePerStar: config.pricePerStar, minStars: config.minStars, maxStars: config.maxStars,
+      pricePerStar: starPrice(config), starList: config.pricePerStar, sale: Math.max(sale.stars, sale.gifts, sale.premium, ...Object.values(sale.items)) ? sale : null, minStars: config.minStars, maxStars: config.maxStars,
       cashbackPercent: config.cashbackPercent, ranking: config.rankingOn === 1, weeklyPrizes: config.rankingOn ? weeklyPrizes(config) : [], gifts: config.giftsOn ? await shopGifts(config) : [],
       premium: config.premiumOn ? premiumPlans(config) : [], premiumAsk: !config.premiumOn && config.premiumAsk === 1,
       renting: config.rentOn === 2 && !missingRentSettings().length,

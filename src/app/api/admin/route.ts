@@ -9,6 +9,8 @@ import { missingDeliverySettings, runDeliveries, testDelivery, testGiftAccount }
 import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
 import { announceNewGifts } from '@/lib/server/gift-news';
+import { announceSale } from '@/lib/server/sale-news';
+import { mostSale } from '@/app/sale';
 import { missingRentSettings, testRent } from '@/lib/server/rent';
 import { audit } from '@/lib/server/stats';
 import { readJson } from '@/lib/server/guard';
@@ -21,7 +23,7 @@ export const dynamic = 'force-dynamic';
 /** Catches a mistyped digit. */
 const passesLuhn = (card: string) => [...card.replace(/\D/g, '')].reverse().reduce((sum, digit, i) => { const n = Number(digit) * (i % 2 ? 2 : 1); return sum + (n > 9 ? n - 9 : n); }, 0) % 10 === 0;
 
-const setting = z.number().int();
+const setting = z.number().int(), percent = z.number().int().min(0).max(mostSale);
 const settingsInput = z.object(Object.fromEntries(Object.keys(settingLimits).map(name => [name, setting.optional()])) as Record<keyof typeof settingLimits, z.ZodOptional<typeof setting>>).strict();
 type WebhookInfo = { url?: string; pending_update_count?: number; last_error_message?: string };
 
@@ -39,7 +41,7 @@ export function GET(request: Request) {
       ...overview,
       channel,
       card: config.card, cardName: config.cardName, closedText: config.closedText,
-      gifts: await shopGifts(config),
+      gifts: await shopGifts(config), saleItems: config.saleItems ? JSON.parse(config.saleItems) : {},
       settings: Object.fromEntries(Object.keys(settingLimits).map(name => [name, config[name as keyof typeof settingLimits]])),
       missingDelivery: missingDeliverySettings(),
       missingGift: missingGiftSettings(),
@@ -60,6 +62,7 @@ export function POST(request: Request) {
       z.object({ action: z.literal('test_gift') }),
       z.object({ action: z.literal('premium_costs') }),
       z.object({ action: z.literal('test_rent') }),
+      z.object({ action: z.literal('sale'), stars: percent, gifts: percent, premium: percent, items: z.record(z.string().regex(/^(stars|gifts|premium):\w{1,30}$/), percent.min(1)).refine(items => Object.keys(items).length <= 30).default({}), days: z.number().int().min(0).max(60), post: z.boolean() }),
       z.object({ action: z.literal('gift_news'), gift: z.string().max(30) }),
       z.object({ action: z.literal('adjust'), userId: z.number().int().positive(), amount: z.number().int().min(-10_000_000).max(10_000_000).refine(n => n !== 0), note: z.string().trim().max(200), requestId: z.string().uuid() }),
       z.object({ action: z.literal('card'), card: z.string().trim().max(23), name: z.string().trim().max(60) }),
@@ -83,6 +86,12 @@ export function POST(request: Request) {
     } else if (command.action === 'test_rent') {
       if (missingRentSettings().length) throw new UserError(`Avval Render’ga kiriting: ${missingRentSettings().join(', ')}`, 400);
       return { ok: true, test: await testRent(await getShopConfig()) };
+    } else if (command.action === 'sale') {
+      const { stars, gifts, premium, days, items } = command, on = stars + gifts + premium + Object.keys(items).length > 0;
+      await saveTexts({ saleItems: JSON.stringify(items) }, admin.id);
+      const changed = await saveSettings({ saleStars: stars, saleGifts: gifts, salePremium: premium, saleUntil: on && days ? Math.floor(Date.now() / 1000) + days * 86400 : 0 }, admin.id);
+      void audit(admin.id, 'settings', [...changed, ...Object.entries(items).map(([item, off]) => `${item} −${off}%`)].join(', '));
+      if (on && command.post) await announceSale(await getShopConfig());
     } else if (command.action === 'gift_news') {
       await announceNewGifts([command.gift], true);
       void audit(admin.id, 'broadcast', `Sovg‘a e’loni: ${command.gift}`);

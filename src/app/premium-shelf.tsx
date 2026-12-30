@@ -1,3 +1,4 @@
+import { Was } from './shelf';
 import { ArrowRight } from 'lucide-react';
 import { money } from './client';
 import type { PremiumPlan } from './premium';
@@ -12,7 +13,7 @@ export function PremiumShelf({ plans, onPick }: { plans: PremiumPlan[]; onPick: 
   const best = plans.reduce((a, b) => b.price / b.months < a.price / a.months ? b : a);
   return <><div className="shelf-note"><span>Premium’i yo‘q akkauntga sovg‘a bo‘lib boradi</span></div>
     <div className="premium-grid">{plans.map((plan, i) => { const saved = Math.round(100 - plan.price / plan.months / dearest * 100); return <button className={`shelf-card premium-card${plan === best && saved > 0 ? ' best' : ''}`} key={plan.months} style={{ '--i': i } as React.CSSProperties} onClick={() => onPick(plan)}>
-      <PremiumArt size={50}/><span className="premium-text"><strong>{plan.months} oy{saved > 0 && <em>−{saved}%</em>}</strong><small>oyiga {money(Math.round(plan.price / plan.months))}</small></span><span className="card-price">{money(plan.price)}</span></button>; })}</div></>;
+      <PremiumArt size={50}/><span className="premium-text"><strong>{plan.months} oy{saved > 0 && <em>−{saved}%</em>}</strong><small>oyiga {money(Math.round(plan.price / plan.months))}</small></span><span className="card-price"><Was price={plan.was}/>{money(plan.price)}</span></button>; })}</div></>;
 }
 
 /** Premium without prices yet: the admin sells it in a chat. */

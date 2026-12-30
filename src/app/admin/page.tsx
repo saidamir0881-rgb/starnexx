@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Bell, Bot, ChartColumn, ChevronRight, CircleCheck, CreditCard, Crown, DatabaseBackup, Gift as GiftIcon, Image as ImageIcon, Send, Store, Trophy, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
+import { ArrowLeft, Bell, Bot, ChartColumn, ChevronRight, CircleCheck, CreditCard, Crown, DatabaseBackup, Gift as GiftIcon, Image as ImageIcon, Send, Store, Trophy, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Percent, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, type Gift } from '../gifts';
 import { PremiumSettings } from './premium';
 import { RentSettings } from './rent';
+import { SaleSettings, saleState } from './sale';
 import { Growth } from './growth';
 import { Health } from './health';
 import { Monitoring } from './monitoring';
@@ -26,6 +27,7 @@ type Overview = {
   missingGift: string[];
   missingRent: string[];
   starsToday: number;
+  /** Percent off single goods. */ saleItems: Record<string, number>;
   /** What waits for the admin besides the paid orders. */
   todo: { checks: number; lowProfit: boolean };
   problems: { id: string; error: string }[];
@@ -184,7 +186,7 @@ function ChannelSettings({ data, say, onChanged }: { data: Overview; say: Say; o
   </section>;
 }
 
-type SectionName = 'shop' | 'card' | 'stars' | 'gifts' | 'premium' | 'rent' | 'bonus' | 'channel' | 'alerts' | 'backup';
+type SectionName = 'shop' | 'sale' | 'card' | 'stars' | 'gifts' | 'premium' | 'rent' | 'bonus' | 'channel' | 'alerts' | 'backup';
 /** The list says what every part is doing now; a press opens it. */
 function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { data: Overview; open: SectionName | null; busy: boolean; say: Say; onOpen: (section: SectionName | null) => void; onChanged: () => void; onBonus: () => void }) {
   // A long list was scrolled: the opened part has to be seen from its top.
@@ -195,6 +197,7 @@ function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { da
   const list: [SectionName, string, string, typeof Star, boolean][] = [
     ['shop', 'Do‘konni ochish yoki yopish', settings.closed ? 'Hozir YOPIQ' : 'Hozir ochiq', Store, !settings.closed],
     ['card', 'To‘lov kartasi', data.card ? `Pul •••• ${data.card.slice(-4)} kartaga tushadi` : 'Karta kiritilmagan', CreditCard, Boolean(data.card)],
+    ['sale', 'Chegirma', saleState(settings, data.saleItems) || 'Hozir yo‘q', Percent, saleState(settings, data.saleItems) !== ''],
     ['stars', 'Stars', `1 tasi ${money(settings.pricePerStar)}, ${auto(settings.autoDelivery)}`, Star, true],
     ['gifts', 'Sovg‘alar', settings.giftsOn ? `Sotuvda, ${auto(settings.autoGift)}` : 'Sotuvda emas', GiftIcon, settings.giftsOn === 1],
     ['premium', 'Telegram Premium', settings.premiumOn ? `Sotuvda, ${auto(settings.autoPremium)}` : settings.premiumAsk ? 'Hozircha admin orqali' : 'Ko‘rinmaydi', Crown, settings.premiumOn + settings.premiumAsk > 0],
@@ -211,6 +214,7 @@ function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { da
     {open === 'card' && <><CardForm card={data.card} name={data.cardName} say={say} onChanged={onChanged}/>
       <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Avtomatik tasdiqlash</h2><p>Bot HUMO xabaridagi summani o‘qib, to‘lovni o‘zi taniydi</p></div></div><div className="config-row"><div><strong>Oxirgi HUMO xabari</strong><span>{data.notice ? formatDate(data.notice.receivedAt) : 'Telegram Business orqali hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div></section></>}
     {open === 'stars' && <><SettingsForm title="Stars narxi" hint="Saqlangach darhol ishlaydi" fields={starFields} {...own}/><AutoDelivery {...shared}/></>}
+    {open === 'sale' && <SaleSettings key={`${settings.saleStars}${settings.saleGifts}${settings.salePremium}${settings.saleUntil}${JSON.stringify(data.saleItems)}`} gifts={data.gifts} saved={data.saleItems} {...own}/>}
     {open === 'gifts' && <GiftSettings {...shared}/>}
     {open === 'premium' && <PremiumSettings missing={data.missingDelivery} {...own}/>}
     {open === 'rent' && <RentSettings missing={data.missingRent} {...own}/>}
