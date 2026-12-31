@@ -8,12 +8,15 @@ export const missingGiftSettings = () => (/^\d+:[a-f0-9]{32}:.+/i.test(process.e
 
 /** Telegram's own answer that a request was refused. Anything else means the connection failed. */
 export class Refusal extends Error {
-  constructor(readonly code: number, readonly text: string) { super(text); }
+  constructor(readonly code: number, readonly text: string, /** How long Telegram wants to be left alone, in seconds. */ readonly wait = Number(text.match(/_WAIT_(\d+)$/)?.[1] ?? 0)) { super(text); }
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Answer = Record<string, any>;
 type Connection = { call: (request: { _: string } & Record<string, unknown>) => Promise<Answer>; close: () => Promise<void> };
+
+/** What Telegram has refused for a while, and until when. */
+const blocked = new Map<string, number>();
 
 async function connect(): Promise<Connection> {
   const testUrl = process.env.GIFT_ACCOUNT_URL;
@@ -33,10 +36,18 @@ async function connect(): Promise<Connection> {
   try { await client.importSession(session.join(':')); } catch { await close(); throw new DeliveryError('GIFT_ACCOUNT noto‘g‘ri. Akkauntni qayta ulang.'); }
   return {
     call: async request => {
+      // Asking again while Telegram says no only makes it longer.
+      const rest = Math.ceil(((blocked.get(request._) ?? 0) - Date.now()) / 1000);
+      if (rest > 0) throw new Refusal(420, `FLOOD_WAIT_${rest}`);
       let timer: NodeJS.Timeout | undefined;
       const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Telegram did not answer')), 30_000); });
       try { return await Promise.race([client.call(request as never), late]) as Answer; }
-      catch (error) { throw tl.RpcError.is(error) ? new Refusal(error.code, error.text) : error; }
+      catch (error) {
+        if (!tl.RpcError.is(error)) throw error;
+        const { seconds } = error as { seconds?: number };
+        if (seconds && error.text.startsWith('FLOOD')) { blocked.set(request._, Date.now() + seconds * 1000); console.warn(`Telegram: ${request._} must wait ${seconds} s`); }
+        throw new Refusal(error.code, error.text, seconds);
+      }
       finally { clearTimeout(timer); }
     },
     close,
@@ -75,6 +86,7 @@ const refusals: [RegExp, string][] = [
 export function explain(error: unknown) {
   if (error instanceof DeliveryError) return error;
   if (!(error instanceof Refusal)) return new DeliveryError('Sovg‘a akkauntiga ulanib bo‘lmadi', true);
+  if (/^FLOOD/.test(error.text)) return new DeliveryError(`Telegram sovg‘a akkauntini vaqtincha to‘xtatdi${error.wait ? `, ${error.wait < 90 ? `${error.wait} soniyadan` : `${Math.ceil(error.wait / 60)} daqiqadan`} keyin o‘zi ochiladi` : ', birozdan keyin o‘zi ochiladi'}. Ungacha qayta bosmang.`, error.wait <= 900, error.wait);
   const known = refusals.find(([pattern]) => pattern.test(error.text));
   return new DeliveryError(known?.[1] ?? `Telegram: ${error.text}`, !known && (error.code === 420 || error.code >= 500));
 }

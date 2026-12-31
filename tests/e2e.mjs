@@ -614,6 +614,9 @@ const tests = {
       assert.match(await why(order), reason); account.refuse = null;
     }
     assert.ok(await heard(ADMIN, 'Sovg‘a avtomatik ketmadi', order.id));
+    // Telegram wants to be left alone: said in plain words, and a short wait is waited out.
+    account.refuse = 'FLOOD_WAIT_1200'; order = await gift('rose', 5000); await reach(order, 'failed'); assert.match(await why(order), /20 daqiqadan keyin/); assert.match((await admin({ action: 'test_gift' })).error ?? '', /^$|daqiqadan/);
+    account.refuse = 'FLOOD_WAIT_3'; account.balance = 25; order = await gift('rose', 5000); await new Promise(resolve => setTimeout(resolve, 1500)); account.refuse = null; await reach(order, 'done'); account.balance = 0;
     account.username = null; order = await gift('rose', 5000); await reach(order, 'failed'); assert.match(await why(order), /username/); account.username = 'giftshop';
     await shop({ tonRate: 11000 }); order = await gift('angel', 10000); await reach(order, 'failed'); assert.match(await why(order), /Zarar/); await shop({ tonRate: 0 });
     assert.equal(world.payments.length, spent);
@@ -660,11 +663,11 @@ const tests = {
     order = (await ask(hour(3))).order; const refused = (await ask(hour(5), { recipient: 'receiver' })).order;
     account.balance = 0; const bought = world.payments.length;
     stopApp(); await new Promise(resolve => setTimeout(resolve, 1000));
-    await sql(`update starnex.orders set send_at = now() + interval '80 seconds' where id = '${order.id}'`); const at = Date.now() + 80_000;
+    await sql(`update starnex.orders set send_at = now() + interval '130 seconds' where id = '${order.id}'`); const at = Date.now() + 130_000;
     startApp(); await untilReady();
     const find = async wanted => (await me(id)).orders.find(o => o.id === wanted.id), until = async (wanted, test, ms) => { let found; for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 200))) { found = await find(wanted); if (test(found)) return found; } assert.fail(`gift is ${found.status} ${found.delivery}`); };
     assert.equal((await find(order)).delivery, null);
-    await until(order, o => o.delivery !== null, 40_000);
+    await until(order, o => o.delivery !== null, 110_000);
     assert.equal((await call(id, `/api/orders/${order.id}`, { action: 'cancel' })).status, 409);
     for (const end = at - 10_000; Date.now() < end && world.payments.length === bought; await new Promise(resolve => setTimeout(resolve, 200)));
     assert.equal(world.payments.length, bought + 1); assert.equal(account.given.length, given);
@@ -997,7 +1000,7 @@ const tests = {
     const heart = { kind: 'gift', gift: giftIds.heart, recipient: 'receiver', unitPrice: 3000 };
     assert.equal((await want(172, 5000, { ...heart, note: 'Kir: t.me/reklama' })).status, 400);
     const { order: first } = await want(172, 5000, { ...heart, note: 'Tug‘ilgan kuning bilan!' });
-    assert.deepEqual(first.thenBuy, { label: '💝 Yurakcha', recipient: 'receiver' });
+    assert.deepEqual(first.thenBuy, { label: '💝 Yurakcha', recipient: 'receiver', sendAt: null });
     assert.equal((await want(172, 5000, { ...heart, note: 'Tug‘ilgan kuning bilan!' })).order.id, first.id); // Pressed again: still one payment.
     await Promise.all([business(first.paymentAmount), business(first.paymentAmount), forward(ADMIN, first.paymentAmount)]);
     const made = await bought(172); assert.equal(made.length, 1); assert.deepEqual([made[0].status, made[0].note, (await me(172)).balance], ['paid', 'Tug‘ilgan kuning bilan!', 2000]);

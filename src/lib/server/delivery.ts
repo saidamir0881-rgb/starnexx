@@ -252,7 +252,7 @@ async function start(delivery: Delivery) {
   } catch (error) {
     const known = error instanceof DeliveryError;
     if (!known) console.error('Delivery failed:', error instanceof Error ? error.message : error);
-    if (known && error.retry && delivery.attempts < 3) return retryDelivery(delivery, ticks(6));
+    if (known && error.retry && delivery.attempts < 3) return retryDelivery(delivery, Math.max(ticks(6), error.after && error.after + 2));
     await giveUp(delivery, known ? error.message : 'Kutilmagan xato');
   }
 }
