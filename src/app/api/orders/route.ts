@@ -61,7 +61,7 @@ export function POST(request: Request) {
     const requestId = z.object({ requestId: z.string().uuid().optional() }), recipient = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,31}$/), unitPrice = z.number().int().optional();
     const goods = {
       stars: z.object({ kind: z.literal('stars'), recipient, quantity: z.number().int().min(1).max(1_000_000), unitPrice }),
-      gift: z.object({ kind: z.literal('gift'), gift: z.string().max(30), recipient, unitPrice, note: z.string().trim().max(noteLength).optional() }),
+      gift: z.object({ kind: z.literal('gift'), gift: z.string().max(30), recipient, unitPrice, note: z.string().trim().max(noteLength).optional(), sendAt: z.number().int().positive().optional() }),
       premium: z.object({ kind: z.literal('premium'), months: z.union([z.literal(3), z.literal(6), z.literal(12)]), recipient, unitPrice }),
     };
     const paid = z.object({ method: z.enum(['card', 'balance']) }).extend(requestId.shape);

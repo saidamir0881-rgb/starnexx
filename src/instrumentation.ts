@@ -10,9 +10,10 @@ export async function register() {
     runDeliveries();
     watchFragment();
     (await import('./lib/server/report')).watchReports();
-    const { watchWaiting, watchRentals, watchUnpaid, watchProfit } = await import('./lib/server/watch');
+    const { watchWaiting, watchRentals, watchUnpaid, watchProfit, watchGiftTimes } = await import('./lib/server/watch');
     watchWaiting(0);
     watchRentals(0);
+    watchGiftTimes(0);
     watchUnpaid(0);
     watchProfit();
     (await import('./lib/server/gift-list')).watchGifts();

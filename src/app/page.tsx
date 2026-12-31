@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, Clock3, Copy, Gift as GiftIcon, Headphones, History, Info, Menu, Pencil, Plus, RotateCcw, ShieldCheck, ShoppingBag, Star, TicketPercent, Trophy, UserRound, Wallet, X, Zap, Snowflake } from 'lucide-react';
 import { BankCard } from './bank-card';
-import { api, formatDate, leastTopup, money, mostTopup, statusLabel, topupFor, type Order } from './client';
-import { noteAllowed, noteIdeas, noteLength, orderLabel, type Gift } from './gifts';
+import { api, formatDate, isPlanned, leastTopup, money, mostTopup, statusLabel, topupFor, type Order } from './client';
+import { noteAllowed, noteIdeas, noteLength, orderLabel, sendTime, type Gift } from './gifts';
+import { GiftTime } from './gift-time';
 import type { PremiumPlan } from './premium';
 import type { RentItem, RentMore, RentPage, RentTerms } from './rent';
 import { HistoryPage, type Income, type Totals } from './history';
@@ -40,7 +41,7 @@ type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
 type Account = { /** What a regular customer gets. Null while the shop has no such thing. */ loyal: Loyal | null; /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; /** A sale only for this customer. */ own: OwnSale | null; income: Income[]; totals: Totals; /** Already bought in the limited sale: full prices from now on. */ saleUsed: boolean; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; /** Before any sale. */ starList: number; sale: Sale | null; /** The sale for everybody, without the customer's own. */ general?: Sale | null; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
+type Config = { pricePerStar: number; /** Before any sale. */ starList: number; sale: Sale | null; /** The sale for everybody, without the customer's own. */ general?: Sale | null; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; /** A gift can be planned for an hour. */ giftTimes: boolean; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; /** So'm put in this week. */ amount: number; isMe: boolean }> };
 
 const cleanUsername = (value: string) => value.replace(/^(https?:\/\/)?t\.me\//, '').replace(/[^a-zA-Z0-9_]/g, '');
@@ -68,6 +69,7 @@ export default function Home() {
   const [premiumSeen, setPremiumSeen] = useState(true);
   useEffect(() => { try { setPremiumSeen(localStorage.getItem('premium-seen') === '1'); } catch { /* storage may be blocked */ } }, []);
   const [username, setUsername] = useState('');
+  const [sendAt, setSendAt] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [recipient, setRecipient] = useState<Recipient | null>(null);
   const [topup, setTopup] = useState(String(leastTopup));
@@ -184,14 +186,15 @@ export default function Home() {
   // While something is in progress, keep its state fresh.
   const hasOpenOrders = Boolean(account?.orders.some(order => order.status === 'awaiting_payment' || order.status === 'paid'));
   // Automatic delivery takes seconds; an old paid order waits for the admin instead.
-  const isArriving = Boolean(account?.orders.some(order => order.status === 'paid' && Date.now() - Date.parse(order.createdAt) < 45 * 60_000));
+  const isArriving = Boolean(account?.orders.some(order => order.status === 'paid' && !isPlanned(order) && Date.now() - Date.parse(order.createdAt) < 45 * 60_000));
+  const onlyPlanned = Boolean(account?.orders.every(order => (order.status !== 'awaiting_payment' && order.status !== 'paid') || isPlanned(order)));
   const isSending = Boolean(account?.orders.some(order => order.status === 'paid' && ['queued', 'preparing', 'sending', 'landed'].includes(order.delivery ?? '')));
   useEffect(() => {
     if (!hasOpenOrders) return;
     let busy = false;
-    const timer = window.setInterval(() => { if (document.hidden || busy) return; busy = true; void refresh().finally(() => { busy = false; }); }, isSending ? 800 : isArriving ? 2000 : 5000);
+    const timer = window.setInterval(() => { if (document.hidden || busy) return; busy = true; void refresh().finally(() => { busy = false; }); }, isSending ? 800 : isArriving ? 2000 : onlyPlanned ? 20_000 : 5000);
     return () => window.clearInterval(timer);
-  }, [hasOpenOrders, isArriving, isSending, refresh]);
+  }, [hasOpenOrders, isArriving, isSending, onlyPlanned, refresh]);
 
   useEffect(() => {
     const button = window.Telegram?.WebApp?.BackButton;
@@ -260,7 +263,7 @@ export default function Home() {
   const start = (next: 'buy' | 'topup', amount?: number, item: Gift | null = null, months: PremiumPlan | null = null, to = '') => {
     if (!ready) return flash(authError || (config && !config.paymentsReady ? 'Do‘kon hozircha buyurtma qabul qilmayapti.' : 'Yuklanmoqda, biroz kuting.'));
     if (config?.closed && !account?.isAdmin) return flash(config.closed);
-    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setPlan(months); setUsername(to); setNote(''); setEditing(false); }
+    if (next === 'buy') { const n = amount ?? minStars; setQuantity(n); setGift(item); setPlan(months); setUsername(to); setNote(''); setSendAt(null); setEditing(false); }
     else setTopup(String(amount ?? leastTopup));
     setModal(next);
   };
@@ -270,7 +273,7 @@ export default function Home() {
     const item = order.kind === 'gift' ? gifts.find(gift => gift.id === order.gift) : undefined, months = order.kind === 'premium' ? plans.find(plan => plan.months === order.quantity) : undefined;
     return item || months ? () => start('buy', undefined, item ?? null, months ?? null, order.recipient) : null;
   };
-  const buying = plan ? { kind: 'premium', months: plan.months, recipient: username, unitPrice: plan.price } : gift ? { kind: 'gift', gift: gift.id, recipient: username, unitPrice: total, ...(note.trim() ? { note: note.trim() } : {}) } : { kind: 'stars', recipient: username, quantity, unitPrice: price };
+  const buying = plan ? { kind: 'premium', months: plan.months, recipient: username, unitPrice: plan.price } : gift ? { kind: 'gift', gift: gift.id, recipient: username, unitPrice: total, ...(note.trim() ? { note: note.trim() } : {}), ...(sendAt && config?.giftTimes ? { sendAt } : {}) } : { kind: 'stars', recipient: username, quantity, unitPrice: price };
   const noteWrong = gift !== null && !noteAllowed(note);
   const startRent = (item: RentItem, terms: RentTerms) => {
     if (!ready) return flash(authError || 'Yuklanmoqda, biroz kuting.');
@@ -297,11 +300,11 @@ export default function Home() {
     void refresh();
     if (shop?.sale?.limit) void loadConfig(); // One place less.
   });
-  const act = (id: string, action: 'claim' | 'cancel') => run(async () => {
+  const act = (id: string, action: 'claim' | 'cancel', planned = false) => run(async () => {
     const { chat } = await api<{ chat?: string | null }>(`/api/orders/${id}`, { action });
     await refresh();
     if (action === 'cancel') setModal(null);
-    if (action === 'cancel') return flash('Buyurtma bekor qilindi.');
+    if (action === 'cancel') return flash(planned ? 'Bekor qilindi, pul balansingizga qaytdi.' : 'Buyurtma bekor qilindi.');
     if (chat === '') return flash('Telegramda bot chatini ochib, chekni o‘sha yerga yuboring.');
     if (!chat) return;
     flash('Endi to‘lov chekini botga yuboring.');
@@ -415,20 +418,22 @@ export default function Home() {
         <RecipientCheck username={username} own={username.toLowerCase() === identity?.username?.toLowerCase()} premium={forPremium} complete={usernameOk} wrong={usernameWrong} checked={checked}/>
         {gift && <div className="gift-note"><label className="field-label" htmlFor="gift-note">Tabrik yozuvi <small>shart emas</small></label><input className="note-input" id="gift-note" maxLength={noteLength} autoComplete="off" placeholder="Masalan: Tug‘ilgan kuning bilan!" value={note} onChange={event => setNote(event.target.value)}/>
           {noteWrong ? <p className="adjust-error">Havola yoki @username yozib bo‘lmaydi</p> : <div className="note-ideas">{noteIdeas.map(idea => <button key={idea} className={note === idea ? 'selected' : ''} onClick={() => setNote(note === idea ? '' : idea)}>{idea}</button>)}</div>}</div>}
+        {gift && config?.giftTimes && <GiftTime value={sendAt} onChange={setSendAt}/>}
         {gift && <div className="service-note"><GiftIcon size={17}/><span>Sovg‘ani sizning o‘rningizga STARNEX yuboradi. Qabul qiluvchi yuborgan akkauntni ko‘radi, boshqalarga ismi ko‘rinmaydi.</span></div>}
         <div className="review-list"><div><span>Kimga</span><strong>{usernameOk ? `@${username}` : '—'}</strong></div><div><span>Balansingiz</span><strong>{money(balance)}</strong></div>{was > total && <div><span>Avvalgi narx</span><strong><s className="was">{money(was)}</s></strong></div>}<div className="review-total"><span>Narx</span><strong>{money(total)}</strong></div></div>
-        {short > 0 && <div className="service-note"><Zap size={17}/><span>{balance > 0 ? `Balansingizda ${money(short)} yetmaydi. ` : ''}Kartadan <b>{money(topupFor(short))}</b> o‘tkazasiz, pul tushishi bilan xarid o‘zi yo‘lga chiqadi.{topupFor(short) > short ? ` Ortgan ${money(topupFor(short) - short)} balansingizda qoladi.` : ''}</span></div>}
+        {short > 0 && <div className="service-note"><Zap size={17}/><span>{balance > 0 ? `Balansingizda ${money(short)} yetmaydi. ` : ''}Kartadan <b>{money(topupFor(short))}</b> o‘tkazasiz, {gift && sendAt ? <>pul tushsa, sovg‘a <b>{sendTime(sendAt * 1000)}</b> da o‘zi ketadi.</> : 'pul tushishi bilan xarid o‘zi yo‘lga chiqadi.'}{topupFor(short) > short ? ` Ortgan ${money(topupFor(short) - short)} balansingizda qoladi.` : ''}</span></div>}
         <button className="primary-button shine" disabled={busy || noteWrong || (!gift && !plan && !quantityOk(quantity)) || !checked || checked.status === 'missing' || (plan !== null && checked.status !== 'found')} onClick={() => submit(short > 0 ? { kind: 'balance', amount: topupFor(short), buy: buying } : { ...buying, method: 'balance' })}>{busy ? 'Kuting…' : !username ? 'Avval username kiriting' : short > 0 ? `Kartadan to‘lash, ${money(topupFor(short))}` : 'Balansdan to‘lash'} <ArrowRight size={18}/></button>
         {!gift && !plan && !editing && <button className="edit-amount" onClick={() => setEditing(true)}><Pencil size={16}/> Boshqa miqdor kiritish</button>}</>}
       {modal === 'rent' && rent && <RentOrder key={rent.more?.order ?? rent.item.id} endsAt={rent.more?.endsAt} item={rent.item} terms={rent.terms} balance={balance} busy={busy} resume={rent.resume} openLink={openConfirm} flash={flash}
         onTopup={short => start('topup', topupFor(short))} onPay={(days, price) => submit({ kind: 'nft', nft: rent.item.id, days, method: 'balance', unitPrice: price, extend: rent.more?.order })}/>}
       {modal === 'topup' && <><label className="field-label" htmlFor="topup">Summa (so‘m)</label><div className="quantity-input"><input id="topup" type="number" inputMode="numeric" min={leastTopup} max={mostTopup} step="1" value={topup} onChange={event => setTopup(event.target.value)}/><span>so‘m</span></div><div className="form-hint">{leastTopup.toLocaleString('ru-RU')} dan {mostTopup.toLocaleString('ru-RU')} so‘mgacha</div><div className="preset-grid">{[5000, 10000, 20000, 30000, 50000, 100000].map(n => <button className={topupAmount === n ? 'selected' : ''} key={n} onClick={() => setTopup(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div><button className="primary-button" disabled={busy || !Number.isInteger(topupAmount) || topupAmount < leastTopup || topupAmount > mostTopup} onClick={() => submit({ kind: 'balance', amount: topupAmount })}>{busy ? 'Kuting…' : 'Davom etish'} <ArrowRight size={18}/></button></>}
-      {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>{payOrder.thenBuy ? <>Pul tushishi bilan <b>{payOrder.thenBuy.label} → @{payOrder.thenBuy.recipient}</b> o‘zi yo‘lga chiqadi.</> : <>Balansingizga <b>{money(payOrder.total)}</b> tushadi.</>} {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="exact-note"><Info size={17}/><span>Aynan <b>{money(payOrder.paymentAmount)}</b> tashlang. Boshqa summa tashlasangiz, pul balansingizga o‘zi tushmaydi.</span></div><BankCard number={account?.card ?? ''} name={account?.cardName ?? ''} onCopy={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}/>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>{payOrder.checkAt ? 'Chekingiz adminda, tekshirilyapti. Natija bot orqali keladi.' : 'To‘lov chekini botga yuboring: admin tekshirib, tasdiqlaydi.'}</span></div>}</div>{payOrder.claimedAt && !payOrder.checkAt && <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Chekni botga yuborish <ArrowRight size={18}/></button>}{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘ladim <Check size={18}/></button></div>}</>
+      {modal === 'pay' && payOrder && (payOrder.status === 'awaiting_payment' ? <><div className="payment-confirmation"><span className="eyebrow">AYNAN SHU SUMMANI O‘TKAZING</span><strong>{money(payOrder.paymentAmount)}</strong><button className="back-button" onClick={() => copy(String(payOrder.paymentAmount), 'Summa nusxalandi')}><Copy size={16}/> Summani nusxalash</button><p>{payOrder.thenBuy ? <>Pul tushishi bilan <b>{payOrder.thenBuy.label} → @{payOrder.thenBuy.recipient}</b> {payOrder.thenBuy.sendAt ? `${sendTime(payOrder.thenBuy.sendAt * 1000)} da o‘zi ketadi.` : 'o‘zi yo‘lga chiqadi.'}</> : <>Balansingizga <b>{money(payOrder.total)}</b> tushadi.</>} {formatDate(payOrder.expiresAt).slice(-5)} gacha to‘lang.</p><div className="exact-note"><Info size={17}/><span>Aynan <b>{money(payOrder.paymentAmount)}</b> tashlang. Boshqa summa tashlasangiz, pul balansingizga o‘zi tushmaydi.</span></div><BankCard number={account?.card ?? ''} name={account?.cardName ?? ''} onCopy={() => copy((account?.card || '').replace(/\D/g, ''), 'Karta raqami nusxalandi')}/>{!payOrder.claimedAt && <PayTimer order={payOrder}/>}{payOrder.claimedAt && <div className="service-note"><Clock3 size={17}/><span>{payOrder.checkAt ? 'Chekingiz adminda, tekshirilyapti. Natija bot orqali keladi.' : 'To‘lov chekini botga yuboring: admin tekshirib, tasdiqlaydi.'}</span></div>}</div>{payOrder.claimedAt && !payOrder.checkAt && <button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>Chekni botga yuborish <ArrowRight size={18}/></button>}{!payOrder.claimedAt && <div className="modal-actions"><button className="back-button" disabled={busy} onClick={() => act(payOrder.id, 'cancel')}>Bekor qilish</button><button className="primary-button" disabled={busy} onClick={() => act(payOrder.id, 'claim')}>To‘ladim <Check size={18}/></button></div>}</>
         : <>{payOrder.kind !== 'balance' && (payOrder.status === 'paid' || payOrder.status === 'completed') && <DeliveryTrack order={payOrder} star={<Stars size={30}/>}/>}<div className="review-list"><div><span>Buyurtma</span><strong>{orderLabel(payOrder).replace('🖼 ', '')}</strong></div><div><span>To‘lov</span><strong>{money(payOrder.paymentAmount)}</strong></div><div><span>Holati</span><strong>{statusLabel(payOrder)}</strong></div></div>
           {payOrder.kind === 'nft' && payOrder.status === 'paid' && payOrder.delivery === 'failed' && payOrder.rentEndsAt && <RentAgain order={payOrder.id} openLink={openConfirm} flash={flash} onDone={() => void refresh()}/>}
           {payOrder.extendable && account?.extending && <button className="primary-button shine rent-more" disabled={busy} onClick={() => run(async () => { setRent(await askMore(payOrder.id)); setModal('rent'); })}><Clock3 size={18}/> {busy ? 'Kuting…' : 'Ijarani uzaytirish'}</button>}
           {payOrder.kind === 'balance' && payOrder.status === 'completed' && <div className="service-note success-pop"><Check size={18}/><span>Balansingizga {money(payOrder.total)} qo‘shildi.{payOrder.thenOrder && payOrder.thenBuy ? ` ${payOrder.thenBuy.label} shu puldan olindi.` : ''}</span></div>}
           {payOrder.thenNote && <div className="service-note warning"><Info size={17}/><span>Xarid o‘zi ketmadi: {payOrder.thenNote} Pulingiz balansda, qaytadan olishingiz mumkin.</span></div>}
+          {isPlanned(payOrder) && <CancelPlan key={payOrder.id} busy={busy} onCancel={() => act(payOrder.id, 'cancel', true)}/>}
           {payOrder.note && <div className="service-note"><GiftIcon size={17}/><span>Tabrik: {payOrder.note}</span></div>}
           {payOrder.status === 'completed' && repeat(payOrder) && <button className="primary-button again-button" onClick={repeat(payOrder)!}><RotateCcw size={17}/> Yana olish</button>}
           {payOrder.status === 'expired' && <div className="service-note warning"><Info size={17}/><span>To‘lov vaqti tugadi, endi pul o‘tkazmang. {payOrder.checkAt ? 'Chekingiz tekshirilmoqda.' : 'Agar pul o‘tkazgan bo‘lsangiz, chekni botga yuboring.'}</span></div>}
@@ -439,6 +444,13 @@ export default function Home() {
       {modal === 'help' && <><div className="help-box"><span className="help-star">⭐</span><div><strong>Telegram Stars nima?</strong><p>Stars — Telegram ichidagi raqamli mahsulotlar, bot va mini applarda ishlatiladigan virtual valyuta.</p></div></div><div className="help-box"><Zap/><div><strong>Qanday buyurtma beraman?</strong><p>Stars yoki sovg‘ani tanlang, username yozing va ko‘rsatilgan summani aynan o‘tkazing. Pul tushishi bilan xarid o‘zi yo‘lga chiqadi. 5 daqiqada tushmasa, “To‘ladim”ni bosib, chekni botga yuboring.</p></div></div><div className="help-box"><Headphones/><div><strong>Muammo bo‘ldimi?</strong><p>Qanday savol bo‘lsa ham @{supportName} ga yozing. To‘lov chekini ham yuborsangiz, tezroq hal bo‘ladi.</p></div></div><button className="primary-button" onClick={() => openSupport()}>Yordam xizmatiga yozish <Headphones size={18}/></button></>}
     </section></div>}
   </main>;
+}
+
+/** Asks once more before a planned gift is called off. */
+function CancelPlan({ busy, onCancel }: { busy: boolean; onCancel: () => void }) {
+  const [asked, setAsked] = useState(false);
+  return asked ? <div className="cancel-plan"><p>Sovg‘a yuborilmaydi, pul balansingizga qaytadi. Bekor qilaymi?</p><div><button className="back-button" disabled={busy} onClick={() => setAsked(false)}>Yo‘q</button><button className="back-button danger" disabled={busy} onClick={onCancel}>{busy ? 'Kuting…' : 'Ha, bekor qilish'}</button></div></div>
+    : <button className="back-button cancel-ask" onClick={() => setAsked(true)}><X size={16}/> Sovg‘ani bekor qilish</button>;
 }
 
 function PageTitle({ title, subtitle, icon: Icon = Trophy }: { title: string; subtitle: string; icon?: typeof Trophy }) { return <div className="page-title"><div><span className="eyebrow">STARNEX</span><h1>{title}</h1><p>{subtitle}</p></div><div className="page-title-icon"><Icon size={22}/></div></div>; }

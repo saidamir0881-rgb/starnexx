@@ -1,5 +1,6 @@
 import { closedNote } from '@/app/support';
 import { currentSale, starPrice, getConfig, missingSettings, premiumPlans, weeklyPrizes } from '@/lib/server/config';
+import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
 import { limitVisitor } from '@/lib/server/guard';
 import { respond } from '@/lib/server/http';
@@ -18,6 +19,7 @@ export function GET(request: Request) {
     return {
       pricePerStar: starPrice(config), starList: config.pricePerStar, sale: Math.max(sale.stars, sale.gifts, sale.premium, ...Object.values(sale.items)) ? sale : null, minStars: config.minStars, maxStars: config.maxStars,
       cashbackPercent: config.cashbackPercent, ranking: config.rankingOn === 1, weeklyPrizes: config.rankingOn ? weeklyPrizes(config) : [], gifts: config.giftsOn ? await shopGifts(config) : [],
+      giftTimes: config.giftsOn === 1 && config.autoGift === 1 && !missingGiftSettings().length,
       premium: config.premiumOn ? premiumPlans(config) : [], premiumAsk: !config.premiumOn && config.premiumAsk === 1,
       renting: config.rentOn === 2 && !missingRentSettings().length,
       promo: config.promoOn === 1,

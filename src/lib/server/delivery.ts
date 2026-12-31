@@ -4,8 +4,8 @@ import { checkLogin, createInvoice, missingFragmentSettings, purchaseFinished, r
 import { explain, missingGiftSettings, openGiftAccount, warmGiftAccount, Refusal, type GiftAccount } from './gift-account';
 import { shopGifts } from './gift-list';
 import { MarketError, missingRentSettings, rentedUntil, rentPayment, showRented } from './rent';
-import { canPay, claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getRental, getShopConfig, markRented, returnRental, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
-import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceLowWallet, announceRentReturned } from './telegram';
+import { canPay, claimDelivery, failDelivery, finishDelivery, getActiveDelivery, getRental, getShopConfig, holdGift, markRented, returnGift, returnRental, markFunded, markLanded, noteFragmentLogin, parkDelivery, recordGift, recordSending, retryDelivery, type Delivery } from './store';
+import { announceDelivery, announceDeliveryDoubt, announceDeliveryProblem, announceFragmentLogin, announceGiftReturned, announceLowWallet, announceRentReturned } from './telegram';
 import { watchRentals } from './watch';
 import { broadcast, findPayment, missingWalletSettings, signPayment, tonPrice, walletAddress, walletState } from './ton';
 
@@ -131,6 +131,9 @@ async function giveGift(delivery: Delivery) {
       return await buy(delivery, { username, quantity: Math.max(50, short) });
     }
     step('gift prepared');
+    const early = (delivery.sendAt ?? 0) * 1000 - Date.now();
+    if (early > 8000) return await holdGift(delivery);
+    if (early > 0) await wait(early); // On the stroke of the hour.
     // From here on the gift may have been paid, whatever happens to this process.
     if (await recordGift(delivery, form.id, before)) await payGift({ ...delivery, state: 'sending', stage: 'gift', formId: form.id, confirm: before, sentAt: now() }, account, peer, true);
   } catch (error) {
@@ -149,8 +152,7 @@ async function payGift(delivery: Delivery, account: GiftAccount, peer: Awaited<R
       const before = delivery.confirm as string[];
       if (!gave.some(id => !before.includes(id))) {
         if (!first) return doubt(delivery, `Sovg‘a ketgan-ketmagani aniqlanmadi (${error.text})`);
-        const reason = explain(error).message, order = await failDelivery(delivery, reason);
-        return void (order && await announceDeliveryProblem(order, reason));
+        return giveUp(delivery, explain(error).message);
       }
     }
   }
@@ -186,6 +188,10 @@ export async function testGiftAccount() {
 
 /** Gives an order back after a failure that took no money: to the admin, or for a rental to the buyer's balance. */
 async function giveUp(delivery: Delivery, reason: string) {
+  if (delivery.kind === 'gift' && delivery.sendAt) {
+    const order = await returnGift(delivery, reason);
+    return void (order && await announceGiftReturned(order, reason));
+  }
   const returned = delivery.kind === 'nft' ? await returnRental(delivery, reason) : null;
   if (returned) return void await announceRentReturned(returned, reason);
   const order = await failDelivery(delivery, reason);

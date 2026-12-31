@@ -1,4 +1,4 @@
-import { itemLabel, orderLabel } from '@/app/gifts';
+import { itemLabel, orderLabel, sendTime } from '@/app/gifts';
 import { saleTime, type OwnSale } from '@/app/sale';
 import { supportName, supportUrl } from '@/app/support';
 import type { Screen } from './bot';
@@ -8,7 +8,7 @@ import { allow } from './guard';
 import { noteStart } from './growth';
 import { addWords, mayAsk, rate, showReview } from './reviews';
 import { audit } from './stats';
-import { watchWaiting } from './watch';
+import { watchGiftTimes, watchWaiting } from './watch';
 import { attachCheck, completeOrder, confirmByReceipt, confirmManually, extendingWorks, findByReceipt, getOrder, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
@@ -85,6 +85,8 @@ export const notifyAdmins = (text: string, buttons?: unknown[][]) => Promise.all
 /** New Stars order with the money already in: someone has to deliver it. */
 export async function announcePaidOrder(order: Order) {
   watchWaiting();
+  // It waits for the hour that the buyer chose.
+  if (order.sendAt && !order.delivery && new Date(order.sendAt).getTime() > Date.now()) return watchGiftTimes();
   // The queue delivers it and speaks up only when it cannot.
   if (order.delivery === 'queued') return void import('./delivery').then(({ runDeliveries }) => runDeliveries());
   if (order.kind === 'gift') return void await notifyAdmins(`🎁 Sovg‘a yuborish kerak\n${promise}\n\nKimga: @${order.recipient}\nSovg‘a: ${itemLabel(order)} (${order.quantity} ⭐)${noteLine(order)}\nTo‘langan: ${som(order.paymentAmount)}\nBuyurtma: ${order.id}\n\n1. Profilni oching va “Sovg‘a yuborish”ni (Send a Gift) bosing.\n2. ${itemLabel(order)}ni tanlab, “Ismimni yashirish”ni (Hide My Name) yoqing${order.note ? ', tabrikni ham yozing' : ''}.\n3. Yuborgandan keyingina “Yetkazildi”ni bosing.`,
@@ -110,6 +112,10 @@ export const announceRentReturned = (order: Order, reason: string) => Promise.al
   notify(order.userId, order.extension ? `↩️ ${itemLabel(order)}: ijara uzaytirilmadi. ${som(order.total)} balansingizga qaytarildi. NFT avvalgi muddatigacha profilingizda turadi.`
     : `↩️ ${itemLabel(order)}: ijara olib bo‘lmadi. ${som(order.total)} balansingizga qaytarildi, boshqa NFT tanlashingiz mumkin.`),
   notifyAdmins(`⚠️ NFT ijara olinmadi, mijozga pul qaytarildi\n\nSabab: ${reason}\nHamyondan pul yechilmagan.\n\n${rentLines(order)}`),
+]);
+export const announceGiftReturned = (order: Order, reason: string) => Promise.all([
+  notify(order.userId, `↩️ ${itemLabel(order)} → @${order.recipient}: sovg‘a yuborilmadi${/yopib|username/.test(reason) ? ` (${reason})` : ''}. ${som(order.total)} balansingizga qaytarildi.`, shopButton()),
+  notifyAdmins(`⚠️ Vaqtga qo‘yilgan sovg‘a ketmadi, mijozga pul qaytarildi\n\nSabab: ${reason}\n\n${giftLines(order)}`),
 ]);
 /** Whether this buyer may add days to a rental now. */
 export async function mayExtend(userId: number) {
@@ -153,7 +159,7 @@ export const announceFragmentLogin = (problem: string | null) => notifyAdmins(pr
 export async function announceConfirmedPayment(order: Order) {
   if (order.thenOrder) {
     const next = await getOrder(order.thenOrder);
-    return void await Promise.all([announcePaidOrder(next), notify(order.userId, `🎉 To‘lov tasdiqlandi!\n\n${itemLabel(next)} → @${next.recipient} yo‘lga chiqdi. Boshqa hech narsa qilish shart emas, yetib borgach shu yerga yozamiz.`)]);
+    return void await Promise.all([announcePaidOrder(next), notify(order.userId, `🎉 To‘lov tasdiqlandi!\n\n${itemLabel(next)} → @${next.recipient} ${next.sendAt && !next.delivery ? `${sendTime(next.sendAt)} da o‘zi ketadi` : 'yo‘lga chiqdi'}. Boshqa hech narsa qilish shart emas, yetib borgach shu yerga yozamiz.`)]);
   }
   if (order.kind === 'balance') return notify(order.userId, `🎉 To‘lov tasdiqlandi! Balansingizga ${som(order.total)} qo‘shildi.${order.thenNote ? `\n\nXarid o‘zi ketmadi: ${order.thenNote}\nPulingiz balansda, do‘konni ochib qaytadan olishingiz mumkin.` : ''}`, order.thenNote ? shopButton() : undefined);
   // The delivery does not wait for this message.

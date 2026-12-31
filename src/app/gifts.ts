@@ -41,3 +41,12 @@ export function itemLabel(order: Pick<Order, 'kind' | 'gift' | 'giftLabel' | 'qu
   return order.giftLabel ?? (gift ? `${gift.emoji} ${gift.name}` : '🎁 Sovg‘a');
 }
 export const orderLabel = (order: Pick<Order, 'kind' | 'gift' | 'giftLabel' | 'quantity' | 'recipient'>) => order.kind === 'balance' || order.kind === 'nft' ? itemLabel(order) : `${itemLabel(order)} → @${order.recipient}`;
+
+/** How far ahead a gift can be planned. The free server has to stay awake all that time. */
+export const planDays = 7;
+const monthNames = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+/** "1-yanvar, 09:00" by the clock of Tashkent, wherever the reader is. */
+export function sendTime(at: string | number | Date) {
+  const day = new Date(new Date(at).getTime() + 5 * 3600_000);
+  return `${day.getUTCDate()}-${monthNames[day.getUTCMonth()]}, ${String(day.getUTCHours()).padStart(2, '0')}:${String(day.getUTCMinutes()).padStart(2, '0')}`;
+}

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Award, ArrowLeft, Bell, Bot, ChartColumn, ChevronRight, CircleCheck, CreditCard, Crown, DatabaseBackup, Gift as GiftIcon, Image as ImageIcon, Send, Store, Trophy, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Percent, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
-import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
-import { giftSizes, orderLabel, type Gift } from '../gifts';
+import { api, formatDate, isPlanned, money, statusLabel, type DeliveryState, type Order } from '../client';
+import { giftSizes, orderLabel, sendTime, type Gift } from '../gifts';
 import { PremiumSettings } from './premium';
 import { RentSettings } from './rent';
 import { LoyalSettings } from './loyal';
@@ -259,6 +259,7 @@ function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { da
 
 /** Says in plain words what the admin has to do with an order. */
 const nextStep = (order: AdminOrder) => {
+  if (isPlanned(order)) return 'Hech narsa qilmang, vaqti kelganda o‘zi yuboriladi.';
   if (order.status === 'paid') return order.delivery === 'review' ? '' : order.delivery && deliveryLabels[order.delivery] ? 'Hech narsa qilmang, o‘zi yuborilyapti.' : 'Mijoz to‘lagan. Yuboring, keyin “Yetkazildi”ni bosing.';
   if (order.claimedAt && !order.rejectedAt && ['awaiting_payment', 'expired'].includes(order.status)) return `Kartangizga aynan ${money(order.paymentAmount)} tushganmi? Tushgan bo‘lsa, “Pul tushgan”ni bosing.`;
   return '';
@@ -337,6 +338,7 @@ export default function AdminPage() {
           <div className="admin-order-meta"><span>{order.buyerUsername ? `@${order.buyerUsername}` : order.buyerName || order.userId}</span><span>{formatDate(order.createdAt)}</span><code>{order.id.slice(0, 8)}</code></div>
           {order.status === 'paid' && order.delivery && deliveryLabels[order.delivery] && <p className="delivery-note"><Bot size={15}/> {deliveryLabels[order.delivery]}</p>}
           {problems.has(order.id) && <p className={`delivery-note ${order.delivery === 'review' ? 'danger' : 'bad'}`}><ShieldAlert size={15}/> {order.delivery === 'review' && 'QAYTA YUBORMANG, avval tarixni tekshiring. '}{problems.get(order.id)}</p>}
+          {isPlanned(order) && <p className="delivery-note"><Clock3 size={15}/> {sendTime(order.sendAt!)} da o‘zi ketadi, mijoz shu vaqtni tanlagan</p>}
           {order.note && <p className="delivery-note"><GiftIcon size={15}/> Tabrik: {order.note}</p>}
           {order.thenBuy && !order.thenOrder && <p className="delivery-note"><Bot size={15}/> {order.thenNote ? `Xarid o‘zi ketmadi: ${order.thenNote} Pul balansda.` : `To‘lovdan keyin o‘zi ketadi: ${order.thenBuy.label} → @${order.thenBuy.recipient}`}</p>}
           {nextStep(order) && <p className="next-step">{nextStep(order)}</p>}

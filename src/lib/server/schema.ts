@@ -242,6 +242,9 @@ create table if not exists starnex.personal_sales (
 alter table starnex.orders add column if not exists personal boolean not null default false;
 -- Bought at a regular customer's price: it takes no turn of a personal sale.
 alter table starnex.orders add column if not exists loyal boolean not null default false;
+-- A gift for a chosen hour: when it is to arrive, and when it was handed to the queue (a minute before).
+alter table starnex.orders add column if not exists send_at timestamptz;
+alter table starnex.orders add column if not exists released_at timestamptz;
 -- What the admin wants to remember about a customer. Customers never see it.
 alter table starnex.users add column if not exists admin_note text;
 -- Who a message is for (see audience.ts), how many they were at the start, and the personal sale that comes with it.

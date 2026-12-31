@@ -2,15 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Clock3, Send, ShoppingBag, UserRound, Wallet } from 'lucide-react';
-import { isByHand, minutesSincePaid, type Order, type OrderStatus } from './client';
+import { isByHand, isPlanned, minutesSincePaid, type Order, type OrderStatus } from './client';
 import { NftArt } from './nft-art';
-import { itemLabel } from './gifts';
+import { itemLabel, sendTime } from './gifts';
 
 const PARTY_MS = 5200;
 const COUNT_MS = 1100;
 /** Money that came without an order: from the admin, or a weekly bonus. */
 export type Credit = { id: number; amount: number };
-export type Party = { id: string; kind: 'topup' | 'paid' | 'late' | 'stars' | 'gift'; orderId?: string; outOfStock?: boolean; amount: number; recipient: string; label?: string; rent?: boolean; extension?: boolean };
+export type Party = { id: string; kind: 'topup' | 'paid' | 'late' | 'stars' | 'gift'; orderId?: string; outOfStock?: boolean; amount: number; recipient: string; label?: string; rent?: boolean; extension?: boolean; /** The hour a planned gift leaves. */ at?: string };
 
 /** `late`: paid, but the admin has to send it. */
 type Stage = OrderStatus | 'late';
@@ -20,7 +20,7 @@ function partyFor(order: Order, before: Stage | undefined): Party | null {
   const stage = stageOf(order);
   // An order seen for the first time is not news: it was just created, or belongs to another device.
   if (!before || before === stage) return null;
-  const base = { id: `${order.id}:${stage}`, orderId: order.id, outOfStock: order.outOfStock, recipient: order.recipient, rent: order.kind === 'nft', extension: order.extension, label: order.kind === 'stars' ? undefined : itemLabel(order).replace('🖼 ', '') };
+  const base = { id: `${order.id}:${stage}`, orderId: order.id, outOfStock: order.outOfStock, recipient: order.recipient, rent: order.kind === 'nft', extension: order.extension, at: isPlanned(order) ? sendTime(order.sendAt!) : undefined, label: order.kind === 'stars' ? undefined : itemLabel(order).replace('🖼 ', '') };
   if (order.kind === 'balance') return order.status === 'completed' ? { ...base, kind: 'topup', amount: order.total } : null;
   if (order.status === 'completed') return { ...base, kind: order.kind === 'stars' ? 'stars' : 'gift', amount: order.quantity };
   if (stage === 'late' && order.kind === 'nft') return null; // Its window says what to do.
@@ -100,7 +100,7 @@ export function Celebration({ party, star, onClose }: { party: Party; star: Reac
   const item = party.label ?? `${party.amount.toLocaleString('ru-RU')} Stars`, arrived = party.kind === 'stars' || party.kind === 'gift';
   const [title, text] = {
     topup: [<>+<CountUp value={party.amount}/> so‘m</>, 'Balansingizga tushdi'],
-    paid: ['To‘lov qabul qilindi', `${item} yo‘lga chiqdi`],
+    paid: ['To‘lov qabul qilindi', party.at ? `${item} ${party.at} da o‘zi ketadi` : `${item} yo‘lga chiqdi`],
     late: ['10 daqiqa ichida tushadi', `${party.outOfStock ? 'Do‘kon zaxirasi vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} ${item} ni admin o‘zi yuboradi.`],
     gift: ['Rahmat!', party.rent ? `${item} ${party.extension ? 'qo‘shildi' : 'profilingizga chiqdi'}` : `${item} @${party.recipient} ga yetib bordi`],
     stars: ['Rahmat!', <><CountUp value={party.amount}/> Stars @{party.recipient} ga yetib bordi</>],
@@ -121,19 +121,20 @@ const Clock = () => <svg className="clock" viewBox="0 0 24 24" width="58" height
 export function DeliveryTrack({ order, star }: { order: Order; star: React.ReactNode }) {
   const done = order.status === 'completed', late = isByHand(order), overdue = late && minutesSincePaid(order) > 15;
   const item = order.kind === 'nft' ? itemLabel(order).replace('🖼 ', '') : order.kind !== 'stars' ? itemLabel(order) : `${order.quantity.toLocaleString('ru-RU')} Stars`;
-  const state = done ? 'done' : late ? 'late' : 'going';
+  const planned = isPlanned(order), state = done ? 'done' : planned ? 'planned' : late ? 'late' : 'going';
   const rent = order.kind !== 'nft' ? null : done ? ['Rahmat!', `${item} ${order.extension ? 'qo‘shildi' : 'profilingizga chiqdi'}.${order.rentEndsAt ? ` ${new Date(order.rentEndsAt).toLocaleDateString('ru-RU')} gacha turadi.` : ''}`]
     : order.delivery === 'failed' && order.rentEndsAt ? ['Profilga hali chiqmadi', 'Ijara boshlandi. Pastdagi tugma bilan Telegram’ni qayta ulang, NFT profilingizga chiqadi.']
       : late ? ['Admin tekshiryapti', 'Buyurtmangiz saqlangan, qayta to‘lamang. Natija bot orqali keladi.']
         : order.extension ? ['Uzaytirilyapti…', 'Bir daqiqacha vaqt oladi, NFT profilingizda turaveradi. Oynani yopsangiz ham bo‘ladi.'] : ['Ijara olinyapti…', `${item} bir daqiqacha ichida profilingizga chiqadi. Oynani yopsangiz ham bo‘ladi.`];
-  const [title, text] = rent ?? (done ? ['Rahmat!', `${item} @${order.recipient} ga yetib bordi.`]
+  const [title, text] = rent ?? (planned ? [`${sendTime(order.sendAt!)} da ketadi`, `${item} @${order.recipient} ga aynan shu soatda (Toshkent vaqti) o‘zi yuboriladi. Pul to‘langan, boshqa hech narsa qilish shart emas.`]
+    : done ? ['Rahmat!', `${item} @${order.recipient} ga yetib bordi.`]
     : overdue ? ['Biroz kechikyapti', 'Buyurtmangiz saqlangan, admin yuboradi. Shoshilinch bo‘lsa, pastdagi yordamga yozing.']
       : late ? ['10 daqiqa ichida tushadi', `${order.outOfStock ? 'Do‘kon zaxirasi vaqtincha tugadi.' : 'To‘lovingiz qabul qilindi.'} Admin o‘zi yuboradi.`]
         : [{ sending: 'Yuborilmoqda…', landed: 'Yetib boryapti…' }[order.delivery as string] ?? 'Tayyorlanmoqda…', `${item} @${order.recipient} ga yo‘l oldi. Oynani yopsangiz ham bo‘ladi.`]);
   return <div className={`track ${state}`} role="status" key={state}>
     <div className="track-road"><span className="track-end"><ShoppingBag size={20}/></span>
       <span className="track-line"><i/><b>{order.kind === 'nft' ? <NftArt size={32}/> : order.kind !== 'stars' ? <span className="track-gift">{item.split(' ')[0]}</span> : star}</b></span>
-      <span className="track-end to">{done ? <Tick/> : late ? <Clock3 size={20}/> : <UserRound size={20}/>}</span></div>
+      <span className="track-end to">{done ? <Tick/> : late || planned ? <Clock3 size={20}/> : <UserRound size={20}/>}</span></div>
     <strong>{state === 'going' && <Send size={17}/>}{title}</strong><p>{text}</p>
   </div>;
 }

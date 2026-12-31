@@ -632,6 +632,53 @@ const tests = {
     assert.equal((await gift('rose', 5000)).delivery, null);
     await shop({ giftsOn: 0, autoDelivery: 0, dailyStars: 5000 });
   },
+  async 'a gift can be planned for a whole hour, and leaves on the stroke of it'() {
+    const { account } = world, id = 12397, hour = n => (Math.floor(Date.now() / 3600_000) + n) * 3600;
+    await me(id); await fund(id, 100_000);
+    await shop({ giftsOn: 1, gift15: 3500, dailyStars: 100000, autoGift: 0, tonRate: 0 });
+    const ask = (sendAt, extra = {}) => call(id, '/api/orders', { kind: 'gift', gift: giftIds.rose, method: 'balance', recipient: 'receiver', unitPrice: 5000, sendAt, ...extra });
+    assert.equal((await call(id, '/api/config')).giftTimes, false); assert.equal((await ask(hour(3))).status, 409);
+    await shop({ autoGift: 1 }); assert.equal((await call(id, '/api/config')).giftTimes, true);
+    // Only whole hours, neither past nor too far ahead. Stars cannot be planned.
+    assert.equal((await ask(hour(3) + 60)).status, 400); assert.equal((await ask(hour(24 * 8))).status, 400); assert.equal((await ask(hour(0))).status, 409);
+    assert.equal((await me(id)).balance, 100_000);
+    const waiting = async () => (await call(ADMIN, '/api/admin')).stats.waiting, before = await waiting(), given = account.given.length;
+    // The money leaves at once; taking it back returns it once.
+    let { order } = await ask(hour(3));
+    assert.deepEqual([order.status, order.delivery, Date.parse(order.sendAt) / 1000], ['paid', null, hour(3)]);
+    assert.deepEqual([(await me(id)).balance, await waiting()], [95_000, before]); assert.ok(!told(ADMIN, order.id));
+    assert.equal((await call(12396, `/api/orders/${order.id}`, { action: 'cancel' })).status, 404);
+    assert.equal((await call(id, `/api/orders/${order.id}`, { action: 'cancel' })).status, 200); assert.equal((await call(id, `/api/orders/${order.id}`, { action: 'cancel' })).status, 409);
+    assert.deepEqual([(await me(id)).balance, (await me(id)).orders.find(o => o.id === order.id).status], [100_000, 'refunded']);
+    // The money comes by card: the hour goes with it.
+    const poor = 12398; await me(poor);
+    const { order: topup } = await call(poor, '/api/orders', { kind: 'balance', amount: 5000, buy: { kind: 'gift', gift: giftIds.rose, recipient: 'receiver', unitPrice: 5000, sendAt: hour(4) } });
+    assert.equal(topup.thenBuy.sendAt, hour(4)); await admin({ action: 'confirm', id: topup.id });
+    const later = (await me(poor)).orders.find(o => o.kind === 'gift'); assert.deepEqual([later.status, later.delivery, Date.parse(later.sendAt) / 1000], ['paid', null, hour(4)]);
+    assert.ok(await heard(poor, 'da o‘zi ketadi'));
+    // A minute before, Stars are bought when the account has too few. Then it waits for the hour.
+    order = (await ask(hour(3))).order; const refused = (await ask(hour(5), { recipient: 'receiver' })).order;
+    account.balance = 0; const bought = world.payments.length;
+    stopApp(); await new Promise(resolve => setTimeout(resolve, 1000));
+    await sql(`update starnex.orders set send_at = now() + interval '80 seconds' where id = '${order.id}'`); const at = Date.now() + 80_000;
+    startApp(); await untilReady();
+    const find = async wanted => (await me(id)).orders.find(o => o.id === wanted.id), until = async (wanted, test, ms) => { let found; for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 200))) { found = await find(wanted); if (test(found)) return found; } assert.fail(`gift is ${found.status} ${found.delivery}`); };
+    assert.equal((await find(order)).delivery, null);
+    await until(order, o => o.delivery !== null, 40_000);
+    assert.equal((await call(id, `/api/orders/${order.id}`, { action: 'cancel' })).status, 409);
+    for (const end = at - 10_000; Date.now() < end && world.payments.length === bought; await new Promise(resolve => setTimeout(resolve, 200)));
+    assert.equal(world.payments.length, bought + 1); assert.equal(account.given.length, given);
+    await until(order, o => o.status === 'completed', 90_000);
+    const late = account.given.at(-1).date - at / 1000; assert.ok(late > -2 && late < 6, `${late} s late`); assert.equal(account.given.length, given + 1);
+    assert.equal(world.payments.length, bought + 1); assert.ok(await heard(id, 'Atirgul', 'yuborildi'));
+    // The receiver takes no gifts: the money goes back by itself.
+    account.refuse = 'USER_DISALLOWED_STARGIFTS'; const balance = (await me(id)).balance;
+    stopApp(); await new Promise(resolve => setTimeout(resolve, 1000)); await sql(`update starnex.orders set send_at = now() + interval '20 seconds' where id = '${refused.id}'`); startApp(); await untilReady();
+    await until(refused, o => o.status === 'refunded', 60_000); account.refuse = null;
+    assert.equal((await me(id)).balance, balance + 5000); assert.ok(await heard(id, 'balansingizga qaytarildi', 'yopib')); assert.ok(await heard(ADMIN, 'pul qaytarildi', refused.id));
+    await admin({ action: 'refund', id: later.id });
+    await shop({ giftsOn: 0, autoGift: 0, dailyStars: 5000 });
+  },
   async 'sales are posted to the channel, which customers have to join'() {
     const posts = () => sent.filter(m => m.method === 'sendMessage' && m.body.chat_id === channel.id);
     const sell = async id => { const { order } = await stars(id, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); };

@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowRight, ChevronDown, Clock3, History, RotateCcw } from 'lucide-react';
-import { formatDate, money, statusLabel, type Order } from './client';
-import { itemLabel, type Gift } from './gifts';
+import { formatDate, isPlanned, money, statusLabel, type Order } from './client';
+import { itemLabel, sendTime, type Gift } from './gifts';
 import { NftArt } from './nft-art';
 import { PremiumArt } from './premium-shelf';
 import { nftPicture } from './rent';
@@ -47,13 +47,13 @@ function Row({ order, gifts, busy, going, open, repeat, extend }: Actions & { or
   const title = kind === 'balance' ? (done ? 'Kartadan to‘ldirildi' : 'Balans to‘ldirish') : kind === 'stars' ? `${order.quantity.toLocaleString('ru-RU')} Stars` : kind === 'gift' ? gift?.name ?? words.join(' ') : label.replace(/, (yana )?\d+ kun$/, '');
   const running = order.extendable && order.rentEndsAt ? rentLeft(order.rentEndsAt) : '';
   const term = kind === 'nft' ? label.match(/(yana )?\d+ kun$/)?.[0] ?? '' : '';
-  const about = running || (kind === 'balance' ? (order.thenBuy && !done ? `${order.thenBuy.label} uchun` : '') : kind === 'nft' ? (order.rentEndsAt && done ? `${term}, ${formatDate(order.rentEndsAt).slice(0, 5)} gacha` : term) : `@${order.recipient}`);
-  const when = running ? '' : going ? `${dayName(order.createdAt)} ${clock(order.createdAt)}` : clock(order.createdAt);
+  const planned = isPlanned(order), about = running || (planned ? `🕐 ${sendTime(order.sendAt!)}` : kind === 'balance' ? (order.thenBuy && !done ? `${order.thenBuy.label} uchun` : '') : kind === 'nft' ? (order.rentEndsAt && done ? `${term}, ${formatDate(order.rentEndsAt).slice(0, 5)} gacha` : term) : `@${order.recipient}`);
+  const when = running ? '' : planned ? `@${order.recipient}` : going ? `${dayName(order.createdAt)} ${clock(order.createdAt)}` : clock(order.createdAt);
   return <article className={`history-row ${status}`}>
     <button className="history-open" onClick={() => open(order)}>
       <span className="history-art">{kind === 'balance' ? <ArrowDownLeft size={22}/> : kind === 'stars' ? <Stars size={26}/> : kind === 'nft' ? (broken || !nftPicture(title) ? <NftArt size={28}/> : <img className="whole" src={nftPicture(title)} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)}/>) : kind === 'premium' ? <PremiumArt size={30}/>
         : gift && !broken ? <img src={gift.picture} alt="" width={36} height={36} loading="lazy" onError={() => setBroken(true)}/> : <b>{gift?.emoji ?? emoji}</b>}</span>
-      <span className="history-words"><strong>{title}</strong><small className={running ? 'running' : ''}>{[about, when].filter(Boolean).join(' · ')}</small></span>
+      <span className="history-words"><strong>{title}</strong><small className={running || planned ? 'running' : ''}>{[about, when].filter(Boolean).join(' · ')}</small></span>
       <span className="history-sum"><strong className={kind === 'balance' && done ? 'in' : ''}>{kind === 'balance' ? (done ? `+${money(order.total)}` : money(order.paymentAmount)) : money(order.paymentAmount)}</strong>{!done && <small>{statusLabel(order)}</small>}</span>
     </button>
     {status === 'awaiting_payment' && !order.claimedAt ? <button className="history-act main" onClick={() => open(order)}>To‘lash <ArrowRight size={15}/></button>

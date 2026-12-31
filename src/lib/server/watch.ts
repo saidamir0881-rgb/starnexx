@@ -8,8 +8,8 @@ import { DeliveryError } from './delivery-error';
 import { checkLogin } from './fragment';
 import { missingGiftSettings } from './gift-account';
 import { dayOf, getStats, shiftDay } from './stats';
-import { countWaiting, getShopConfig, noteLowProfit, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, takeSaleEnd, takeUnpaid, usernameOf } from './store';
-import { askUnpaid, notifyAdmins, remindRental, telegramCall } from './telegram';
+import { countWaiting, getShopConfig, noteLowProfit, releaseGifts, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, takeSaleEnd, takeUnpaid, usernameOf } from './store';
+import { announcePaidOrder, askUnpaid, notifyAdmins, remindRental, telegramCall } from './telegram';
 import { giftSizes } from '@/app/gifts';
 import { premiumMonths } from '@/app/premium';
 import { premiumCosts } from './recipient';
@@ -38,6 +38,24 @@ export function watchWaiting(after = 1000) {
     } catch (error) { console.error('Could not check the waiting orders:', message(error)); watchWaiting(minute); }
   }, after);
   timer.unref();
+}
+
+let giftTimer: NodeJS.Timeout | undefined, awake: NodeJS.Timeout | undefined;
+/** Gets planned gifts ready a minute before their hour. The database rests until then, but the server must not: a free one falls asleep when nobody visits. */
+export function watchGiftTimes(after = 1000) {
+  clearTimeout(giftTimer);
+  giftTimer = setTimeout(async () => {
+    try {
+      const { gifts, next } = await releaseGifts();
+      for (const order of gifts) await announcePaidOrder(order);
+      clearInterval(awake); awake = undefined;
+      if (next === null) return;
+      const { RENDER_EXTERNAL_URL: site } = process.env;
+      if (site) { awake = setInterval(() => void fetch(`${site}/ulash.html`, { signal: AbortSignal.timeout(20_000) }).catch(() => {}), 10 * minute); awake.unref(); }
+      watchGiftTimes(Math.min(12 * 60 * minute, Math.max(300, next * 1000)));
+    } catch (error) { console.error('Could not look for planned gifts:', message(error)); watchGiftTimes(5000); }
+  }, after);
+  giftTimer.unref();
 }
 
 let rentalTimer: NodeJS.Timeout | undefined;
