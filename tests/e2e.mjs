@@ -912,6 +912,21 @@ const tests = {
     await shop({ reviewsOn: 0 }); assert.equal(await reviews(), null); await deliver(95); await new Promise(resolve => setTimeout(resolve, 500)); assert.equal(asked(95), undefined);
     await shop({ reviewsOn: 1 });
   },
+  async 'history keeps every kind of order and the money apart'() {
+    await shop({ giftsOn: 1, gift15: 3000, channelRequired: 0, autoDelivery: 0, autoGift: 0, pricePerStar: 200 }); await me(197); await me(196);
+    const paid = await topup(197, 40_000); await admin({ action: 'confirm', id: paid.id }); assert.equal(await statusOf(197, paid), 'completed'); await fund(197, 20_000); await fund(197, -1000);
+    const got = await stars(197, 'balance', 60), back = await stars(197, 'balance', 50); assert.equal(got.status, 201);
+    await admin({ action: 'complete', id: got.order.id }); await admin({ action: 'refund', id: back.order.id });
+    const heart = await call(197, '/api/orders', { kind: 'gift', gift: giftIds.heart, method: 'balance', recipient: 'receiver', unitPrice: 3000 }); assert.equal(heart.status, 201); await admin({ action: 'complete', id: heart.order.id });
+    for (let i = 0; i < 2; i += 1) await call(197, `/api/orders/${(await topup(197, 7000)).id}`, { action: 'cancel' });
+    await topup(197, 9000);
+    const { orders, income, totals } = await me(197);
+    assert.deepEqual(totals, { topup: 40_000, stars: 60, gifts: 1, rents: 0, premium: 0 }); // What was given back is not counted.
+    assert.deepEqual(income.filter(({ type }) => type !== 'cashback').map(({ type, amount }) => [type, amount]), [['refund', 10_000], ['adjustment', -1000], ['adjustment', 20_000]]);
+    assert.equal(orders.length, 7); assert.ok(orders.every(({ userId }) => userId === 197)); const other = await me(196); assert.deepEqual([other.orders, other.income], [[], []]);
+    await press(197, 'show:orders'); const { text } = sent.filter(m => m.body.chat_id === 197).at(-1).body;
+    assert.match(text, /Balans to‘ldirish[^]*To‘lov kutilmoqda[^]*⭐ Stars\n[^]*60 ⭐[^]*🎁 Sovg‘alar\n[^]*@receiver/); assert.doesNotMatch(text, /Bekor qilindi/);
+  },
   async 'a top-up goes on to the purchase by itself, once, and never loses the money'() {
     const want = (id, amount, buy) => call(id, '/api/orders', { kind: 'balance', amount, buy }), bought = async id => (await me(id)).orders.filter(o => o.kind !== 'balance');
     const wish = { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice: 200 };

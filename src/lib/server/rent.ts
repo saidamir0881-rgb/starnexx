@@ -1,4 +1,4 @@
-import { rentBands, rentFee, rentPrice, type RentItem, type RentLink, type RentPage, type RentTerms } from '@/app/rent';
+import { nftPicture, rentBands, rentFee, rentPrice, type RentItem, type RentLink, type RentPage, type RentTerms } from '@/app/rent';
 import type { AppConfig } from './config';
 import { DeliveryError } from './delivery-error';
 import { UserError } from './store';
@@ -54,14 +54,13 @@ export async function rentTerms(shop: AppConfig): Promise<RentTerms> {
   return { rate, fee: Math.max(shop.rentFee, Math.ceil(FEE_TON * rate)), daily: shop.rentDaily, percent: shop.rentPercent, cashback: shop.cashbackPercent, max: shop.rentMax };
 }
 
-const pictureOf = (kind: string, number: string) => `https://nft.fragment.com/gift/${kind.toLowerCase().replace(/[^a-z0-9]/g, '')}-${number}.medium.jpg`;
 function keep(listing: Listing): Kept | null {
   const perDay = Number(listing.price_per_day), name = String(listing.nft_name).slice(0, 60), [, kind, number] = name.match(/^(.+?)\s*#(\d+)$/) ?? [];
   const from = Math.max(1, Math.ceil(listing.min_duration / DAY)), to = Math.floor(listing.max_duration / DAY);
   // A gift that may be sold while it is rented could vanish from the buyer's profile early.
   if (listing.is_sellable_during_rent || !kind || !Number.isSafeInteger(perDay) || perDay <= 0 || !(to >= from)) return null;
   const trait = (type: string) => String(listing.attributes?.find(item => item.trait_type === type)?.value ?? '').slice(0, 40);
-  return { id: listing.nft_address, name, kind, picture: pictureOf(kind, number), perDay, from, to, since: (listing.listed_at ?? 0) * 1000, model: trait('Model'), backdrop: trait('Backdrop') };
+  return { id: listing.nft_address, name, kind, picture: nftPicture(name), perDay, from, to, since: (listing.listed_at ?? 0) * 1000, model: trait('Model'), backdrop: trait('Backdrop') };
 }
 
 type Shelf = { kinds: Map<string, Kept[]>; order: string[]; /** When the last full reading ended; 0 while the first is on its way. */ at: number; /** Kinds that somebody looked into: read further than the cheapest hundred. */ deep: Map<string, number> };
@@ -219,8 +218,8 @@ export const rentedUntil = async (nft: string): Promise<number | null> => (await
 export async function moreDays(nft: string): Promise<{ item: RentItem; endsAt: number } | null> {
   const rented = await rentedNow(nft, 20), perDay = Number(rented?.price_per_day);
   if (!rented || rented.end_time * 1000 < Date.now() + 10 * 60_000 || !Number.isSafeInteger(perDay) || perDay <= 0) return null;
-  const name = String(rented.nft_name).slice(0, 60), [, kind, number] = name.match(/^(.+?)\s*#(\d+)$/) ?? [];
-  return { item: { id: nft, name, picture: kind ? pictureOf(kind, number) : '', perDay, from: 1, to: Math.max(0, Math.floor((rented.extend_duration || 0) / DAY)), model: '', backdrop: '' }, endsAt: rented.end_time };
+  const name = String(rented.nft_name).slice(0, 60);
+  return { item: { id: nft, name, picture: nftPicture(name), perDay, from: 1, to: Math.max(0, Math.floor((rented.extend_duration || 0) / DAY)), model: '', backdrop: '' }, endsAt: rented.end_time };
 }
 
 /** Shows the rented gift on the buyer's profile. The market allows three tries an hour for a gift. */

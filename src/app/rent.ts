@@ -6,6 +6,11 @@ export type RentKind = { name: string; count: number };
 export type RentPage = { open: boolean; /** The market's list is still being read. */ loading: boolean; items: RentItem[]; total: number; terms: RentTerms | null; kinds: RentKind[]; models: string[]; backdrops: string[] };
 /** What the buyer has to do before the gift can be shown on their profile. */
 export type RentLink = { ready: boolean; /** Our page that hands Telegram's login link over. Telegram takes such a link only from an outside browser. */ link: string | null };
+/** Fragment's picture of a gift, by its name: "Plush Pepe #1719". Empty for a name without a number. */
+export function nftPicture(name: string) {
+  const [, kind, number] = name.match(/^(.+?)\s*#(\d+)$/) ?? [];
+  return kind ? `https://nft.fragment.com/gift/${kind.toLowerCase().replace(/[^a-z0-9]/g, '')}-${number}.medium.jpg` : '';
+}
 export const rentLabel = (name: string, days: number, more = false) => `🖼 ${name}, ${more ? 'yana ' : ''}${days} kun`;
 /** More days for a gift that is already rented, on the terms of this moment. */
 export type RentMore = { item: RentItem; terms: RentTerms; /** When the rental ends without them. */ endsAt: string };

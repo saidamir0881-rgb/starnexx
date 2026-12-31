@@ -64,8 +64,12 @@ async function text(screen: Exclude<Screen, 'start'>, user: User) {
   if (screen === 'balance') return `💰 Balansingiz: ${som(balance)}\n\nBu pulga do‘kondan Stars, sovg‘a yoki NFT ijara olasiz.`;
   if (!orders.length) return '📦 Sizda hali buyurtma yo‘q.\n\nBirinchi xaridingizni do‘kondan qiling.';
   const icons = { awaiting_payment: '⏳', paid: '🚀', completed: '✅', expired: '⌛', cancelled: '✖️', refunded: '↩️' };
-  return ['📦 Oxirgi buyurtmalaringiz', '', ...orders.slice(0, 5).map(order =>
-    `${icons[order.status]} ${orderLabel(order)} · ${som(order.total)}\n     ${statusLabel(order)}`)].join('\n');
+  // Each kind apart, and payments that were never made left out.
+  const parts = [['💳 Balans to‘ldirish', 'balance'], ['⭐ Stars', 'stars'], ['🎁 Sovg‘alar', 'gift'], ['🖼 NFT ijara', 'nft'], ['💎 Premium', 'premium']] as const;
+  const lists = parts.map(([title, kind]) => [title, orders.filter(order => order.kind === kind && (kind !== 'balance' || order.checkAt || !['expired', 'cancelled'].includes(order.status))).slice(0, 3)] as const).filter(([, list]) => list.length);
+  if (!lists.length) return '📦 Sizda hali xarid yo‘q.\n\nBirinchi xaridingizni do‘kondan qiling.';
+  return ['📦 Oxirgi buyurtmalaringiz', ...lists.map(([title, list]) => ['', title, ...list.map(order =>
+    `${icons[order.status]} ${order.kind === 'balance' ? '' : `${orderLabel(order).replace('🖼 ', '')} · `}${som(order.total)}, ${statusLabel(order)}`)].join('\n')), '', 'Hammasi do‘kondagi “Tarix” bo‘limida.'].join('\n');
 }
 
 export const showJoin = (chatId: number, channel: { title: string; url: string }) => telegramCall('sendMessage', {

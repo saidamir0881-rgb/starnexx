@@ -266,11 +266,18 @@ export async function getAccount(user: TelegramWebAppUser) {
     await upsertUser(q, user);
     await expireOrders(q);
     const [account] = await q<{ balance: number }>('select balance from starnex.users where id = $1', [user.id]);
-    const orders = await q<Order>(`select ${columns} from starnex.orders o where o.user_id = $1 order by o.created_at desc limit 50`, [user.id]);
+    const orders = await q<Order>(`select ${columns} from starnex.orders o where o.user_id = $1 and o.id in (
+      select id from (select id, status, row_number() over (partition by kind order by created_at desc) as place from starnex.orders where user_id = $1) mine where place <= 40 or status in ('awaiting_payment','paid'))
+      order by o.created_at desc`, [user.id]); // The newest of every kind, so that payments never push purchases out.
     // Money that arrived without an order, so that the app can announce it.
     const credits = await q<{ id: number; amount: number }>(`select id, amount from starnex.ledger
       where user_id = $1 and amount > 0 and type in ('adjustment','weekly_bonus','promo','referral') order by id desc limit 10`, [user.id]);
-    return { balance: account.balance, orders, credits, saleUsed: await usedSale(q, user.id, await readShop(q)) };
+    const income = await q(`select id, type, amount, note, created_at as "createdAt" from starnex.ledger where user_id = $1 and type not in ('topup','purchase') order by id desc limit 40`, [user.id]);
+    const [totals] = await q(`select coalesce(sum(o.total) filter (where o.kind = 'balance'), 0)::bigint as topup, coalesce(sum(o.quantity) filter (where o.kind = 'stars'), 0)::bigint as stars,
+      count(*) filter (where o.kind = 'gift')::int as gifts, count(*) filter (where o.kind = 'premium')::int as premium,
+      count(*) filter (where o.kind = 'nft' and not exists(select 1 from starnex.rentals r where r.order_id = o.id and r.extended_from is not null))::int as rents
+      from starnex.orders o where o.user_id = $1 and o.status = 'completed'`, [user.id]);
+    return { balance: account.balance, orders, credits, income, totals, saleUsed: await usedSale(q, user.id, await readShop(q)) };
   });
 }
 
