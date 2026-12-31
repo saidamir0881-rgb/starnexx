@@ -1,5 +1,5 @@
 import { requireAdmin, respond } from '@/lib/server/http';
-import { getCustomer, getCustomers, getTopPayers, UserError } from '@/lib/server/store';
+import { countLoyal, getCustomer, getCustomers, getTopPayers, UserError } from '@/lib/server/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +12,7 @@ export function GET(request: Request) {
       if (!Number.isSafeInteger(Number(id))) throw new UserError('Mijoz topilmadi', 404);
       return getCustomer(Number(id));
     }
+    if (params.has('loyal')) return countLoyal();
     const top = params.get('top');
     if (top !== null) return getTopPayers(top === 'day' || top === 'week' || top === 'month' ? top : 'all');
     const sort = params.get('sort');

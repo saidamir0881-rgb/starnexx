@@ -36,6 +36,8 @@ export const settingLimits = {
   saleStars: [0, mostSale], saleGifts: [0, mostSale], salePremium: [0, mostSale], saleUntil: [0, 10_000_000_000],
   /** For how many people the sale is, each buying one thing (0: for everybody), and when it began: places are counted from there. */
   saleLimit: [0, 100_000], saleSince: [0, 10_000_000_000],
+  /** Regular customers: whoever has paid in this many so'm by card gets this many percent off everything but rentals, in two steps (0: no such step). */
+  loyalOn: [0, 1], loyalFrom1: [0, 100_000_000], loyalOff1: [0, 20], loyalFrom2: [0, 100_000_000], loyalOff2: [0, 20],
   /** While Premium has no price, the shop shows it with a button that writes to the admin. */
   premiumAsk: [0, 1],
   /** Gifts are given automatically from the shop's Telegram account. */
@@ -92,6 +94,11 @@ export function getConfig() {
     profitAlert: 1,
     giftNews: 1,
     premiumAsk: 1,
+    loyalOn: 0,
+    loyalFrom1: 100_000,
+    loyalOff1: 2,
+    loyalFrom2: 500_000,
+    loyalOff2: 4,
     saleStars: 0,
     saleGifts: 0,
     salePremium: 0,

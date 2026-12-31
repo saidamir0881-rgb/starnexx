@@ -9,6 +9,8 @@ export const saleOf = (sale: Sale | null | undefined, kind: SaleKind, item: stri
 export const mostSale = 50;
 /** A sale for one customer. `until`: Unix seconds, 0 without an end; `uses`: purchases left, null for any number. */
 export type OwnSale = Record<SaleKind, number> & { until: number; uses: number | null };
+/** What a regular customer gets, and how much more has to be paid in for the next step. */
+export type Loyal = { percent: number; next: { percent: number; left: number } | null };
 type Off = Record<SaleKind, number> & { items: Record<string, number> };
 /** What a changed sale lowers that the one before did not lower as much: kinds and saleKeys. Only this is worth a new post. */
 export const saleNews = (now: Off, before: Off | null) => [

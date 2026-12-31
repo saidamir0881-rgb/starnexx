@@ -1054,6 +1054,43 @@ const tests = {
     await admin({ action: 'sale', stars: 0, gifts: 0, premium: 0, items: {}, days: 0, post: false }); assert.equal((await call(ADMIN, '/api/admin/customers?id=201')).own.stars, 20);
     await give({ gifts: 20, uses: 3 }); await shop({ pricePerStar: 205 });
   },
+  async 'groups, notes, best sellers and the regular customers’ discount'() {
+    await shop({ pricePerStar: 200, giftsOn: 1, gift15: 3000, channelRequired: 0, autoDelivery: 0, autoGift: 0 }); for (const id of [211, 212, 213]) await me(id);
+    const buy = (id, unitPrice) => call(id, '/api/orders', { kind: 'stars', method: 'balance', recipient: 'receiver', quantity: 50, unitPrice }), own = async id => (await me(id)).own;
+    const reach = async (audience, sale = 0) => { const { people, ...rest } = await call(ADMIN, `/api/admin/growth?audience=${audience}&sale=${sale}`); return { ...rest, ids: people?.map(person => person.id) }; };
+    // A note is for the admin only.
+    assert.equal((await call(211, '/api/admin', { action: 'note', userId: 211, text: 'x' })).status, 403); assert.equal((await admin({ action: 'note', userId: 211, text: 'Chek soxta edi' })).status, 200);
+    assert.equal((await call(ADMIN, '/api/admin/customers?id=211')).customer.adminNote, 'Chek soxta edi'); assert.ok(!JSON.stringify(await me(211)).includes('soxta')); await admin({ action: 'note', userId: 211, text: '' }); assert.equal((await call(ADMIN, '/api/admin/customers?id=211')).customer.adminNote, null);
+    // Regular customers: off until the admin switches it on, by card money only.
+    await fund(213, 200_000); const { order } = await call(211, '/api/orders', { kind: 'balance', amount: 100_000 }); await business(order.paymentAmount); assert.equal((await me(211)).loyal, null); assert.equal((await buy(211, 196)).status, 409);
+    await shop({ loyalOn: 1, loyalFrom1: 100_000, loyalOff1: 2, loyalFrom2: 500_000, loyalOff2: 4 }); assert.deepEqual((await me(213)).loyal, { percent: 0, next: { percent: 2, left: 100_000 } });
+    const mine = (await me(211)).loyal; assert.equal(mine.percent, 2); assert.equal(mine.next.percent, 4); assert.ok((await call(ADMIN, '/api/admin/customers?loyal=1')).people[0] >= 1); assert.equal((await call(211, '/api/admin/customers?loyal=1')).status, 403);
+    assert.equal((await buy(213, 196)).status, 409); const { order: cheap } = await buy(211, 196); assert.equal(cheap.total, 9800);
+    // It is not added to a personal sale and takes no turn of it, also when the purchase is given back.
+    await admin({ action: 'own_sale', userId: 211, stars: 2, gifts: 10, premium: 0, days: 3, uses: 1, tell: false }); const { order: second } = await buy(211, 196); assert.equal((await own(211)).uses, 1); await admin({ action: 'refund', id: second.id }); assert.equal((await own(211)).uses, 1);
+    await admin({ action: 'own_sale', userId: 211, stars: 10, gifts: 0, premium: 0, days: 3, uses: 1, tell: false }); assert.equal((await buy(211, 180)).order.total, 9000); assert.equal(await own(211), null);
+    // An open payment keeps the price when it is switched off meanwhile.
+    const { order: open } = await call(211, '/api/orders', { kind: 'balance', amount: 9800, buy: { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice: 196 } }); await shop({ loyalOn: 0 }); await business(open.paymentAmount);
+    const { orders } = await me(211); assert.equal(orders.find(o => o.id === orders.find(o => o.id === open.id).thenOrder).total, 9800); assert.equal((await buy(211, 196)).status, 409);
+    // Groups.
+    for (const wrong of ['asleep', 'asleep:0', 'nobody', 'all:1', "top:1'", 'constructor']) assert.equal((await reach(encodeURIComponent(wrong))).status, 400, wrong); assert.equal((await call(211, '/api/admin/growth?audience=all')).status, 403);
+    await buy(213, 200);
+    assert.ok((await reach('fresh')).ids.includes(212)); assert.ok(!(await reach('fresh')).ids.includes(211)); assert.ok((await reach('top:100000')).ids.includes(211)); assert.ok(!(await reach('top:100000')).ids.includes(213)); assert.ok((await reach('balance:150000')).ids.includes(213)); assert.ok(!(await reach('rent')).ids.includes(213));
+    // A message with a sale: only the group hears it, whoever has a sale keeps their own, and the prices are there.
+    await admin({ action: 'own_sale', userId: 213, stars: 15, gifts: 0, premium: 0, days: 0, uses: 0, tell: false });
+    stopApp(); await sql(`update starnex.users set updated_at = now() - interval '500 days' where id in (211, 212, 213)`); startApp(); await untilReady();
+    const asleep = await reach('asleep:300'); assert.equal(asleep.reach, 2); assert.deepEqual(asleep.ids.sort(), [211, 213]); // 212 has never bought anything.
+    const send = async fields => { const form = new FormData(); for (const [name, value] of Object.entries(fields)) form.set(name, value); const response = await fetch(`${base}/api/admin/growth`, { method: 'POST', headers: { 'x-telegram-init-data': initData(ADMIN) }, body: form }); return { status: response.status, ...await response.json() }; }, sale = JSON.stringify({ stars: 5, gifts: 0, premium: 0, days: 3, uses: 1 });
+    assert.equal((await send({ text: 'x', audience: 'nobody' })).status, 400); assert.equal((await send({ text: 'x', audience: 'all', sale: '{"stars":90}' })).status, 400); assert.equal((await send({ text: 'x', audience: 'all', sale: '{' })).status, 400);
+    assert.equal((await reach('asleep:300', 1)).reach, 1); const { id } = await send({ text: 'Sizni sog‘indik', audience: 'asleep:300', sale }); assert.ok(await heard(ADMIN, 'Sizni sog‘indik', 'Stars −5%', '1 ta xaridga', '3 kun davom etadi')); assert.equal((await call(ADMIN, '/api/admin/customers?id=211')).own, null);
+    assert.equal((await call(ADMIN, '/api/admin/growth', { action: 'send', id })).status, 200); assert.ok(await heard(211, 'Sizni sog‘indik', 'Stars −5%')); assert.ok(await heard(ADMIN, 'Kirmay qo‘yganlar, 300 kun', 'Yetdi: 1'));
+    assert.deepEqual(sent.filter(m => m.body.text?.includes('Sizni sog‘indik')).map(m => m.body.chat_id), [ADMIN, 211]); assert.equal((await own(211)).stars, 5); assert.equal((await own(213)).stars, 15); assert.equal((await buy(211, 190)).order.total, 9500);
+    const kept = (await call(ADMIN, '/api/admin/growth')).broadcasts.find(item => item.id === id); assert.deepEqual([kept.audience, kept.people, kept.sent], ['asleep:300', 1, 1]);
+    // What sells.
+    await admin({ action: 'complete', id: cheap.id }); const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), { goods, now: sum } = await call(ADMIN, `/api/admin/stats?from=${day}&to=${day}`);
+    assert.ok(goods.find(item => item.name === '⭐ 50 Stars').count >= 1); assert.equal(goods.reduce((all, item) => all + item.sales, 0), sum.sales); assert.equal(goods.reduce((all, item) => all + item.count, 0), sum.orders); assert.ok(goods.every(item => item.kind !== 'nft' || !/ kun$/.test(item.name)));
+    await admin({ action: 'own_sale', userId: 213, stars: 0, gifts: 0, premium: 0, days: 0, uses: 0, tell: false }); await shop({ pricePerStar: 205 });
+  },
   async 'whoever did not pay is asked once, and the admin hears when the profit shrinks'() {
     await me(ADMIN); await me(77); await me(78); const { order } = await call(77, '/api/orders', { kind: 'balance', amount: 5000 }); const { order: said } = await call(78, '/api/orders', { kind: 'balance', amount: 5000 });
     await shop({ autoDelivery: 1, premiumOn: 0, giftsOn: 0, cashbackPercent: 0 });

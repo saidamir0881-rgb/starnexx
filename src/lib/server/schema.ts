@@ -240,6 +240,14 @@ create table if not exists starnex.personal_sales (
 );
 -- Bought at the price of a personal sale: it takes no place in a limited one.
 alter table starnex.orders add column if not exists personal boolean not null default false;
+-- Bought at a regular customer's price: it takes no turn of a personal sale.
+alter table starnex.orders add column if not exists loyal boolean not null default false;
+-- What the admin wants to remember about a customer. Customers never see it.
+alter table starnex.users add column if not exists admin_note text;
+-- Who a message is for (see audience.ts), how many they were at the start, and the personal sale that comes with it.
+alter table starnex.broadcasts add column if not exists audience text not null default 'all';
+alter table starnex.broadcasts add column if not exists people integer;
+alter table starnex.broadcasts add column if not exists sale jsonb;
 -- When the buyer was asked about a top-up they opened and never paid.
 alter table starnex.orders add column if not exists nudged_at timestamptz;
 

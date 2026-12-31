@@ -6,8 +6,9 @@ import { problem, settingName, type Say } from './parts';
 
 type Totals = { income: number; sales: number; stars: number; gifts: number; premium: number; rentals: number; orders: number; buyers: number; newUsers: number; visitors: number; unpaid: number; refunds: number; refunded: number; cashback: number; bonuses: number; cost: number; guessed: number; profit: number | null };
 type Day = { day: string; sales: number; stars: number; gifts: number; orders: number; profit: number | null };
+type Goods = { name: string; kind: string; count: number; sales: number; profit: number | null };
 type Stats = {
-  from: string; to: string; today: string; now: Totals; before: Totals; days: Day[]; hours: number[]; visitsSince: string | null; starPrice: number | null;
+  from: string; to: string; today: string; now: Totals; before: Totals; days: Day[]; goods: Goods[]; hours: number[]; visitsSince: string | null; starPrice: number | null;
   funnel: { visited: number; tried: number; paid: number; bought: number }; wallet: { day: string; ton: number; stars: number }[];
   happenings: { at: string; type: 'topup' | 'sold' | 'refund' | 'rejected' | 'problem'; text: string; amount: number | null; who: string }[];
 };
@@ -17,7 +18,7 @@ const icons = { topup: '💳', sold: '✅', refund: '↩️', rejected: '❌', p
 export const actLabels: Record<string, string> = {
   confirm: 'To‘lovni tasdiqladi', reject: 'To‘lovni rad etdi', complete: 'Yetkazildi deb belgiladi', refund: 'Pulni qaytardi', deliver: 'Avtomatik yubordi', weekly_bonus: 'Haftalik bonus berdi',
   adjust: 'Balansni o‘zgartirdi', settings: 'Sozlamani o‘zgartirdi',
-  review: 'Mijoz fikri', card: 'Kartani almashtirdi', close: 'Do‘konni yopdi', open: 'Do‘konni ochdi', block: 'Mijozni blokladi', unblock: 'Mijozni blokdan chiqardi', write: 'Mijozga yozdi', backup: 'Zaxira nusxa oldi', broadcast: 'Hammaga xabar yubordi', broadcast_stop: 'Xabar yuborishni to‘xtatdi', promo: 'Promokod yaratdi', promo_switch: 'Promokodni yoqdi yoki o‘chirdi', source: 'Reklama havolasi qo‘shdi',
+  review: 'Mijoz fikri', card: 'Kartani almashtirdi', close: 'Do‘konni yopdi', open: 'Do‘konni ochdi', block: 'Mijozni blokladi', unblock: 'Mijozni blokdan chiqardi', write: 'Mijozga yozdi', note: 'Mijozga eslatma yozdi', backup: 'Zaxira nusxa oldi', broadcast: 'Xabar yubordi', broadcast_stop: 'Xabar yuborishni to‘xtatdi', promo: 'Promokod yaratdi', promo_switch: 'Promokodni yoqdi yoki o‘chirdi', source: 'Reklama havolasi qo‘shdi',
 };
 const count = (n: number) => n.toLocaleString('ru-RU');
 const short = (day: string) => day.split('-').reverse().slice(0, 2).join('.');
@@ -45,6 +46,18 @@ function Acts({ say }: { say: Say }) {
     {!acts ? <button className="admin-action" onClick={open}>Ko‘rsatish</button> : acts.length === 0 ? <p>Hali amal yo‘q. Yozuv shu yangilanishdan boshlab yuritiladi.</p>
       : <div className="ledger">{acts.map(act => <div key={act.id}><div><strong>{actLabels[act.action] ?? act.action}</strong><small>{formatDate(act.at)} · {act.admin}</small><small>{act.action === 'settings' ? act.detail.replace(/(\w+):/g, (_, name) => `${settingName(name)}:`) : act.detail}</small></div></div>)}</div>}
   </div>;
+}
+
+const orders = [['count', 'Soni'], ['sales', 'Savdo'], ['profit', 'Foyda']] as const;
+/** What sells and what it leaves, so that the admin knows where a discount pays. */
+function BestSellers({ goods }: { goods: Goods[] }) {
+  const [by, setBy] = useState<'count' | 'sales' | 'profit'>('count');
+  const [all, setAll] = useState(false);
+  const sorted = [...goods].sort((a, b) => (b[by] ?? -Infinity) - (a[by] ?? -Infinity)), top = Math.max(1, ...goods.map(item => item[by] ?? 0));
+  return <div className="panel"><h3>Nima ko‘p sotilyapti</h3><p>Keshbek va bonuslar ayrilmagan</p>
+    {goods.length === 0 ? <p>Bu kunlarda savdo bo‘lmagan.</p> : <><div className="sale-times" role="group" aria-label="Saralash">{orders.map(([name, label]) => <button key={name} aria-pressed={by === name} className={by === name ? 'selected' : ''} onClick={() => setBy(name)}>{label}</button>)}</div>
+      <div className="steps goods">{sorted.slice(0, all ? undefined : 8).map(item => <div key={item.kind + item.name}><div><span>{item.name}</span><b>{count(item.count)} ta · {money(item.sales)}</b></div><small className={item.profit !== null && item.profit < 0 ? 'out' : ''}>{item.profit === null ? 'foydasi noma’lum' : item.profit < 0 ? `zarar ${money(-item.profit)}` : `foyda ${money(item.profit)}`}</small><i style={{ width: `${Math.max(0, item[by] ?? 0) / top * 100}%` }}/></div>)}</div>
+      {goods.length > 8 && <button className="admin-action" onClick={() => setAll(!all)}>{all ? 'Kamroq' : `Yana ${goods.length - 8} ta`}</button>}</>}</div>;
 }
 
 export function Monitoring({ say }: { say: Say }) {
@@ -80,6 +93,7 @@ export function Monitoring({ say }: { say: Say }) {
       {!single && <div className="panel"><h3>Kunlar bo‘yicha savdo</h3><Bars key={range.from} values={data.days.map(day => day.sales)} labels={data.days.map(day => short(day.day))} format={money} ends={[short(range.from), short(range.to)]}/>
         <table className="day-table" style={{ marginTop: 14 }}><thead><tr><th>Kun</th><th>Savdo</th><th>Stars</th><th>Foyda</th></tr></thead><tbody>{[...data.days].reverse().filter(day => day.orders > 0).map(day => <tr key={day.day}><td><button onClick={() => setRange({ from: day.day, to: day.day })}>{short(day.day)}</button></td><td>{count(day.sales)}</td><td>{count(day.stars)}</td><td>{day.profit === null ? '—' : count(day.profit)}</td></tr>)}</tbody></table>
         {data.days.every(day => day.orders === 0) && <p>Bu kunlarda savdo bo‘lmagan.</p>}</div>}
+      <BestSellers goods={data.goods}/>
       <div className="panel"><h3>Qaysi soatda xarid qilishadi</h3><p>Reklamani shu soatlardan sal oldin qo‘ying</p><Bars key={`h${range.from}${range.to}`} values={data.hours} labels={data.hours.map((_, hour) => `${String(hour).padStart(2, '0')}:00`)} format={n => `${n} ta xarid`} ends={['00', '06', '12', '18', '23']}/></div>
       <div className="panel"><h3>Mijozlar yo‘li</h3><p>Odamlar qayerda ketib qolayotgani</p>{data.funnel.visited === 0 ? <p>Bu kunlar uchun kirganlar hisobi yo‘q.</p> : <div className="steps">{steps.map(([label, value]) => <div key={label}><div><span>{label}</span><b>{count(value)} · {Math.round(value / data.funnel.visited * 100)}%</b></div><i style={{ width: `${value / data.funnel.visited * 100}%` }}/></div>)}</div>}</div>
       <div className="panel"><h3>Foyda qanday chiqdi</h3><div className="ledger">{[['Savdo', now.sales], ['Stars tannarxi', -now.cost], ['Keshbek', -now.cashback], ['Bonus va promokodlar', -now.bonuses]].map(([label, value]) => <div key={label as string}><div><strong>{label}</strong></div><b>{money(value as number)}</b></div>)}<div><div><strong>Sof foyda</strong></div><b className={now.profit !== null && now.profit >= 0 ? 'in' : ''}>{now.profit === null ? '—' : money(now.profit)}</b></div></div>

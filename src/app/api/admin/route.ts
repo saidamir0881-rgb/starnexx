@@ -15,7 +15,7 @@ import { missingRentSettings, testRent } from '@/lib/server/rent';
 import { audit } from '@/lib/server/stats';
 import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
-import { adjustBalance, blockCustomer, completeOrder, confirmManually, getAdminOverview, getCustomer, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, saveTexts, setOwnSale, UserError } from '@/lib/server/store';
+import { adjustBalance, blockCustomer, completeOrder, confirmManually, getAdminOverview, getCustomer, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, saveTexts, setCustomerNote, setOwnSale, UserError } from '@/lib/server/store';
 import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceOwnSale, announceRefund, announceRejection, notifyAdmins, telegramCall, writeTo } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
@@ -70,6 +70,7 @@ export function POST(request: Request) {
       z.object({ action: z.literal('close'), closed: z.boolean(), text: z.string().trim().max(300) }),
       z.object({ action: z.literal('block'), userId: z.number().int().positive(), blocked: z.boolean() }),
       z.object({ action: z.literal('write'), userId: z.number().int().positive(), text: z.string().trim().min(1).max(2000) }),
+      z.object({ action: z.literal('note'), userId: z.number().int().positive(), text: z.string().trim().max(500) }),
       z.object({ action: z.literal('backup') }),
       z.object({ action: z.literal('settings'), values: settingsInput }),
     ]).safeParse(await readJson(request));
@@ -139,6 +140,9 @@ export function POST(request: Request) {
       await getCustomer(command.userId);
       if (!await writeTo(command.userId, command.text)) throw new UserError('Yuborilmadi: mijoz botni bloklagan yoki hali ochmagan');
       void audit(admin.id, 'write', `ID ${command.userId}: ${command.text}`);
+    } else if (command.action === 'note') {
+      await setCustomerNote(command.userId, command.text);
+      void audit(admin.id, 'note', `ID ${command.userId}`);
     } else if (command.action === 'backup') {
       await sendBackup([admin.id]);
       void audit(admin.id, 'backup');
@@ -147,8 +151,8 @@ export function POST(request: Request) {
       if (missing.length) throw new UserError(`Avval Render’ga kiriting: ${missing.join(', ')}`, 400);
       const changed = await saveSettings(command.values, admin.id);
       if (changed.length) void audit(admin.id, 'settings', changed.join(', '));
-      const money = changed.filter(line => /^(pricePerStar|dailyStars|dailyPremium|premium\d+|gift\d+|rent\w+):/.test(line));
-      if (money.length) void notifyAdmins(`⚙️ Admin @${admin.username ?? admin.id} sozlamani o‘zgartirdi\n\n${money.join('\n').replace('pricePerStar', '1 Star narxi').replace('dailyStars', 'Kunlik Stars limiti').replace('dailyPremium', 'Kunlik Premium limiti').replace(/^premium(\d+)/gm, 'Premium $1 oy').replace(/^gift(\d+)/gm, '$1 ⭐ sovg‘a narxi').replace(/^rent(\w+)/gm, 'NFT ijara, $1')}\n\nBuni siz qilmagan bo‘lsangiz, darhol tekshiring.`);
+      const money = changed.filter(line => /^(pricePerStar|dailyStars|dailyPremium|premium\d+|gift\d+|rent\w+|loyal\w+):/.test(line));
+      if (money.length) void notifyAdmins(`⚙️ Admin @${admin.username ?? admin.id} sozlamani o‘zgartirdi\n\n${money.join('\n').replace('pricePerStar', '1 Star narxi').replace('dailyStars', 'Kunlik Stars limiti').replace('dailyPremium', 'Kunlik Premium limiti').replace(/^premium(\d+)/gm, 'Premium $1 oy').replace(/^gift(\d+)/gm, '$1 ⭐ sovg‘a narxi').replace(/^rent(\w+)/gm, 'NFT ijara, $1').replace(/^loyalOn/gm, 'Doimiy mijoz chegirmasi').replace(/^loyalFrom(\d)/gm, '$1-daraja, so‘m').replace(/^loyalOff(\d)/gm, '$1-daraja, %')}\n\nBuni siz qilmagan bo‘lsangiz, darhol tekshiring.`);
     } else if (command.action === 'confirm') {
       const order = await confirmManually(command.id, admin.id);
       void audit(admin.id, 'confirm', `${command.id.slice(0, 8)} · ${order.paymentAmount}`);

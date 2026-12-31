@@ -166,8 +166,10 @@ export const askUnpaid = (order: Order) => notify(order.userId, `👋 Yordam ker
   [...shopButton(), [{ text: '💬 Yordamga yozish', url: supportUrl(order.id) }]]);
 
 /** False when the bot may not write to them. */
-export const announceOwnSale = (userId: number, own: OwnSale) => notify(userId, ['🎁 Faqat siz uchun chegirma!', '', ...(own.stars ? [`⭐ Stars −${own.stars}%`] : []), ...(own.gifts ? [`🎁 Sovg‘alar −${own.gifts}%`] : []), ...(own.premium ? [`👑 Premium −${own.premium}%`] : []), '',
-  own.uses ? `🛍 ${own.uses} ta xaridga` : '🛍 Xohlagancha xaridga', ...(own.until ? [`⏳ ${saleTime(own.until)} davom etadi`] : []), '', 'Arzon narxlar do‘konda sizga ko‘rinib turibdi 👇'].join('\n'), shopButton());
+/** What a personal sale gives, for a message about it. `until`: Unix seconds. */
+export const ownSaleLines = (own: OwnSale) => [...(own.stars ? [`⭐ Stars −${own.stars}%`] : []), ...(own.gifts ? [`🎁 Sovg‘alar −${own.gifts}%`] : []), ...(own.premium ? [`👑 Premium −${own.premium}%`] : []), '',
+  own.uses ? `🛍 ${own.uses} ta xaridga` : '🛍 Xohlagancha xaridga', ...(own.until ? [`⏳ ${saleTime(own.until)} davom etadi`] : []), '', 'Arzon narxlar do‘konda sizga ko‘rinib turibdi 👇'];
+export const announceOwnSale = (userId: number, own: OwnSale) => notify(userId, ['🎁 Faqat siz uchun chegirma!', '', ...ownSaleLines(own)].join('\n'), shopButton());
 
 const decide = (order: Order) => [{ text: '✅ Qabul qilish', callback_data: `paid:${order.id}` }, { text: '❌ Rad etish', callback_data: `reject:${order.id}` }];
 const claimLines = (order: Order, username?: string) => `Summa: ${som(order.paymentAmount)}\n${order.kind === 'balance' ? `Balansga tushadi: ${som(order.total)}${order.thenBuy ? `\nKeyin o‘zi olinadi: ${order.thenBuy.label} → @${order.thenBuy.recipient}` : ''}` : orderLabel(order)}\nMijoz: ${username ? `@${username}, ` : ''}ID ${order.userId}`;

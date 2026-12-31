@@ -54,6 +54,7 @@ async function totals(q: Query, from: Date, to: Date, price: number | null): Pro
 }
 
 export type Day = { day: string; sales: number; stars: number; gifts: number; orders: number; profit: number | null };
+export type Goods = { name: string; kind: string; count: number; sales: number; profit: number | null };
 export type Happening = { at: Date; type: 'topup' | 'sold' | 'refund' | 'rejected' | 'problem'; text: string; amount: number | null; who: string };
 
 export async function getStats(from: string, to: string) {
@@ -72,6 +73,17 @@ export async function getStats(from: string, to: string) {
     const rows = await q<Day & { cost: number; guessed: number }>(`select to_char(o.completed_at ${tz}, 'YYYY-MM-DD') as day, sum(o.total)::bigint as sales, coalesce(sum(o.quantity) filter (where o.kind = 'stars'), 0)::int as stars,
         count(*) filter (where o.kind = 'gift')::int as gifts, count(*)::int as orders, round(sum(${cost}))::bigint as cost, count(*) filter (where o.kind not in ('premium','nft') and (d.state is distinct from 'done' or d.cost is null))::int as guessed
       from starnex.orders o left join starnex.deliveries d on d.order_id = o.id where ${sold} and o.completed_at >= $1 and o.completed_at < $2 group by 1`, [...range, price ?? 0]);
+    // What sells and what it leaves: every pack of Stars, gift, Premium plan and rented NFT.
+    const lots = await q<{ kind: string; name: string | null; count: number; sales: number; cost: number; guessed: number }>(`select o.kind, case when o.kind = 'stars' then o.quantity::text else o.gift_label end as name, count(*)::int as count, sum(o.total)::bigint as sales,
+        round(sum(${cost}))::bigint as cost, count(*) filter (where o.kind not in ('premium','nft') and (d.state is distinct from 'done' or d.cost is null))::int as guessed
+      from starnex.orders o left join starnex.deliveries d on d.order_id = o.id where ${sold} and o.completed_at >= $1 and o.completed_at < $2 group by 1, 2`, [...range, price ?? 0]);
+    const goods = new Map<string, Goods>();
+    for (const lot of lots) {
+      // One NFT is rented for different times, and every gift of a collection has a number.
+      const name = lot.kind === 'stars' ? `⭐ ${Number(lot.name).toLocaleString('ru-RU')} Stars` : lot.kind === 'nft' ? (lot.name ?? '🖼 NFT').replace(/( #\d+)?, (yana )?\d+ kun$/, '') : lot.name ?? '🎁 Sovg‘a';
+      const row = goods.get(lot.kind + name) ?? { name, kind: lot.kind, count: 0, sales: 0, profit: 0 }, unknown = row.profit === null || (price === null && lot.guessed > 0);
+      goods.set(lot.kind + name, { ...row, count: row.count + lot.count, sales: row.sales + lot.sales, profit: unknown ? null : row.profit! + lot.sales - lot.cost });
+    }
     const given = await q<{ day: string; amount: number }>(`select to_char(created_at ${tz}, 'YYYY-MM-DD') as day, sum(amount)::bigint as amount from starnex.ledger
       where type in ('cashback','weekly_bonus','promo','referral') and created_at >= $1 and created_at < $2 group by 1`, range);
     const list: Day[] = Array.from({ length: days }, (_, i) => {
@@ -98,7 +110,7 @@ export async function getStats(from: string, to: string) {
         union all select d.updated_at, 'problem', coalesce(nullif(d.error, 'off'), 'Avtomatik yuborish o‘chiq edi'), o.total, o.user_id from starnex.deliveries d join starnex.orders o on o.id = d.order_id
           where d.state in ('failed','review') and d.updated_at >= $1 and d.updated_at < $2
       ) h join starnex.users u on u.id = h.user_id order by h.at desc limit 300`, range);
-    return { from, to, today, now, before, days: list, hours, funnel, visitsSince: since, wallet, starPrice: price && Math.round(price), happenings };
+    return { from, to, today, now, before, days: list, goods: [...goods.values()].sort((a, b) => b.count - a.count || b.sales - a.sales), hours, funnel, visitsSince: since, wallet, starPrice: price && Math.round(price), happenings };
   });
 }
 

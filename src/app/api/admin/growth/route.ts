@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { addSource, createPromo, draftBroadcast, getGrowth, startBroadcast, stopBroadcast, switchPromo } from '@/lib/server/growth';
+import { addSource, createPromo, draftBroadcast, getGrowth, getReach, startBroadcast, stopBroadcast, switchPromo } from '@/lib/server/growth';
+import { mostSale } from '@/app/sale';
 import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
 import { allReviews, showReview } from '@/lib/server/reviews';
@@ -9,8 +10,24 @@ import { UserError } from '@/lib/server/store';
 export const dynamic = 'force-dynamic';
 
 export function GET(request: Request) {
-  return respond(async () => { requireAdmin(request); const [growth, reviews] = await Promise.all([getGrowth(), allReviews()]); return { ...growth, ...reviews }; });
+  return respond(async () => {
+    requireAdmin(request);
+    const params = new URL(request.url).searchParams, audience = params.get('audience');
+    if (audience !== null) return getReach(audience, params.get('sale') === '1');
+    const [growth, reviews] = await Promise.all([getGrowth(), allReviews()]); return { ...growth, ...reviews };
+  });
 }
+
+const percent = z.number().int().min(0).max(mostSale);
+const groupSale = z.object({ stars: percent, gifts: percent, premium: percent, days: z.number().int().min(0).max(365), uses: z.number().int().min(0).max(1000) }).strict().refine(sale => sale.stars + sale.gifts + sale.premium > 0);
+const readSale = (value: FormDataEntryValue | null) => {
+  if (value === null || value === '') return null;
+  let data: unknown;
+  try { data = JSON.parse(String(value)); } catch { data = null; }
+  const sale = groupSale.safeParse(data);
+  if (!sale.success) throw new UserError('Chegirma noto‘g‘ri yozilgan', 400);
+  return sale.data;
+};
 
 /** Only a real JPEG, PNG or WebP goes to Telegram as a picture. */
 async function readPicture(file: FormDataEntryValue | null) {
@@ -30,8 +47,7 @@ export function POST(request: Request) {
       const form = await request.formData().catch(() => { throw new UserError('So‘rov noto‘g‘ri', 400); });
       const text = String(form.get('text') ?? '').trim(), picture = await readPicture(form.get('photo'));
       if (!text) throw new UserError('Xabar matnini yozing', 400);
-      if (text.length > (picture ? 1024 : 4096)) throw new UserError(picture ? 'Rasmli xabar 1024 belgidan oshmasin' : 'Xabar juda uzun', 400);
-      return { ok: true, id: await draftBroadcast(admin.id, text, form.get('button') === '1', picture) };
+      return { ok: true, id: await draftBroadcast(admin.id, text, form.get('button') === '1', picture, String(form.get('audience') ?? 'all'), readSale(form.get('sale'))) };
     }
     const input = z.discriminatedUnion('action', [
       z.object({ action: z.enum(['send', 'stop']), id: z.string().uuid() }),

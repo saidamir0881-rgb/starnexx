@@ -12,7 +12,7 @@ import { RentAgain, RentOrder, RentShelf, RentWait } from './rent-shelf';
 import { Reviews, type ShopReviews } from './reviews';
 import { PremiumArt, PremiumAsk, PremiumNews, PremiumShelf } from './premium-shelf';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
-import { saleTime, saleOf, salePrice, type OwnSale, type Sale } from './sale';
+import { saleTime, saleOf, salePrice, type Loyal, type OwnSale, type Sale } from './sale';
 import { premiumUrl, supportName, supportUrl } from './support';
 import { Celebration, CountUp, DeliveryTrack, PayTimer, useParties, type Credit } from './celebrate';
 import { Forest, Garland, NewYearCountdown, NewYearGreeting, Snow, useFestive, Welcome } from './festive';
@@ -38,7 +38,7 @@ function RecipientCheck({ username, own, premium, complete, wrong, checked }: { 
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
-type Account = { /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; /** A sale only for this customer. */ own: OwnSale | null; income: Income[]; totals: Totals; /** Already bought in the limited sale: full prices from now on. */ saleUsed: boolean; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
+type Account = { /** What a regular customer gets. Null while the shop has no such thing. */ loyal: Loyal | null; /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; /** A sale only for this customer. */ own: OwnSale | null; income: Income[]; totals: Totals; /** Already bought in the limited sale: full prices from now on. */ saleUsed: boolean; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
 type Config = { pricePerStar: number; /** Before any sale. */ starList: number; sale: Sale | null; /** The sale for everybody, without the customer's own. */ general?: Sale | null; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; /** So'm put in this week. */ amount: number; isMe: boolean }> };
@@ -88,13 +88,13 @@ export default function Home() {
   const config = useMemo(() => {
     const full = <T extends { price: number; was?: number }>({ was, ...item }: T) => ({ ...item, price: was ?? item.price }) as T;
     if (!shop) return shop;
-    const own = account?.own, general = saleUsed ? null : shop.sale;
-    if (!own) return { ...shop, sale: general, general, ...(saleUsed ? { gifts: shop.gifts.map(full), premium: shop.premium.map(full) } : {}) };
+    const own = account?.own, loyal = account?.loyal?.percent ?? 0, general = saleUsed ? null : shop.sale;
+    if (!own && !loyal) return { ...shop, sale: general, general, ...(saleUsed ? { gifts: shop.gifts.map(full), premium: shop.premium.map(full) } : {}) };
     // The customer's own sale beside the one for everybody: each thing costs the lower price.
-    const most = (kind: 'stars' | 'gifts' | 'premium') => Math.max(own[kind], general?.[kind] ?? 0), sale: Sale = { until: 0, limit: 0, left: 0, items: {}, ...general, stars: most('stars'), gifts: most('gifts'), premium: most('premium') };
+    const most = (kind: 'stars' | 'gifts' | 'premium') => Math.max(own?.[kind] ?? 0, loyal, general?.[kind] ?? 0), sale: Sale = { until: 0, limit: 0, left: 0, items: {}, ...general, stars: most('stars'), gifts: most('gifts'), premium: most('premium') };
     const off = <T extends { price: number; was?: number }>(item: T, kind: 'gifts' | 'premium', id: string | number) => { const plain = full(item), price = salePrice(plain.price, saleOf(sale, kind, id)); return price < plain.price ? { ...plain, price, was: plain.price } : plain; };
     return { ...shop, sale, general, gifts: shop.gifts.map(gift => off(gift, 'gifts', gift.id)), premium: shop.premium.map(plan => off(plan, 'premium', plan.months)) };
-  }, [shop, saleUsed, account?.own]);
+  }, [shop, saleUsed, account?.own, account?.loyal?.percent]);
   const [board, setBoard] = useState<Leaderboard | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [authError, setAuthError] = useState('');
@@ -211,7 +211,7 @@ export default function Home() {
   const minStars = config?.minStars ?? 50;
   const maxStars = config?.maxStars ?? 10_000;
   const prizes = config?.weeklyPrizes ?? [], hasPrizes = prizes.some(Boolean);
-  const hasBonuses = Boolean(config?.cashbackPercent || hasPrizes || account?.referral || config?.promo);
+  const hasBonuses = Boolean(config?.cashbackPercent || hasPrizes || account?.referral || account?.loyal || config?.promo);
   const tabs = [{ name: 'Do‘kon' as Tab, icon: ShoppingBag }, ...(config?.ranking ? [{ name: 'Reyting' as Tab, icon: Trophy }] : []), ...(hasBonuses ? [{ name: 'Bonuslar' as Tab, icon: GiftIcon }] : []), { name: 'Tarix' as Tab, icon: Clock3 }];
   const balance = account?.balance ?? 0;
   const orders = account?.orders ?? [];
@@ -371,6 +371,7 @@ export default function Home() {
       {shelves.length > 1 && <ShelfSwitch shelf={shown} shelves={shelves} fresh={plans.length > 0 && !premiumSeen} onChange={openShelf}/>}
       {!config && <div className="shelf-grid" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>}
       {own && shown !== 'rent' && <div className="sale-strip"><strong>−{own[shown]}%</strong><span>🎁 Faqat siz uchun{own.until > 0 && `, ${saleTime(own.until)} qoldi`}<small>{own.uses ? `${own.uses} ta xaridga` : 'Xohlagancha xaridga'}</small></span></div>}
+      {Boolean(account?.loyal?.percent) && shown !== 'rent' && account!.loyal!.percent > (own?.[shown] ?? 0) && <div className="sale-strip"><strong>−{account!.loyal!.percent}%</strong><span>⭐ Doimiy mijoz chegirmasi<small>Har bir xaridingizga</small></span></div>}
       {general && saleOff > 0 && <div className="sale-strip"><strong>−{saleOff}%</strong><span>{shown !== 'rent' && general[shown] < saleOff ? 'Ayrim mahsulotlarga chegirma' : 'Chegirma'}{general.until > 0 && `, ${saleTime(general.until)} qoldi`}{general.limit > 0 && <small>Har kimga bittadan, {general.left.toLocaleString('ru-RU')} ta qoldi</small>}</span></div>}
       {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' && !plans.length ? <PremiumAsk onAsk={() => openLink(premiumUrl)}/> : shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' ? rents ? <RentShelf first={rents} onPick={startRent}/> : <><div className="shelf-note"><span>NFT’lar yuklanmoqda…</span></div><RentWait/></> : shown === 'gifts' ? <GiftShelf sale={config.sale} gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf list={config.starList} sale={config.sale} amounts={presets.filter(quantityOk)} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
       {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * starFor(customAmount))}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
@@ -387,6 +388,7 @@ export default function Home() {
     {tab === 'Bonuslar' && <section className="page-content"><PageTitle icon={GiftIcon} title="Bonuslar" subtitle="Xaridlaringiz uchun qo‘shimcha imkoniyatlar"/>
       {config?.cashbackPercent ? <div className="hero-panel bonus-hero"><GiftIcon size={43}/><strong>Har bir xariddan {config.cashbackPercent}% keshbek</strong><span>Stars yetkazilgach balansingizga tushadi</span></div> : null}
       {hasPrizes ? <div className="list-card bonus-detail"><div className="bonus-icon"><TicketPercent/></div><div><strong>Haftalik top-3</strong><p>Hafta yakunida balansini karta orqali eng ko‘p to‘ldirganlarga: {prizes.map((prize, i) => prize && `${i + 1}-o‘rin ${money(prize)}`).filter(Boolean).join(', ')}.</p></div><span className="green-label">Faol</span></div> : null}
+      {account?.loyal && <div className="list-card bonus-box"><strong>⭐ Doimiy mijoz chegirmasi</strong>{account.loyal.percent > 0 && <p>Sizga hamma Stars, sovg‘a va Premium <b>{account.loyal.percent}% arzon</b>.</p>}{account.loyal.next && <p>Balansni jami yana <b>{money(account.loyal.next.left)}</b> to‘ldirsangiz, {account.loyal.percent > 0 ? 'chegirma' : 'har xaridingiz'} <b>{account.loyal.next.percent}%</b> {account.loyal.percent > 0 ? 'bo‘ladi' : 'arzon bo‘ladi'}.</p>}</div>}
       {account?.referral && <div className="list-card bonus-box"><strong>👥 Do‘stingizni taklif qiling</strong><p>Do‘stingiz havolangiz orqali kirib, {account.referral.least > 0 ? <>jami <b>{money(account.referral.least)}</b>lik xarid qilsa</> : 'birinchi xaridini olsa'}, sizga <b>{money(account.referral.bonus)}</b> tushadi. Do‘stlar soni cheklanmagan.</p>{account.referral.invited > 0 && <p>Taklif qilganlar: <b>{account.referral.invited}</b>, olgan bonusingiz: <b>{money(account.referral.earned)}</b></p>}
         <div className="modal-actions"><button className="back-button" onClick={() => copy(account.referral!.link, 'Havola nusxalandi')}><Copy size={16}/> Nusxalash</button><button className="primary-button" onClick={() => openLink(`https://t.me/share/url?${new URLSearchParams({ url: account.referral!.link, text: 'Telegram Stars va sovg‘alarni so‘mda, arzon va tez oling ⭐' })}`)}>Ulashish <ArrowRight size={17}/></button></div></div>}
       {config?.promo && <form className="list-card bonus-box" onSubmit={event => { event.preventDefault(); if (promo.trim()) void redeem(); }}><strong>🎟 Promokod</strong><p>Kod bo‘lsa, yozing: puli darhol balansingizga tushadi.</p><div className="promo-line"><input className="note-input" aria-label="Promokod" autoCapitalize="characters" autoCorrect="off" autoComplete="off" maxLength={20} placeholder="Promokod" value={promo} onChange={event => setPromo(event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))}/><button className="primary-button" disabled={busy || !promo}>{busy ? 'Kuting…' : 'Olish'}</button></div></form>}</section>}

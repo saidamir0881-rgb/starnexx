@@ -471,3 +471,4 @@ html:has(.modal-backdrop){overflow:hidden}.modal{overscroll-behavior:contain}
 .payers-switch{margin-bottom:12px}.payers-total{margin-bottom:10px}.customer-avatar.place{background:#ffffff1f;color:var(--soft);font-size:16px}.customer-avatar.place.first{background:linear-gradient(140deg,#ffd36f,#e8940f);color:#211605}
 .payers-switch .plus{border-color:var(--gold);background:#f3bd4526;color:var(--gold)}
 .own-sale{margin-bottom:6px}.own-sale .check-line{margin-bottom:8px}.sale-strip+.sale-strip{margin-top:-4px}
+.audience{margin:0}.reach{margin:0;font-size:13px}.reach summary{color:var(--gold);cursor:pointer}.steps.goods{margin:12px 0}.steps.goods>div>div{gap:10px}.steps.goods b{white-space:nowrap}.steps.goods small{color:var(--muted)}.steps.goods small.out{color:#ff8f7d}.loyal-step{padding:12px 0 0;border-top:1px solid var(--line)}.loyal-step p{margin:0 0 8px;font-size:13px}

@@ -1,18 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Bell, Bot, ChartColumn, ChevronRight, CircleCheck, CreditCard, Crown, DatabaseBackup, Gift as GiftIcon, Image as ImageIcon, Send, Store, Trophy, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Percent, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
+import { Award, ArrowLeft, Bell, Bot, ChartColumn, ChevronRight, CircleCheck, CreditCard, Crown, DatabaseBackup, Gift as GiftIcon, Image as ImageIcon, Send, Store, Trophy, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Percent, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
 import { api, formatDate, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, type Gift } from '../gifts';
 import { PremiumSettings } from './premium';
 import { RentSettings } from './rent';
+import { LoyalSettings } from './loyal';
 import { OwnSaleForm } from './own-sale';
 import type { OwnSale } from '../sale';
 import { SaleSettings, saleState } from './sale';
 import { Growth } from './growth';
 import { Health } from './health';
 import { Monitoring } from './monitoring';
-import { Backup, CardForm, CloseShop, CustomerTools } from './tools';
+import { Backup, CardForm, CloseShop, CustomerNote, CustomerTools } from './tools';
 import { Confirm, problem, SettingsForm, Switch, type Say, type Settings } from './parts';
 
 type AdminOrder = Order & { delivery: DeliveryState | null; buyerUsername: string | null; buyerName: string | null };
@@ -36,7 +37,7 @@ type Overview = {
   notice: { receivedAt: string; result: 'matched' | 'no_order' | 'unreadable' } | null;
   webhook: { registered: boolean; pending: number; lastError: string | null } | null;
 };
-type Customer = { blocked: boolean; id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; orders: number; stars: number; spent: number };
+type Customer = { blocked: boolean; adminNote: string | null; id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; orders: number; stars: number; spent: number };
 type Entry = { id: number; type: string; amount: number; note: string | null; createdAt: string };
 type Tab = 'orders' | 'customers' | 'stats' | 'growth' | 'health' | 'settings';
 
@@ -102,6 +103,7 @@ function CustomerSheet({ id, settings, say, onChanged, onClose }: { id: number; 
         {short && <p className="adjust-error">Mijoz balansida buncha mablag‘ yo‘q</p>}
         <Confirm key={requestId} className={`primary-button${sign < 0 ? ' danger' : ''}`} disabled={busy || !valid || short} label={busy ? 'Kuting…' : valid ? `${money(value)} ${sign > 0 ? 'qo‘shish' : 'ayirish'}` : 'Summani kiriting'} onConfirm={save}/>
       </div>
+      <CustomerNote key={`n${data.customer.adminNote}`} id={id} note={data.customer.adminNote} say={say} onChanged={() => { void load(); onChanged(); }}/>
       <OwnSaleForm key={JSON.stringify(data.own)} id={id} own={data.own} settings={settings} say={say} onChanged={() => { void load(); onChanged(); }}/>
       <CustomerTools id={id} blocked={data.customer.blocked} say={say} onChanged={() => { void load(); onChanged(); }}/>
       <h3>Balans tarixi</h3>
@@ -141,7 +143,7 @@ function Customers({ settings, say, onChanged }: { settings: Settings; say: Say;
     <div className="sign-switch payers-switch"><button className={ranked ? '' : 'plus'} aria-pressed={!ranked} onClick={() => setRanked(false)}><Users size={16}/> Ro‘yxat</button><button className={ranked ? 'plus' : ''} aria-pressed={ranked} onClick={() => setRanked(true)}><Trophy size={16}/> Pul reytingi</button></div>
     {ranked ? <TopPayers say={say} onOpen={setOpenId}/> : <><div className="admin-filters"><SearchBox value={search} placeholder="Ism, username yoki ID" onChange={setSearch}/><select aria-label="Tartib" value={sort} onChange={event => setSort(event.target.value)}>{sorts.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
     {!customers ? <div className="admin-empty">Yuklanmoqda…</div> : customers.length === 0 ? <div className="admin-empty"><UserRound size={26}/><strong>Mijoz topilmadi</strong><span>Mijoz ro‘yxatda chiqishi uchun ilovani bir marta ochishi kerak</span></div>
-      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{initial(who(customer))}</span><div><strong>{customer.blocked && '⛔ '}{who(customer)}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}</>}
+      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{initial(who(customer))}</span><div><strong>{customer.blocked && '⛔ '}{who(customer)}{customer.adminNote && ' 📝'}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}</>}
     {openId !== null && <CustomerSheet id={openId} settings={settings} say={say} onChanged={() => { void load(); onChanged(); }} onClose={() => setOpenId(null)}/>}
   </section>;
 }
@@ -210,7 +212,7 @@ function ChannelSettings({ data, say, onChanged }: { data: Overview; say: Say; o
   </section>;
 }
 
-type SectionName = 'shop' | 'sale' | 'card' | 'stars' | 'gifts' | 'premium' | 'rent' | 'bonus' | 'channel' | 'alerts' | 'backup';
+type SectionName = 'shop' | 'sale' | 'loyal' | 'card' | 'stars' | 'gifts' | 'premium' | 'rent' | 'bonus' | 'channel' | 'alerts' | 'backup';
 /** The list says what every part is doing now; a press opens it. */
 function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { data: Overview; open: SectionName | null; busy: boolean; say: Say; onOpen: (section: SectionName | null) => void; onChanged: () => void; onBonus: () => void }) {
   // A long list was scrolled: the opened part has to be seen from its top.
@@ -222,6 +224,7 @@ function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { da
     ['shop', 'Do‘konni ochish yoki yopish', settings.closed ? 'Hozir YOPIQ' : 'Hozir ochiq', Store, !settings.closed],
     ['card', 'To‘lov kartasi', data.card ? `Pul •••• ${data.card.slice(-4)} kartaga tushadi` : 'Karta kiritilmagan', CreditCard, Boolean(data.card)],
     ['sale', 'Chegirma', saleState(settings, data.saleItems) || 'Hozir yo‘q', Percent, saleState(settings, data.saleItems) !== ''],
+    ['loyal', 'Doimiy mijoz chegirmasi', settings.loyalOn ? `Yoqilgan: ${[settings.loyalOff1, settings.loyalOff2].filter(Boolean).map(off => `−${off}%`).join(', ')}` : 'O‘chiq', Award, settings.loyalOn === 1],
     ['stars', 'Stars', `1 tasi ${money(settings.pricePerStar)}, ${auto(settings.autoDelivery)}`, Star, true],
     ['gifts', 'Sovg‘alar', settings.giftsOn ? `Sotuvda, ${auto(settings.autoGift)}` : 'Sotuvda emas', GiftIcon, settings.giftsOn === 1],
     ['premium', 'Telegram Premium', settings.premiumOn ? `Sotuvda, ${auto(settings.autoPremium)}` : settings.premiumAsk ? 'Hozircha admin orqali' : 'Ko‘rinmaydi', Crown, settings.premiumOn + settings.premiumAsk > 0],
@@ -239,6 +242,7 @@ function SettingsTab({ data, open, busy, say, onOpen, onChanged, onBonus }: { da
       <section className="admin-section config-section"><div className="admin-section-heading"><div><h2>Avtomatik tasdiqlash</h2><p>Bot HUMO xabaridagi summani o‘qib, to‘lovni o‘zi taniydi</p></div></div><div className="config-row"><div><strong>Oxirgi HUMO xabari</strong><span>{data.notice ? formatDate(data.notice.receivedAt) : 'Telegram Business orqali hali kelmagan'}</span></div><b>{data.notice ? noticeLabels[data.notice.result] : '—'}</b></div></section></>}
     {open === 'stars' && <><SettingsForm title="Stars narxi" hint="Saqlangach darhol ishlaydi" fields={starFields} {...own}/><AutoDelivery {...shared}/></>}
     {open === 'sale' && <SaleSettings key={`${settings.saleStars}${settings.saleGifts}${settings.salePremium}${settings.saleUntil}${settings.saleSince}${JSON.stringify(data.saleItems)}`} gifts={data.gifts} saved={data.saleItems} taken={data.saleTaken} {...own}/>}
+    {open === 'loyal' && <LoyalSettings {...own}/>}
     {open === 'gifts' && <GiftSettings {...shared}/>}
     {open === 'premium' && <PremiumSettings missing={data.missingDelivery} {...own}/>}
     {open === 'rent' && <RentSettings missing={data.missingRent} {...own}/>}

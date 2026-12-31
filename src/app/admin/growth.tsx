@@ -2,46 +2,70 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Copy } from 'lucide-react';
+import { audienceName, audiences, readAudience, type AudienceKind } from '../audience';
 import { api, formatDate, money } from '../client';
+import { readSale, saleDraft, SaleFields } from './own-sale';
 import { Confirm, problem, SettingsForm, type Say, type Settings } from './parts';
 
 type Source = { code: string | null; name: string; users: number; buyers: number; sales: number };
 type Promo = { code: string; amount: number; maxUses: number; uses: number; newOnly: boolean; active: boolean; expiresAt: string };
-type Broadcast = { id: string; text: string; photo: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: string };
+type Broadcast = { id: string; text: string; photo: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: string; audience: string; people: number | null };
+type Reach = { reach: number; people: { id: number; username: string | null; name: string | null; balance: number; seenAt: string }[] };
 type Review = { id: string; userId: number; name: string | null; username: string | null; stars: number; text: string | null; shown: boolean; createdAt: string };
 type Data = { counts: Record<string, number>; reviews: Review[]; bot: string | null; sources: Source[]; promos: Promo[]; broadcasts: Broadcast[]; reach: number; invited: { people: number; paid: number } };
 const states = { draft: 'Yuborilmagan', sending: 'Yuborilyapti…', done: 'Yuborildi', stopped: 'To‘xtatildi' };
 const count = (n: number) => n.toLocaleString('ru-RU');
 
-function Send({ data, say, reload }: { data: Data; say: Say; reload: () => Promise<void> }) {
+function Send({ data, settings, say, reload }: { data: Data; settings: Settings; say: Say; reload: () => Promise<void> }) {
   const [text, setText] = useState('');
   const [photo, setPhoto] = useState<File | null>(null);
   const [button, setButton] = useState(true);
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState<AudienceKind>('all');
+  const [number, setNumber] = useState('');
+  const [offer, setOffer] = useState(false);
+  const [sale, setSale] = useState(() => saleDraft());
+  const [reach, setReach] = useState<Reach | null>(null);
+  const group: { title: string; hint?: string; ask?: readonly [string, number, number, number] } = audiences[kind];
+  const audience = group.ask ? `${kind}:${number}` : kind, known = readAudience(audience) !== null, given = readSale(sale, settings), ready = known && (!offer || given.valid);
+  useEffect(() => {
+    let current = true;
+    setReach(null);
+    if (!known) return;
+    const timer = window.setTimeout(() => api<Reach>(`/api/admin/growth?${new URLSearchParams({ audience, sale: offer ? '1' : '0' })}`).then(found => { if (current) setReach(found); }, error => { if (current) say(problem(error), true); }), 300);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [audience, known, offer, data, say]);
   // What was tried is what gets sent: any change asks for a new trial.
   const edit = (change: () => void) => { change(); setDraft(null); };
-  const limit = photo ? 1024 : 4096, sending = data.broadcasts.find(item => item.state === 'sending');
+  const limit = (photo ? 1024 : 4096) - (offer ? 220 : 0), sending = data.broadcasts.find(item => item.state === 'sending');
   const run = async (work: () => Promise<void>) => { setBusy(true); try { await work(); } catch (error) { say(problem(error), true); } await reload(); setBusy(false); };
   const attempt = () => run(async () => {
     const form = new FormData();
-    form.set('text', text); form.set('button', button ? '1' : '0'); if (photo) form.set('photo', photo);
+    form.set('text', text); form.set('button', button ? '1' : '0'); if (photo) form.set('photo', photo); form.set('audience', audience); if (offer) form.set('sale', JSON.stringify(given.sale));
     const response = await fetch('/api/admin/growth', { method: 'POST', headers: { 'x-telegram-init-data': window.Telegram?.WebApp?.initData || '' }, body: form }).catch(() => { throw new Error('Internet aloqasini tekshiring.'); });
     const answer = await response.json().catch(() => null);
     if (!response.ok || !answer?.id) throw new Error(answer?.error || 'Yuborib bo‘lmadi');
     setDraft(answer.id); say('Sinov xabari botdagi chatingizga keldi. Ko‘rib chiqing.');
   });
-  return <section className="admin-section"><div className="admin-section-heading"><div><h2>Hammaga xabar</h2><p>Botdan {count(data.reach)} kishiga yetadi</p></div></div>
-    {sending ? <div className="panel"><h3>Yuborilyapti…</h3><p>{count(sending.sent + sending.failed)} / {count(sending.sent + sending.failed + data.reach)} atrofida. Bu sahifani yopsangiz ham davom etadi.</p><Confirm label="To‘xtatish" disabled={busy} onConfirm={() => run(async () => { await api('/api/admin/growth', { action: 'stop', id: sending.id }); say('To‘xtatildi.'); })}/></div>
-      : <div className="adjust-box"><textarea className="note-input tall" aria-label="Xabar matni" placeholder="Masalan: 🎄 Yangi yil chegirmasi! Bugun…" value={text} onChange={event => edit(() => setText(event.target.value))}/>
+  return <section className="admin-section"><div className="admin-section-heading"><div><h2>Xabar yuborish</h2><p>Hammaga yoki tanlangan guruhga, bot nomidan</p></div></div>
+    {sending ? <div className="panel"><h3>Yuborilyapti…</h3><p>{count(sending.sent + sending.failed)} / {count(sending.people ?? sending.sent + sending.failed + data.reach)}{sending.audience !== 'all' && `, ${audienceName(sending.audience)}`}. Bu sahifani yopsangiz ham davom etadi.</p><Confirm label="To‘xtatish" disabled={busy} onConfirm={() => run(async () => { await api('/api/admin/growth', { action: 'stop', id: sending.id }); say('To‘xtatildi.'); })}/></div>
+      : <div className="adjust-box">
+        <div className="sale-times audience" role="group" aria-label="Kimga">{(Object.keys(audiences) as AudienceKind[]).map(name => <button key={name} aria-pressed={kind === name} className={kind === name ? 'selected' : ''} onClick={() => edit(() => { const next: { title: string; ask?: readonly [string, number, number, number] } = audiences[name]; setKind(name); setNumber(next.ask ? String(next.ask[1]) : ''); })}>{audiences[name].title}</button>)}</div>
+        {group.hint && <p className="muted" style={{ margin: 0, fontSize: 12 }}>{group.hint}</p>}
+        {group.ask && <label className="config-row"><div><strong>{group.ask[0]}</strong></div><input type="number" inputMode="numeric" min={group.ask[2]} max={group.ask[3]} value={number} onChange={event => { const next = event.target.value; edit(() => setNumber(next)); }}/></label>}
+        {!known ? <p className="adjust-error">Sonni yozing</p> : !reach ? <p className="muted reach">Sanalyapti…</p> : reach.reach === 0 ? <p className="muted reach">Bu guruhda hozir hech kim yo‘q.</p> : <details className="reach"><summary>{count(reach.reach)} kishiga yetadi, kimlar?</summary><div className="ledger">{reach.people.map(person => <div key={person.id}><div><strong>{person.name || (person.username ? `@${person.username}` : `ID ${person.id}`)}</strong><small>{person.username ? `@${person.username} · ` : ''}oxirgi marta {formatDate(person.seenAt).slice(0, 5)}</small></div><b>{money(person.balance)}</b></div>)}</div>{reach.reach > reach.people.length && <p className="muted">va yana {count(reach.reach - reach.people.length)} kishi</p>}</details>}
+        <textarea className="note-input tall" aria-label="Xabar matni" placeholder="Masalan: 🎄 Yangi yil chegirmasi! Bugun…" value={text} onChange={event => edit(() => setText(event.target.value))}/>
         <small className={text.length > limit ? 'adjust-error' : 'muted'}>{count(text.length)} / {count(limit)} belgi</small>
         <label className="config-row pick"><div><strong>{photo ? photo.name : 'Rasm qo‘shish'}</strong><span>JPG yoki PNG, shart emas</span></div><span className="admin-action">{photo ? 'Almashtirish' : 'Tanlash'}</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { const file = event.target.files?.[0] ?? null; edit(() => setPhoto(file)); }}/></label>
         {photo && <button className="admin-action" onClick={() => edit(() => setPhoto(null))}>Rasmni olib tashlash</button>}
         <label className="check-line"><input type="checkbox" checked={button} onChange={event => { const on = event.target.checked; edit(() => setButton(on)); }}/> Ostida “Do‘konni ochish” tugmasi</label>
-        <button className="admin-action" disabled={busy || !text.trim() || text.length > limit} onClick={attempt}>{busy ? 'Kuting…' : '1. Avval o‘zimga yuborish'}</button>
-        <Confirm key={draft ?? 'none'} className="primary-button" disabled={busy || !draft} label={`2. ${count(data.reach)} kishiga yuborish`} onConfirm={() => run(async () => { await api('/api/admin/growth', { action: 'send', id: draft }); setDraft(null); setText(''); setPhoto(null); say('Yuborish boshlandi. Tugasa, bot sizga yozadi.'); })}/>
+        <label className="check-line"><input type="checkbox" checked={offer} onChange={event => { const on = event.target.checked; edit(() => setOffer(on)); }}/> Har biriga shaxsiy chegirma ham berilsin</label>
+        {offer && <div className="own-sale"><SaleFields draft={sale} settings={settings} onChange={next => edit(() => setSale(next))}/><p className="muted" style={{ margin: 0, fontSize: 12 }}>Chegirma xabar ostiga o‘zi yoziladi. Shaxsiy chegirmasi borlarga bormaydi, ularniki o‘zgarmaydi.</p></div>}
+        <button className="admin-action" disabled={busy || !ready || !reach?.reach || !text.trim() || text.length > limit} onClick={attempt}>{busy ? 'Kuting…' : '1. Avval o‘zimga yuborish'}</button>
+        <Confirm key={draft ?? 'none'} className="primary-button" disabled={busy || !draft || !reach?.reach} label={`2. ${reach ? count(reach.reach) : '…'} kishiga yuborish`} onConfirm={() => run(async () => { await api('/api/admin/growth', { action: 'send', id: draft }); setDraft(null); setText(''); setPhoto(null); setOffer(false); say('Yuborish boshlandi. Tugasa, bot sizga yozadi.'); })}/>
         <p className="muted" style={{ margin: 0, fontSize: 12 }}>Haftasiga 1–2 martadan ko‘p yozmang: odamlar botni bloklab qo‘yadi.</p></div>}
-    {data.broadcasts.some(item => item.state !== 'draft') && <div className="panel"><h3>Oxirgi xabarlar</h3><div className="ledger">{data.broadcasts.filter(item => item.state !== 'draft').map(item => <div key={item.id}><div><strong className="one-line">{item.photo && '🖼 '}{item.text}</strong><small>{formatDate(item.createdAt)} · {states[item.state]}</small></div><b>✅ {count(item.sent)}{item.failed > 0 && ` · 🚫 ${count(item.failed)}`}</b></div>)}</div></div>}
+    {data.broadcasts.some(item => item.state !== 'draft') && <div className="panel"><h3>Oxirgi xabarlar</h3><div className="ledger">{data.broadcasts.filter(item => item.state !== 'draft').map(item => <div key={item.id}><div><strong className="one-line">{item.photo && '🖼 '}{item.text}</strong><small>{formatDate(item.createdAt)} · {states[item.state]}{item.audience !== 'all' && ` · ${audienceName(item.audience)}`}</small></div><b>✅ {count(item.sent)}{item.failed > 0 && ` · 🚫 ${count(item.failed)}`}</b></div>)}</div></div>}
   </section>;
 }
 
@@ -109,7 +133,7 @@ export function Growth({ settings, say, onChanged }: { settings: Settings; say: 
   const sending = data?.broadcasts.some(item => item.state === 'sending');
   useEffect(() => { if (!sending) return; const timer = window.setInterval(() => void reload(), 3000); return () => window.clearInterval(timer); }, [sending, reload]);
   if (!data) return <div className="admin-empty">Yuklanmoqda…</div>;
-  return <><Send data={data} say={say} reload={reload}/><Links data={data} say={say} reload={reload}/><Promos data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/><Reviews data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/>
+  return <><Send data={data} settings={settings} say={say} reload={reload}/><Links data={data} say={say} reload={reload}/><Promos data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/><Reviews data={data} settings={settings} say={say} reload={reload} onChanged={onChanged}/>
     <SettingsForm title="Do‘st taklif qilish" hint={settings.referralBonus ? `${count(data.invited.people)} kishi taklif bilan keldi, ${money(data.invited.paid)} bonus berildi` : 'Hozir o‘chiq. Bonus summasini yozsangiz, do‘konda chiqadi'} fields={[['referralBonus', 'Taklif uchun bonus', 'so‘m, har do‘st uchun bir marta. 0 — o‘chirilgan'], ['referralMin', 'Do‘st qancha xarid qilsin', 'so‘m, jami shuncha olgach bonus tushadi']]} settings={settings} say={say} onChanged={onChanged}>
       <p className="muted" style={{ margin: 0, fontSize: 12 }}>Bonus do‘st olib kelgan foydadan kichik bo‘lsin, aks holda soxta takliflar zarar keltiradi. {settings.referralMin > 0 && `Hozir u xaridning ${(settings.referralBonus / settings.referralMin * 100).toFixed(1)} foizi, 3 foizdan oshirmang.`}</p></SettingsForm></>;
 }

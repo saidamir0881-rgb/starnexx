@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { getBotName } from './channel';
 import { getConfig } from './config';
-import { transaction } from './db';
-import { changeBalance, UserError } from './store';
-import { notifyAdmins, telegramCall, telegramUpload } from './telegram';
+import { transaction, type Query } from './db';
+import { audienceName, readAudience } from '@/app/audience';
+import type { SaleKind } from '@/app/sale';
+import { changeBalance, giveOwnSale, UserError } from './store';
+import { notifyAdmins, ownSaleLines, telegramCall, telegramUpload } from './telegram';
 
 /** Brings customers: messages to everyone, links for advertising, promo codes and invitations. */
 const sold = `o.kind <> 'balance' and o.status = 'completed'`;
@@ -65,7 +67,30 @@ export const addSource = (code: string, name: string) => transaction(async q => 
   if (code === 'dost' || /^r\d+$/.test(code) || !(await q('insert into starnex.sources(code, name) values ($1,$2) on conflict do nothing returning 1', [code, name])).length) throw new UserError('Bunday havola bor, boshqa nom tanlang');
 });
 
-export type Broadcast = { id: string; text: string; photo: boolean; button: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: Date };
+export type Broadcast = { id: string; text: string; photo: boolean; button: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: Date; audience: string; people: number | null };
+/** A personal sale that everybody in the group gets with the message. */
+export type GroupSale = Record<SaleKind, number> & { days: number; uses: number };
+
+const bought = `exists(select 1 from starnex.orders o where o.user_id = u.id and o.kind <> 'balance' and o.status in ('paid','completed'))`;
+/** The condition for starnex.users u. Whoever has a personal sale already keeps it and gets no second one. */
+function belongs(audience: string, withSale: boolean) {
+  const group = readAudience(audience);
+  if (!group) throw new UserError('Kimga yuborishni tanlang', 400);
+  const n = Math.trunc(group.n), who = {
+    all: 'true', fresh: `not ${bought}`, buyers: bought,
+    asleep: `${bought} and u.updated_at < now() - interval '${n} days'`,
+    top: `(select coalesce(sum(o.total), 0) from starnex.orders o where o.user_id = u.id and o.method = 'card' and o.paid_at is not null) >= ${n}`,
+    balance: `u.balance >= ${n}`,
+    rent: `exists(select 1 from starnex.orders o where o.user_id = u.id and o.kind = 'nft' and o.status in ('paid','completed'))`,
+  }[group.kind];
+  return `not u.blocked and not u.silent and ${who}${withSale ? ' and not exists(select 1 from starnex.personal_sales p where p.user_id = u.id and p.stars + p.gifts + p.premium > 0 and (p.until is null or p.until > now()) and (p.uses is null or p.uses > 0))' : ''}`;
+}
+const countPeople = async (q: Query, audience: string, withSale: boolean) => (await q<{ count: number }>(`select count(*)::int as count from starnex.users u where ${belongs(audience, withSale)}`))[0].count;
+/** How many a message would reach, and who the first of them are. */
+export const getReach = (audience: string, withSale: boolean) => transaction(async q => ({
+  reach: await countPeople(q, audience, withSale),
+  people: await q(`select u.id, u.username, u.first_name as name, u.balance, u.updated_at as "seenAt" from starnex.users u where ${belongs(audience, withSale)} order by u.updated_at desc limit 20`),
+}));
 
 export async function getGrowth() {
   const bot = await getBotName().catch(() => null);
@@ -77,7 +102,7 @@ export async function getGrowth() {
       left join p on p.source is not distinct from s.code group by s.code, s.name, s.created_at order by s.created_at, s.code`);
     const promos = await q<{ code: string; amount: number; maxUses: number; uses: number; newOnly: boolean; active: boolean; expiresAt: Date }>(`select code, amount, max_uses as "maxUses", uses, new_only as "newOnly", active, expires_at as "expiresAt"
       from starnex.promos order by created_at desc limit 50`);
-    const broadcasts = await q<Broadcast>(`select id, text, photo is not null as photo, button, state, sent, failed, created_at as "createdAt" from starnex.broadcasts order by created_at desc limit 10`);
+    const broadcasts = await q<Broadcast>(`select id, text, photo is not null as photo, button, state, sent, failed, created_at as "createdAt", audience, people from starnex.broadcasts order by created_at desc limit 10`);
     const [{ reach }] = await q<{ reach: number }>('select count(*)::int as reach from starnex.users where not blocked and not silent');
     const [invited] = await q<{ people: number; paid: number }>(`select (select count(*) from starnex.users where invited_by is not null)::int as people, (select coalesce(sum(amount), 0) from starnex.ledger where type = 'referral')::bigint as paid`);
     return { bot, sources, promos, broadcasts, reach, invited };
@@ -89,7 +114,10 @@ const buttons = (on: boolean) => on ? { reply_markup: { inline_keyboard: [[{ tex
 const post = (chat: number, { text, photo, button, quiet }: Message) => telegramCall(photo ? 'sendPhoto' : 'sendMessage', { chat_id: chat, ...(photo ? { photo, caption: text } : { text }), ...buttons(button), ...(quiet ? { disable_notification: true } : {}) });
 
 /** The admin gets the message first, exactly as customers will. Telegram keeps the picture and gives back its number. */
-export async function draftBroadcast(adminId: number, text: string, button: boolean, picture: Blob | null) {
+export async function draftBroadcast(adminId: number, words: string, button: boolean, picture: Blob | null, audience = 'all', sale: GroupSale | null = null) {
+  belongs(audience, false);
+  const text = sale ? [words, '', '🎁 Faqat siz uchun chegirma:', ...ownSaleLines({ ...sale, uses: sale.uses || null, until: sale.days ? Math.floor(Date.now() / 1000) + sale.days * 86400 : 0 })].join('\n') : words;
+  if (text.length > (picture ? 1024 : 4096)) throw new UserError(picture ? 'Rasmli xabar 1024 belgidan oshmasin' : 'Xabar juda uzun', 400);
   let photo: string | null = null;
   if (picture) {
     const form = new FormData();
@@ -101,7 +129,7 @@ export async function draftBroadcast(adminId: number, text: string, button: bool
     if (!photo) throw new UserError('Telegram rasmni qabul qilmadi. Boshqa rasm tanlang.', 400);
   } else await post(adminId, { text, photo, button }).catch(error => { throw new UserError(`Sinov xabari ketmadi: ${error instanceof Error ? error.message : error}`, 400); });
   const id = randomUUID();
-  await transaction(q => q(`insert into starnex.broadcasts(id, text, photo, button, state, created_by) values ($1,$2,$3,$4,'draft',$5)`, [id, text, photo, button, adminId]));
+  await transaction(q => q(`insert into starnex.broadcasts(id, text, photo, button, state, created_by, audience, sale) values ($1,$2,$3,$4,'draft',$5,$6,$7::jsonb)`, [id, text, photo, button, adminId, audience, sale && JSON.stringify(sale)]));
   return id;
 }
 
@@ -115,7 +143,11 @@ export async function startBroadcast(id: string) {
   await transaction(async q => {
     await q('select pg_advisory_xact_lock(746107)');
     if ((await q(`select 1 from starnex.broadcasts where state = 'sending'`)).length) throw new UserError('Oldingi xabar hali yuborilyapti. Tugashini kuting.');
-    if (!(await q(`update starnex.broadcasts set state = 'sending' where id = $1 and state = 'draft' returning 1`, [id])).length) throw new UserError('Bu xabar allaqachon yuborilgan');
+    const [draft] = await q<{ audience: string; sale: GroupSale | null }>(`select audience, sale from starnex.broadcasts where id = $1 and state = 'draft' for update`, [id]);
+    if (!draft) throw new UserError('Bu xabar allaqachon yuborilgan');
+    const people = await countPeople(q, draft.audience, Boolean(draft.sale));
+    if (!people) throw new UserError('Bu guruhda hozir hech kim yo‘q');
+    await q(`update starnex.broadcasts set state = 'sending', people = $2 where id = $1`, [id, people]);
   });
   runBroadcasts();
 }
@@ -125,10 +157,14 @@ export const stopBroadcast = (id: string) => transaction(async q => {
 
 /** Takes the next customer. The place in the list is saved before the message leaves, so a restart never writes to anybody twice. */
 const nextReader = () => transaction(async q => {
-  const [message] = await q<Message & { id: string; cursor: number }>(`select id, text, photo, button, cursor, created_by = 0 and extract(hour from now() at time zone 'Asia/Tashkent') not between 8 and 22 as quiet from starnex.broadcasts where state = 'sending' order by created_at limit 1 for update`);
+  const [message] = await q<Message & { id: string; cursor: number; audience: string; sale: GroupSale | null; by: number }>(`select id, text, photo, button, cursor, audience, sale, created_by as by, created_by = 0 and extract(hour from now() at time zone 'Asia/Tashkent') not between 8 and 22 as quiet from starnex.broadcasts where state = 'sending' order by created_at limit 1 for update`);
   if (!message) return null;
-  const [{ reader }] = await q<{ reader: number | null }>('select min(id) as reader from starnex.users where id > $1 and not blocked and not silent', [message.cursor]);
-  if (reader !== null) { await q('update starnex.broadcasts set cursor = $2 where id = $1', [message.id, reader]); return { message, reader, result: null }; }
+  const [{ reader }] = await q<{ reader: number | null }>(`select min(u.id) as reader from starnex.users u where u.id > $1 and ${belongs(message.audience, Boolean(message.sale))}`, [message.cursor]);
+  if (reader !== null) {
+    // The lower prices are there before the message that promises them.
+    if (message.sale) await giveOwnSale(q, reader, message.sale, message.sale.days, message.sale.uses, message.by);
+    await q('update starnex.broadcasts set cursor = $2 where id = $1', [message.id, reader]); return { message, reader, result: null };
+  }
   const [result] = await q<{ sent: number; failed: number }>(`update starnex.broadcasts set state = 'done', finished_at = now() where id = $1 returning sent, failed`, [message.id]);
   return { message, reader: null, result };
 });
@@ -138,7 +174,7 @@ async function broadcast() {
     const next = await nextReader();
     if (!next) return;
     const { message, reader, result } = next;
-    if (reader === null) { await notifyAdmins(`📣 Xabar hammaga yuborildi\n\n✅ Yetdi: ${result!.sent}\n🚫 Yetmadi: ${result!.failed} (botni bloklagan yoki ochmagan)`); continue; }
+    if (reader === null) { await notifyAdmins(`📣 ${message.audience === 'all' ? 'Xabar hammaga yuborildi' : `Xabar yuborildi: ${audienceName(message.audience)}`}\n\n✅ Yetdi: ${result!.sent}\n🚫 Yetmadi: ${result!.failed} (botni bloklagan yoki ochmagan)`); continue; }
     let ok = false, silent = false;
     for (let attempt = 0; attempt < 4 && !ok; attempt += 1) {
       try { await post(reader, message); ok = true; } catch (error) {
@@ -150,6 +186,7 @@ async function broadcast() {
     }
     await transaction(async q => {
       await q(`update starnex.broadcasts set ${ok ? 'sent = sent + 1' : 'failed = failed + 1'} where id = $1`, [message.id]);
+      if (!ok && message.sale) await giveOwnSale(q, reader, { stars: 0, gifts: 0, premium: 0 }, 0, 0, message.by); // They never heard of it.
       if (silent) await q('update starnex.users set silent = true where id = $1', [reader]);
     });
     await new Promise(resolve => setTimeout(resolve, 50)); // Telegram allows about 30 messages a second.
