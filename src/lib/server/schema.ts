@@ -231,6 +231,15 @@ alter table starnex.orders add column if not exists then_order uuid references s
 alter table starnex.orders add column if not exists then_note text;
 -- What a sale took off the price: the loss check counts with the full one, because the sale was the admin's own choice.
 alter table starnex.orders add column if not exists discount bigint not null default 0;
+-- A sale for one customer. "uses": purchases left, null for any number. Ending it keeps the row, so that an open payment still gets its price.
+create table if not exists starnex.personal_sales (
+  user_id bigint primary key references starnex.users(id),
+  stars integer not null default 0, gifts integer not null default 0, premium integer not null default 0,
+  until timestamptz, uses integer check (uses >= 0),
+  created_by bigint, created_at timestamptz not null default now()
+);
+-- Bought at the price of a personal sale: it takes no place in a limited one.
+alter table starnex.orders add column if not exists personal boolean not null default false;
 -- When the buyer was asked about a top-up they opened and never paid.
 alter table starnex.orders add column if not exists nudged_at timestamptz;
 

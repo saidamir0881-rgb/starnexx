@@ -920,6 +920,12 @@ const tests = {
     const heart = await call(197, '/api/orders', { kind: 'gift', gift: giftIds.heart, method: 'balance', recipient: 'receiver', unitPrice: 3000 }); assert.equal(heart.status, 201); await admin({ action: 'complete', id: heart.order.id });
     for (let i = 0; i < 2; i += 1) await call(197, `/api/orders/${(await topup(197, 7000)).id}`, { action: 'cancel' });
     await topup(197, 9000);
+    assert.equal((await call(1, '/api/admin/customers?top=all')).status, 403); // The ranking is the admin's own.
+    for (const span of ['all', 'month', 'week', 'day']) {
+      const { payers, total } = await call(ADMIN, `/api/admin/customers?top=${span}`), mine = payers.find(({ id }) => id === 197);
+      assert.deepEqual([mine.paid, mine.times], [paid.paymentAmount, 1]); assert.deepEqual(payers.map(p => p.paid), payers.map(p => p.paid).sort((a, b) => b - a)); // Neither the money given by hand nor what was never paid.
+      assert.deepEqual(total, { paid: payers.reduce((sum, payer) => sum + payer.paid, 0), people: payers.length });
+    }
     const { orders, income, totals } = await me(197);
     assert.deepEqual(totals, { topup: 40_000, stars: 60, gifts: 1, rents: 0, premium: 0 }); // What was given back is not counted.
     assert.deepEqual(income.filter(({ type }) => type !== 'cashback').map(({ type, amount }) => [type, amount]), [['refund', 10_000], ['adjustment', -1000], ['adjustment', 20_000]]);
@@ -989,7 +995,7 @@ const tests = {
     assert.equal((await sale({ stars: 10 }, 181)).status, 403); assert.equal((await sale({ stars: 51 })).status, 400);
     assert.equal((await sale({ stars: 10, gifts: 5, days: 3, post: true })).status, 200);
     const shown = await config(), heart = shown.gifts.find(item => item.id === giftIds.heart); assert.deepEqual([shown.pricePerStar, shown.starList, heart.price, heart.was, shown.sale.stars], [180, 200, 2850, 3000, 10]);
-    assert.ok(await wait(() => posts(181).length && posts(channel.id).length)); assert.equal(posts(181)[0].body.photo, 'big'); assert.match(posts(181)[0].body.caption, /Stars −10%: 1 tasi 180 so‘m \(avval 200[^]*Sovg‘alar −5%: 2[^]850[^]*gacha/);
+    assert.ok(await wait(() => posts(181).length && posts(channel.id).length)); assert.equal(posts(181)[0].body.photo, 'big'); assert.match(posts(181)[0].body.caption, /Stars −10%: 1 tasi 180 so‘m \(avval 200[^]*Sovg‘alar −5%: 2[^]850[^]*⏳ 3 kun davom etadi/);
     assert.equal((await order(200)).status, 409); const { order: cheap } = await order(180); assert.equal(cheap.total, 9000);
     // Dearer than the lowered price but not than the full one: the admin chose the sale, so the order still leaves.
     const { test } = await admin({ action: 'test_delivery' }), full = Math.ceil(test.cost / test.quantity * 1.05); await shop({ pricePerStar: full, autoDelivery: 1 });
@@ -1005,14 +1011,19 @@ const tests = {
     assert.equal((await sale({ items: { 'gifts:x y': 10 } })).status, 400); assert.equal((await sale({ items: { [`gifts:${giftIds.heart}`]: 20, 'stars:100': 10 }, days: 1, post: true })).status, 200);
     const single = await config(), priceOf = name => single.gifts.find(item => item.id === giftIds[name]); assert.deepEqual([single.pricePerStar, priceOf('heart').price, priceOf('heart').was, priceOf('rose').price, priceOf('rose').was], [200, 2400, 3000, 5000, undefined]);
     assert.equal((await order(180)).status, 409); assert.equal((await order(180, { quantity: 100 })).order.total, 18_000); assert.equal((await call(181, '/api/orders', { kind: 'gift', gift: giftIds.heart, method: 'balance', recipient: 'receiver', unitPrice: 2400 })).order.total, 2400);
-    assert.ok(await wait(() => posts(181).length === 2)); assert.match(posts(181)[1].body.caption, /Yurakcha −20%: 2[^]400 so‘m \(avval 3[^]*100 Stars −10%: 18[^]000/); assert.equal((await sale({})).status, 200); assert.equal((await config()).sale, null);
-    assert.equal(posts(181).length, 2);
+    assert.ok(await wait(() => posts(181).length === 2)); assert.match(posts(181)[1].body.caption, /Yurakcha −20%: 2[^]400 so‘m \(avval 3[^]*100 Stars −10%: 18[^]000/);
+    // One more thing in the running sale: its end stays, and a post tells only of the new thing, or is not made at all.
+    const { until } = (await config()).sale, more = { [`gifts:${giftIds.heart}`]: 20, 'stars:100': 10, [`gifts:${giftIds.rose}`]: 10 }; assert.equal((await sale({ items: more, keep: true, post: true })).status, 200); assert.equal((await config()).sale.until, until);
+    assert.ok(await wait(() => posts(181).length === 3)); assert.match(posts(181)[2].body.caption, /Atirgul −10%/); assert.doesNotMatch(posts(181)[2].body.caption, /Yurakcha|100 Stars/);
+    assert.equal((await sale({ items: { ...more, 'stars:100': 5 }, keep: true, post: true })).status, 200); assert.equal((await sale({ items: more, keep: true })).status, 200); assert.equal((await sale({ items: more, days: 0 })).status, 200); assert.equal((await config()).sale.until, 0); // Without an end.
+    await new Promise(resolve => setTimeout(resolve, 1000)); assert.equal(posts(181).length, 3); assert.equal((await sale({})).status, 200); assert.equal((await sale({ stars: 5, keep: true })).status, 409); assert.equal((await config()).sale, null);
+    assert.equal(posts(181).length, 3);
     // For two people: everybody gets one thing, an open payment keeps its place, and the last one ends it for good.
     const second = () => new Promise(resolve => setTimeout(resolve, 1100)), buy = (id, unitPrice) => call(id, '/api/orders', { kind: 'stars', method: 'balance', recipient: 'receiver', quantity: 50, unitPrice });
-    await second(); assert.equal((await sale({ stars: 10, limit: 2, post: true })).status, 200); assert.ok(await wait(() => posts(181).length === 3)); assert.match(posts(181)[2].body.caption, /Faqat birinchi 2 kishiga/);
+    await second(); assert.equal((await sale({ stars: 10, limit: 2, post: true })).status, 200); assert.ok(await wait(() => posts(181).length === 4)); assert.match(posts(181)[3].body.caption, /Faqat birinchi 2 kishiga/);
     for (const id of [183, 184]) { await me(id); await fund(id, 50_000); }
     const places = async () => { const { sale } = await config(); return sale && [sale.limit, sale.left]; }; assert.deepEqual(await places(), [2, 2]);
-    const { order: first } = await buy(181, 180); assert.equal(first.total, 9000); assert.deepEqual(await places(), [2, 1]); assert.equal((await me(181)).saleUsed, true);
+    const { order: first } = await buy(181, 180); assert.equal(first.total, 9000); assert.deepEqual(await places(), [2, 1]); assert.equal((await sale({ stars: 10, limit: 2, keep: true })).status, 200); assert.deepEqual(await places(), [2, 1]); assert.equal((await me(181)).saleUsed, true);
     await hook({ message: { message_id: 1, date: now(), chat: { id: 184, type: 'private' }, from: { id: 184, first_name: 'U184', username: 'user184' }, text: '/start' } }); assert.ok(await wait(() => sent.some(m => m.body.chat_id === 184 && /Hozir chegirma bor: 1 ta qoldi/.test(m.body.caption ?? m.body.text ?? '')))); assert.equal((await buy(181, 180)).status, 409); assert.equal((await buy(181, 200)).order.total, 10_000);
     const { order: waiting } = await call(182, '/api/orders', { kind: 'balance', amount: 9000, buy: { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice: 180 } }); assert.equal(await places(), null); assert.equal((await buy(183, 180)).status, 409);
     await call(182, `/api/orders/${waiting.id}`, { action: 'cancel' }); assert.deepEqual(await places(), [2, 1]); assert.equal((await call(ADMIN, '/api/admin')).saleTaken, 1);
@@ -1020,6 +1031,28 @@ const tests = {
     assert.deepEqual([await places(), (await config()).pricePerStar], [null, 200]); assert.ok(await wait(() => sent.some(m => m.body.chat_id === ADMIN && /2 kishi oldi, hammasi tugadi/.test(m.body.text ?? ''))));
     assert.equal((await admin({ action: 'refund', id: first.id })).ok, true); assert.equal(await places(), null);
     await shop({ pricePerStar: 205, giftsOn: 0 }); await setChannel(ADMIN, 'left');
+  },
+  async 'a sale for one customer lowers only their prices, as often as the admin allowed'() {
+    await shop({ pricePerStar: 200, giftsOn: 1, gift15: 3000, channelRequired: 0, autoDelivery: 0, autoGift: 0 }); for (const id of [201, 202]) { await me(id); await fund(id, 100_000); }
+    const give = (more, id = ADMIN) => call(id, '/api/admin', { action: 'own_sale', userId: 201, stars: 0, gifts: 0, premium: 0, days: 3, uses: 1, tell: false, ...more }), own = async id => (await me(id)).own;
+    const buy = (id, unitPrice) => call(id, '/api/orders', { kind: 'stars', method: 'balance', recipient: 'receiver', quantity: 50, unitPrice }), pay = (unitPrice = 180) => call(201, '/api/orders', { kind: 'balance', amount: 9000, buy: { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice } });
+    assert.equal((await give({ stars: 10 }, 201)).status, 403); assert.equal((await give({ stars: 51 })).status, 400); assert.equal((await give({ stars: 10, userId: 4_000_000 })).status, 404);
+    assert.equal((await give({ stars: 10, gifts: 20, tell: true })).told, true); assert.ok(await heard(201, 'Faqat siz uchun', 'Stars −10%', 'Sovg‘alar −20%', '1 ta xaridga', '3 kun davom etadi'));
+    const mine = await own(201); assert.deepEqual([mine.stars, mine.gifts, mine.uses], [10, 20, 1]); assert.ok(Math.abs(mine.until - now() - 3 * 86400) < 30); assert.equal(await own(202), null);
+    assert.equal((await (await fetch(`${base}/api/config`)).json()).sale, null); assert.equal((await buy(202, 180)).status, 409); assert.equal((await buy(201, 200)).status, 409);
+    // One purchase, also when two are made at once; one that is given back returns its turn.
+    const both = await Promise.all([buy(201, 180), buy(201, 180)]); assert.deepEqual(both.map(({ status }) => status).sort(), [201, 409]); const { order } = both.find(({ status }) => status === 201); assert.equal(order.total, 9000); assert.equal(await own(201), null);
+    await admin({ action: 'refund', id: order.id }); assert.equal((await own(201)).uses, 1);
+    // An open payment keeps the price after the sale is taken away, but not a second time.
+    const { order: first } = await pay(), { order: second } = await call(201, '/api/orders', { kind: 'balance', amount: 9100, buy: { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice: 180 } }); assert.equal((await give({})).status, 200); assert.equal(await own(201), null); assert.equal((await buy(201, 180)).status, 409);
+    await business(first.paymentAmount); await business(second.paymentAmount); const { orders } = await me(201), top = id => orders.find(o => o.id === id);
+    assert.equal(orders.find(o => o.id === top(first.id).thenOrder).total, 9000); assert.equal(top(second.id).status, 'completed'); assert.equal(top(second.id).thenOrder, null); assert.match(top(second.id).thenNote, /Narx yangilandi/);
+    // Beside a limited sale: the better price counts, and a personal one takes no place there.
+    await give({ stars: 20, days: 0, uses: 0 }); assert.deepEqual([(await own(201)).until, (await own(201)).uses], [0, null]);
+    await admin({ action: 'sale', stars: 10, gifts: 0, premium: 0, items: {}, days: 1, limit: 5, post: false }); assert.equal((await buy(201, 160)).order.total, 8000); assert.equal((await buy(201, 160)).status, 201);
+    const { sale } = await (await fetch(`${base}/api/config`)).json(); assert.equal(sale.left, 5); assert.equal((await me(201)).saleUsed, false); assert.equal((await buy(202, 180)).order.total, 9000);
+    await admin({ action: 'sale', stars: 0, gifts: 0, premium: 0, items: {}, days: 0, post: false }); assert.equal((await call(ADMIN, '/api/admin/customers?id=201')).own.stars, 20);
+    await give({ gifts: 20, uses: 3 }); await shop({ pricePerStar: 205 });
   },
   async 'whoever did not pay is asked once, and the admin hears when the profit shrinks'() {
     await me(ADMIN); await me(77); await me(78); const { order } = await call(77, '/api/orders', { kind: 'balance', amount: 5000 }); const { order: said } = await call(78, '/api/orders', { kind: 'balance', amount: 5000 });

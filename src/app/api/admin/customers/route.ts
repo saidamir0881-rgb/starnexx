@@ -1,5 +1,5 @@
 import { requireAdmin, respond } from '@/lib/server/http';
-import { getCustomer, getCustomers, UserError } from '@/lib/server/store';
+import { getCustomer, getCustomers, getTopPayers, UserError } from '@/lib/server/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +12,8 @@ export function GET(request: Request) {
       if (!Number.isSafeInteger(Number(id))) throw new UserError('Mijoz topilmadi', 404);
       return getCustomer(Number(id));
     }
+    const top = params.get('top');
+    if (top !== null) return getTopPayers(top === 'day' || top === 'week' || top === 'month' ? top : 'all');
     const sort = params.get('sort');
     return { customers: await getCustomers((params.get('search') || '').trim().replace(/^@/, '').slice(0, 100), sort === 'balance' || sort === 'stars' ? sort : 'recent') };
   });

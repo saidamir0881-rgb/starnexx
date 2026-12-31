@@ -7,4 +7,16 @@ export const saleKey = (kind: SaleKind, item: string | number) => `${kind}:${ite
 /** Percent off one thing: its own or the general one, whichever is more. `item`: a number of Stars, a gift's id or months of Premium. */
 export const saleOf = (sale: Sale | null | undefined, kind: SaleKind, item: string | number) => sale ? Math.max(sale[kind], sale.items[saleKey(kind, item)] ?? 0) : 0;
 export const mostSale = 50;
-export const saleEnd = (until: number) => new Date((until + 5 * 3600) * 1000).toISOString().replace(/^\d+-(\d+)-(\d+)T(\d+:\d+).*/, (_, month, day, time) => `${Number(day)}-${['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'][Number(month) - 1]} ${time}`);
+/** A sale for one customer. `until`: Unix seconds, 0 without an end; `uses`: purchases left, null for any number. */
+export type OwnSale = Record<SaleKind, number> & { until: number; uses: number | null };
+type Off = Record<SaleKind, number> & { items: Record<string, number> };
+/** What a changed sale lowers that the one before did not lower as much: kinds and saleKeys. Only this is worth a new post. */
+export const saleNews = (now: Off, before: Off | null) => [
+  ...(['stars', 'gifts', 'premium'] as const).filter(kind => now[kind] > (before?.[kind] ?? 0)),
+  ...Object.keys(now.items).filter(key => { const kind = key.split(':')[0] as SaleKind; return now.items[key] > Math.max(now[kind], before?.[kind] ?? 0, before?.items[key] ?? 0); }),
+];
+/** How long a sale goes on yet, in round numbers: "3 kun", on its last day "5 soat". Half an hour more is not a day more: clocks differ. */
+export function saleTime(until: number) {
+  const minutes = Math.max(1, Math.round((until * 1000 - Date.now()) / 60_000)), hours = Math.ceil(minutes / 60);
+  return minutes < 60 ? `${minutes} daqiqa` : hours < 24 ? `${hours} soat` : `${Math.ceil((minutes - 30) / 1440)} kun`;
+}

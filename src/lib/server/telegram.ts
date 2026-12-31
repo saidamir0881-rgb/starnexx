@@ -1,4 +1,5 @@
 import { itemLabel, orderLabel } from '@/app/gifts';
+import { saleTime, type OwnSale } from '@/app/sale';
 import { supportName, supportUrl } from '@/app/support';
 import type { Screen } from './bot';
 import { channelToJoin, handleChannelMember, postSale, type MemberUpdate } from './channel';
@@ -163,6 +164,10 @@ const shopButton = () => [[{ text: '⭐ Do‘konni ochish', web_app: { url: getC
 /** One friendly question to somebody who opened a top-up and never paid. */
 export const askUnpaid = (order: Order) => notify(order.userId, `👋 Yordam kerakmi?\n\n${order.thenBuy ? `${order.thenBuy.label} olmoqchi edingiz` : `${som(order.total)} to‘ldirmoqchi edingiz`}, lekin to‘lov kelmadi.\n\n• Hali o‘tkazmagan bo‘lsangiz: do‘konni ochib, qaytadan bosing, summa yangi bo‘ladi.\n• O‘tkazgan bo‘lsangiz: chekni shu yerga yuboring, qayta to‘lamang.\n• Savol bo‘lsa: yordamga yozing.`,
   [...shopButton(), [{ text: '💬 Yordamga yozish', url: supportUrl(order.id) }]]);
+
+/** False when the bot may not write to them. */
+export const announceOwnSale = (userId: number, own: OwnSale) => notify(userId, ['🎁 Faqat siz uchun chegirma!', '', ...(own.stars ? [`⭐ Stars −${own.stars}%`] : []), ...(own.gifts ? [`🎁 Sovg‘alar −${own.gifts}%`] : []), ...(own.premium ? [`👑 Premium −${own.premium}%`] : []), '',
+  own.uses ? `🛍 ${own.uses} ta xaridga` : '🛍 Xohlagancha xaridga', ...(own.until ? [`⏳ ${saleTime(own.until)} davom etadi`] : []), '', 'Arzon narxlar do‘konda sizga ko‘rinib turibdi 👇'].join('\n'), shopButton());
 
 const decide = (order: Order) => [{ text: '✅ Qabul qilish', callback_data: `paid:${order.id}` }, { text: '❌ Rad etish', callback_data: `reject:${order.id}` }];
 const claimLines = (order: Order, username?: string) => `Summa: ${som(order.paymentAmount)}\n${order.kind === 'balance' ? `Balansga tushadi: ${som(order.total)}${order.thenBuy ? `\nKeyin o‘zi olinadi: ${order.thenBuy.label} → @${order.thenBuy.recipient}` : ''}` : orderLabel(order)}\nMijoz: ${username ? `@${username}, ` : ''}ID ${order.userId}`;

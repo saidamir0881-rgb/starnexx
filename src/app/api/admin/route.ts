@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { getChannel } from '@/lib/server/channel';
 import { sendBackup } from '@/lib/server/backup';
-import { cardIsValid, getConfig, missingSettings, settingLimits } from '@/lib/server/config';
+import { cardIsValid, currentSale, getConfig, missingSettings, settingLimits } from '@/lib/server/config';
 import { premiumCosts } from '@/lib/server/recipient';
 import { tonPrice } from '@/lib/server/ton';
 import { DeliveryError } from '@/lib/server/delivery-error';
@@ -10,13 +10,13 @@ import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
 import { announceNewGifts } from '@/lib/server/gift-news';
 import { announceSale } from '@/lib/server/sale-news';
-import { mostSale } from '@/app/sale';
+import { mostSale, saleNews } from '@/app/sale';
 import { missingRentSettings, testRent } from '@/lib/server/rent';
 import { audit } from '@/lib/server/stats';
 import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
-import { adjustBalance, blockCustomer, completeOrder, confirmManually, getAdminOverview, getCustomer, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, saveTexts, UserError } from '@/lib/server/store';
-import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceRefund, announceRejection, notifyAdmins, telegramCall, writeTo } from '@/lib/server/telegram';
+import { adjustBalance, blockCustomer, completeOrder, confirmManually, getAdminOverview, getCustomer, getShopConfig, payWeeklyBonus, refundOrder, rejectOrder, requestDelivery, saveSettings, saveTexts, setOwnSale, UserError } from '@/lib/server/store';
+import { announceAdjustment, announceBonus, announceConfirmedPayment, announceDelivery, announceOwnSale, announceRefund, announceRejection, notifyAdmins, telegramCall, writeTo } from '@/lib/server/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -62,7 +62,8 @@ export function POST(request: Request) {
       z.object({ action: z.literal('test_gift') }),
       z.object({ action: z.literal('premium_costs') }),
       z.object({ action: z.literal('test_rent') }),
-      z.object({ action: z.literal('sale'), stars: percent, gifts: percent, premium: percent, items: z.record(z.string().regex(/^(stars|gifts|premium):\w{1,30}$/), percent.min(1)).refine(items => Object.keys(items).length <= 30).default({}), days: z.number().int().min(0).max(60), limit: z.number().int().min(0).max(100_000).default(0), post: z.boolean() }),
+      z.object({ action: z.literal('sale'), stars: percent, gifts: percent, premium: percent, items: z.record(z.string().regex(/^(stars|gifts|premium):\w{1,30}$/), percent.min(1)).refine(items => Object.keys(items).length <= 30).default({}), days: z.number().int().min(0).max(365), /** The running sale changes, but its end and its count of people go on. */ keep: z.boolean().default(false), limit: z.number().int().min(0).max(100_000).default(0), post: z.boolean() }),
+      z.object({ action: z.literal('own_sale'), userId: z.number().int().positive(), stars: percent, gifts: percent, premium: percent, days: z.number().int().min(0).max(365), uses: z.number().int().min(0).max(1000), tell: z.boolean() }),
       z.object({ action: z.literal('gift_news'), gift: z.string().max(30) }),
       z.object({ action: z.literal('adjust'), userId: z.number().int().positive(), amount: z.number().int().min(-10_000_000).max(10_000_000).refine(n => n !== 0), note: z.string().trim().max(200), requestId: z.string().uuid() }),
       z.object({ action: z.literal('card'), card: z.string().trim().max(23), name: z.string().trim().max(60) }),
@@ -87,11 +88,20 @@ export function POST(request: Request) {
       if (missingRentSettings().length) throw new UserError(`Avval Render’ga kiriting: ${missingRentSettings().join(', ')}`, 400);
       return { ok: true, test: await testRent(await getShopConfig()) };
     } else if (command.action === 'sale') {
-      const { stars, gifts, premium, days, items, limit } = command, on = stars + gifts + premium + Object.keys(items).length > 0;
+      const { stars, gifts, premium, days, items, limit } = command, was = await getShopConfig();
+      // Without the places: they may all be held by open payments for a moment, and the sale still goes on.
+      const before = currentSale({ ...was, saleLimit: 0 }), ran = before.stars + before.gifts + before.premium + Object.keys(before.items).length > 0, { keep } = command, on = stars + gifts + premium + Object.keys(items).length > 0;
+      if (on && keep && !ran) throw new UserError('Chegirma hozirgina tugagan. Muddatini tanlab, qaytadan yoqing.');
       await saveTexts({ saleItems: JSON.stringify(items) }, admin.id);
-      const changed = await saveSettings({ saleStars: stars, saleGifts: gifts, salePremium: premium, saleUntil: on && days ? Math.floor(Date.now() / 1000) + days * 86400 : 0, saleLimit: on ? limit : 0, saleSince: Math.floor(Date.now() / 1000) }, admin.id);
+      const changed = await saveSettings({ saleStars: stars, saleGifts: gifts, salePremium: premium, saleUntil: !on ? 0 : keep ? was.saleUntil : days ? Math.floor(Date.now() / 1000) + days * 86400 : 0, saleLimit: on ? limit : 0, saleSince: keep && limit === was.saleLimit ? was.saleSince : Math.floor(Date.now() / 1000) }, admin.id);
       void audit(admin.id, 'settings', [...changed.filter(change => !change.startsWith('saleSince')), ...Object.entries(items).map(([item, off]) => `${item} −${off}%`)].join(', '));
-      if (on && command.post) await announceSale(await getShopConfig());
+      const news = on && command.post ? saleNews({ stars, gifts, premium, items }, ran ? before : null) : [];
+      if (news.length) await announceSale(await getShopConfig(), news);
+    } else if (command.action === 'own_sale') {
+      const { userId, stars, gifts, premium, days, uses, tell } = command;
+      const own = await setOwnSale(userId, { stars, gifts, premium }, days, uses, admin.id);
+      void audit(admin.id, 'settings', `Shaxsiy chegirma, ID ${userId}: ${own ? [stars && `Stars −${stars}%`, gifts && `Sovg‘alar −${gifts}%`, premium && `Premium −${premium}%`].filter(Boolean).join(', ') : 'olib tashlandi'}`);
+      return { ok: true, told: own && tell ? await announceOwnSale(userId, own) : null };
     } else if (command.action === 'gift_news') {
       await announceNewGifts([command.gift], true);
       void audit(admin.id, 'broadcast', `Sovg‘a e’loni: ${command.gift}`);

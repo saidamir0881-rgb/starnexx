@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { giftName, giftSizes } from '@/app/gifts';
 import { premiumMonths } from '@/app/premium';
-import { saleEnd, saleOf, salePrice } from '@/app/sale';
+import { saleTime, saleOf, salePrice, type SaleKind } from '@/app/sale';
 import { failed } from './channel';
 import { currentSale, type AppConfig } from './config';
 import { giftArt, publish } from './gift-news';
@@ -39,9 +39,11 @@ async function drawSale(percent: number, upTo: boolean, goods: ('star' | ListedG
   return new Blob([new Uint8Array(await sharp(file(upTo ? 'sale-upto.jpg' : 'sale.jpg')).composite([...layers, ...top]).jpeg({ quality: 88 }).toBuffer())], { type: 'image/jpeg' });
 }
 
-/** Tells every customer and the channel what has become cheaper. */
-export async function announceSale(config: AppConfig) {
-  const sale = currentSale(config), som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
+/** Tells every customer and the channel what has become cheaper. `news`: only these, kinds or saleKeys; the rest was told before. */
+export async function announceSale(config: AppConfig, news: string[]) {
+  const whole = currentSale(config), told = (kind: SaleKind) => news.includes(kind) ? whole[kind] : 0;
+  const sale = { ...whole, stars: told('stars'), gifts: told('gifts'), premium: told('premium') };
+  const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
   const sizes = giftSizes.map(size => config[`gift${size}`]), cheapest = Math.min(...sizes), plans = premiumMonths.filter(months => config[`premium${months}`] > 0);
   const lines = [
     ...(sale.stars ? [`⭐ Stars −${sale.stars}%: 1 tasi ${som(salePrice(config.pricePerStar, sale.stars))} (avval ${som(config.pricePerStar)})`] : []),
@@ -53,12 +55,13 @@ export async function announceSale(config: AppConfig) {
   // Single goods, each with its own price; one that the general sale already covers is not repeated.
   const gifts = config.giftsOn ? await giftsOnSale() : [];
   for (const [key, percent] of Object.entries(sale.items)) {
+    if (!news.includes(key)) continue;
     const [kind, item] = key.split(':'), gift = gifts.find(({ id }) => id === item), size = giftSizes.find(size => size === gift?.stars), months = premiumMonths.find(months => String(months) === item);
     const [name, price] = kind === 'stars' && Number(item) >= config.minStars && Number(item) <= config.maxStars ? [`⭐ ${Number(item).toLocaleString('ru-RU')} Stars`, config.pricePerStar] : kind === 'gifts' && gift && size ? [`${gift.emoji} ${giftName(gift.id, gift.emoji)}`, config[`gift${size}`]]
       : kind === 'premium' && config.premiumOn && months ? [`👑 Premium ${months} oy`, config[`premium${months}`]] : ['', 0];
-    if (!price || percent <= sale[kind as 'stars' | 'gifts' | 'premium']) continue;
+    if (!price || percent <= whole[kind as SaleKind]) continue;
     const count = kind === 'stars' ? Number(item) : 1;
-    lines.push(`${name} −${percent}%: ${som(salePrice(price, saleOf(sale, kind as 'stars' | 'gifts' | 'premium', item)) * count)} (avval ${som(price * count)})`);
+    lines.push(`${name} −${percent}%: ${som(salePrice(price, saleOf(whole, kind as SaleKind, item)) * count)} (avval ${som(price * count)})`);
     shown.push(percent);
     if (kind === 'stars' && !drawn.includes('star')) drawn.push('star');
     if (kind === 'gifts' && gift) drawn.push(gift);
@@ -67,7 +70,7 @@ export async function announceSale(config: AppConfig) {
   const most = Math.max(...shown);
   if (sale.stars && !drawn.includes('star')) drawn.push('star');
   if (sale.gifts && config.giftsOn) drawn.push(...gifts.filter(gift => giftSizes.some(size => size === gift.stars) && !drawn.includes(gift)));
-  const text = ['🔥 STARNEX’da chegirma!', '', ...lines, '', ...(sale.limit ? [`👥 Faqat birinchi ${sale.limit.toLocaleString('ru-RU')} kishiga, har kimga bittadan`] : []), ...(sale.until ? [`⏳ ${saleEnd(sale.until)} gacha`] : []), 'Ulguring 👇'].join('\n');
+  const text = ['🔥 STARNEX’da chegirma!', '', ...lines, '', ...(sale.limit ? [`👥 Faqat birinchi ${sale.limit.toLocaleString('ru-RU')} kishiga, har kimga bittadan`] : []), ...(sale.until ? [`⏳ ${saleTime(sale.until)} davom etadi`] : []), 'Ulguring 👇'].join('\n');
   const picture = await drawSale(most, shown.some(percent => percent !== most), drawn, sale.limit).catch(failed('Could not draw the sale'));
   await publish(text, picture, '🔥 Chegirma e’loni. Shu rasm va matn hozir hamma mijozga va kanalga yuborilyapti.');
 }

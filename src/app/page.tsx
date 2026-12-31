@@ -12,7 +12,7 @@ import { RentAgain, RentOrder, RentShelf, RentWait } from './rent-shelf';
 import { Reviews, type ShopReviews } from './reviews';
 import { PremiumArt, PremiumAsk, PremiumNews, PremiumShelf } from './premium-shelf';
 import { GiftArt, GiftShelf, ShelfSwitch, StarShelf, Stars, starCount, type Shelf } from './shelf';
-import { saleEnd, saleOf, salePrice, type Sale } from './sale';
+import { saleTime, saleOf, salePrice, type OwnSale, type Sale } from './sale';
 import { premiumUrl, supportName, supportUrl } from './support';
 import { Celebration, CountUp, DeliveryTrack, PayTimer, useParties, type Credit } from './celebrate';
 import { Forest, Garland, NewYearCountdown, NewYearGreeting, Snow, useFestive, Welcome } from './festive';
@@ -38,9 +38,9 @@ function RecipientCheck({ username, own, premium, complete, wrong, checked }: { 
 type Identity = { telegramId: number; username: string | null; firstName: string | null; photoUrl: string | null };
 type Tab = 'Do‘kon' | 'Reyting' | 'Bonuslar' | 'Tarix';
 type Modal = 'buy' | 'rent' | 'topup' | 'pay' | 'profile' | 'help' | null;
-type Account = { /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; income: Income[]; totals: Totals; /** Already bought in the limited sale: full prices from now on. */ saleUsed: boolean; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
+type Account = { /** Rentals are open to this customer. */ renting: boolean; /** Running rentals may get more days. */ extending: boolean; balance: number; orders: Order[]; credits: Credit[]; /** A sale only for this customer. */ own: OwnSale | null; income: Income[]; totals: Totals; /** Already bought in the limited sale: full prices from now on. */ saleUsed: boolean; join: { title: string; url: string } | null; referral: { bonus: number; /** What the friend has to spend first. */ least: number; link: string; invited: number; earned: number } | null; card: string | null; cardName: string; isAdmin: boolean };
 const medals = ['🥇', '🥈', '🥉'];
-type Config = { pricePerStar: number; /** Before any sale. */ starList: number; sale: Sale | null; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
+type Config = { pricePerStar: number; /** Before any sale. */ starList: number; sale: Sale | null; /** The sale for everybody, without the customer's own. */ general?: Sale | null; minStars: number; maxStars: number; cashbackPercent: number; /** The weekly ranking is shown. */ ranking: boolean; weeklyPrizes: number[]; gifts: Gift[]; premium: PremiumPlan[]; /** Premium has no price yet and is sold by the admin in a chat. */ premiumAsk: boolean; renting: boolean; /** The place for a promo code is shown. */ promo: boolean; reviews: ShopReviews | null; waitingPage: string | null; closed: string | null; paymentsReady: boolean };
 type Leaderboard = { endsAt: string; leaders: Array<{ name: string; /** So'm put in this week. */ amount: number; isMe: boolean }> };
 
 const cleanUsername = (value: string) => value.replace(/^(https?:\/\/)?t\.me\//, '').replace(/[^a-zA-Z0-9_]/g, '');
@@ -87,8 +87,14 @@ export default function Home() {
   const saleUsed = Boolean(account?.saleUsed && shop?.sale?.limit);
   const config = useMemo(() => {
     const full = <T extends { price: number; was?: number }>({ was, ...item }: T) => ({ ...item, price: was ?? item.price }) as T;
-    return shop && saleUsed ? { ...shop, sale: null, gifts: shop.gifts.map(full), premium: shop.premium.map(full) } : shop;
-  }, [shop, saleUsed]);
+    if (!shop) return shop;
+    const own = account?.own, general = saleUsed ? null : shop.sale;
+    if (!own) return { ...shop, sale: general, general, ...(saleUsed ? { gifts: shop.gifts.map(full), premium: shop.premium.map(full) } : {}) };
+    // The customer's own sale beside the one for everybody: each thing costs the lower price.
+    const most = (kind: 'stars' | 'gifts' | 'premium') => Math.max(own[kind], general?.[kind] ?? 0), sale: Sale = { until: 0, limit: 0, left: 0, items: {}, ...general, stars: most('stars'), gifts: most('gifts'), premium: most('premium') };
+    const off = <T extends { price: number; was?: number }>(item: T, kind: 'gifts' | 'premium', id: string | number) => { const plain = full(item), price = salePrice(plain.price, saleOf(sale, kind, id)); return price < plain.price ? { ...plain, price, was: plain.price } : plain; };
+    return { ...shop, sale, general, gifts: shop.gifts.map(gift => off(gift, 'gifts', gift.id)), premium: shop.premium.map(plan => off(plan, 'premium', plan.months)) };
+  }, [shop, saleUsed, account?.own]);
   const [board, setBoard] = useState<Leaderboard | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [authError, setAuthError] = useState('');
@@ -213,7 +219,8 @@ export default function Home() {
   const plans = config?.premium ?? [];
   const shelves: Shelf[] = ['stars', ...(plans.length || config?.premiumAsk ? ['premium' as const] : []), ...(gifts.length ? ['gifts' as const] : []), ...((rents ? rents.open : config?.renting || account?.renting) ? ['rent' as const] : [])]; // The market's list may take seconds; its button does not wait for it.
   const shown = shelves.includes(shelf) ? shelf : 'stars';
-  const saleOff = config?.sale && shown !== 'rent' ? Math.max(config.sale[shown], ...Object.entries(config.sale.items).filter(([key]) => key.startsWith(`${shown}:`)).map(([, percent]) => percent)) : 0;
+  const general = config?.general, own = shown !== 'rent' && account?.own?.[shown] ? account.own : null;
+  const saleOff = general && shown !== 'rent' ? Math.max(general[shown], ...Object.entries(general.items).filter(([key]) => key.startsWith(`${shown}:`)).map(([, percent]) => percent)) : 0;
   const openShelf = (next: Shelf) => {
     window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.();
     setShelf(next);
@@ -363,7 +370,8 @@ export default function Home() {
       {plans.length > 0 && !premiumSeen && <PremiumNews onOpen={() => openShelf('premium')}/>}
       {shelves.length > 1 && <ShelfSwitch shelf={shown} shelves={shelves} fresh={plans.length > 0 && !premiumSeen} onChange={openShelf}/>}
       {!config && <div className="shelf-grid" aria-label="Yuklanmoqda">{[0, 1, 2, 3].map(n => <div className="skeleton-card" key={n}/>)}</div>}
-      {config?.sale && saleOff > 0 && <div className="sale-strip"><strong>−{saleOff}%</strong><span>{shown !== 'rent' && config.sale[shown] < saleOff ? 'Ayrim mahsulotlarga chegirma' : 'Chegirma'}{config.sale.until > 0 && ` ${saleEnd(config.sale.until)} gacha`}{config.sale.limit > 0 && <small>Har kimga bittadan, {config.sale.left.toLocaleString('ru-RU')} ta qoldi</small>}</span></div>}
+      {own && shown !== 'rent' && <div className="sale-strip"><strong>−{own[shown]}%</strong><span>🎁 Faqat siz uchun{own.until > 0 && `, ${saleTime(own.until)} qoldi`}<small>{own.uses ? `${own.uses} ta xaridga` : 'Xohlagancha xaridga'}</small></span></div>}
+      {general && saleOff > 0 && <div className="sale-strip"><strong>−{saleOff}%</strong><span>{shown !== 'rent' && general[shown] < saleOff ? 'Ayrim mahsulotlarga chegirma' : 'Chegirma'}{general.until > 0 && `, ${saleTime(general.until)} qoldi`}{general.limit > 0 && <small>Har kimga bittadan, {general.left.toLocaleString('ru-RU')} ta qoldi</small>}</span></div>}
       {config && <div className={`shelf ${shown === 'stars' ? 'from-left' : 'from-right'}`} key={shown}>{shown === 'premium' && !plans.length ? <PremiumAsk onAsk={() => openLink(premiumUrl)}/> : shown === 'premium' ? <PremiumShelf plans={plans} onPick={plan => start('buy', undefined, null, plan)}/> : shown === 'rent' ? rents ? <RentShelf first={rents} onPick={startRent}/> : <><div className="shelf-note"><span>NFT’lar yuklanmoqda…</span></div><RentWait/></> : shown === 'gifts' ? <GiftShelf sale={config.sale} gifts={gifts} paused={modal !== null || party !== null} onPick={item => start('buy', undefined, item)}/> : <StarShelf list={config.starList} sale={config.sale} amounts={presets.filter(quantityOk)} onPick={n => start('buy', n)} onHelp={() => setModal('help')}/>}</div>}
       {config && shown === 'stars' && <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (quantityOk(customAmount)) start('buy', customAmount); }}><label htmlFor="custom">Boshqa miqdor ({minStars.toLocaleString('ru-RU')}–{maxStars.toLocaleString('ru-RU')})</label><div><span className="custom-field"><Stars size={22}/><input id="custom" type="number" inputMode="numeric" step="1" placeholder="Masalan, 300" value={custom} onChange={event => setCustom(event.target.value)}/></span><button className={quantityOk(customAmount) ? 'ready' : ''} disabled={!quantityOk(customAmount)}>Olish</button></div>{custom !== '' && <small className={quantityOk(customAmount) ? 'ok' : ''}>{quantityOk(customAmount) ? `Narxi: ${money(customAmount * starFor(customAmount))}` : `${minStars.toLocaleString('ru-RU')} dan ${maxStars.toLocaleString('ru-RU')} gacha butun son kiriting`}</small>}</form>}
       <section className="benefits"><div><Zap/><strong>Tez yetkazish</strong></div><div><ShieldCheck/><strong>Ishonchli</strong></div><div><TicketPercent/><strong>Arzon narx</strong></div></section>

@@ -4,16 +4,18 @@ import { useEffect, useState } from 'react';
 import { api, money } from '../client';
 import { giftSizes, type Gift } from '../gifts';
 import { premiumMonths } from '../premium';
-import { mostSale, saleEnd, salePrice } from '../sale';
+import { mostSale, saleTime, saleNews, salePrice } from '../sale';
 import { Confirm, problem, type Say, type Settings } from './parts';
 
 type Items = Record<string, number>;
 const packs = [50, 75, 100, 180, 250, 350, 500, 750, 1000];
 const running = (settings: Settings, items: Items) => settings.saleStars + settings.saleGifts + settings.salePremium + Object.keys(items).length > 0 && (!settings.saleUntil || settings.saleUntil * 1000 > Date.now());
 /** The sale in one line, or nothing when there is none. */
-export const saleState = (settings: Settings, items: Items) => !running(settings, items) ? '' : [settings.saleStars && `Stars −${settings.saleStars}%`, settings.saleGifts && `Sovg‘alar −${settings.saleGifts}%`, settings.salePremium && `Premium −${settings.salePremium}%`, Object.keys(items).length > 0 && `${Object.keys(items).length} ta alohida mahsulot`].filter(Boolean).join(', ') + (settings.saleUntil ? `, ${saleEnd(settings.saleUntil)} gacha` : '') + (settings.saleLimit ? `, ${settings.saleLimit} kishiga` : '');
+export const saleState = (settings: Settings, items: Items) => !running(settings, items) ? '' : [settings.saleStars && `Stars −${settings.saleStars}%`, settings.saleGifts && `Sovg‘alar −${settings.saleGifts}%`, settings.salePremium && `Premium −${settings.salePremium}%`, Object.keys(items).length > 0 && `${Object.keys(items).length} ta alohida mahsulot`].filter(Boolean).join(', ') + (settings.saleUntil ? `, ${saleTime(settings.saleUntil)} qoldi` : '') + (settings.saleLimit ? `, ${settings.saleLimit} kishiga` : '');
 
-const times = [[1, '1 kun'], [3, '3 kun'], [7, '1 hafta'], [0, 'O‘zim to‘xtataman']] as const;
+const times = [[1, '1 kun'], [3, '3 kun'], [7, '1 hafta'], [30, '1 oy'], [0, 'Cheksiz']] as const;
+/** The running sale keeps its end. */
+const same = -1;
 
 export function SaleSettings({ settings, gifts, saved: savedItems, taken, say, onChanged }: { settings: Settings; gifts: Gift[]; saved: Items; taken: number; say: Say; onChanged: () => void }) {
   const on = running(settings, savedItems), saved = (value: number) => on && value ? String(value) : '';
@@ -21,10 +23,11 @@ export function SaleSettings({ settings, gifts, saved: savedItems, taken, say, o
   const [items, setItems] = useState<Items>(on ? savedItems : {});
   const [pick, setPick] = useState('');
   const [pickOff, setPickOff] = useState('10');
-  const [days, setDays] = useState(3);
+  const [days, setDays] = useState<number>(on ? same : 3);
+  const [ownDays, setOwnDays] = useState('');
   const [people, setPeople] = useState(on && settings.saleLimit ? String(settings.saleLimit) : '');
   const limit = Number(people || 0), limitOk = Number.isInteger(limit) && limit >= 0 && limit <= 100_000;
-  const [post, setPost] = useState(true);
+  const [post, setPost] = useState(false);
   const [busy, setBusy] = useState(false);
   /** So'm the shop pays for one Star now. */
   const [cost, setCost] = useState<number | null>(null);
@@ -48,7 +51,11 @@ export function SaleSettings({ settings, gifts, saved: savedItems, taken, say, o
   const single = (key: string, off: number) => { const [name, price, stars] = goods.get(key)!, count = key.startsWith('stars:') ? stars : 1, now = salePrice(price, off) * count; return { name, was: price * count, now, left: cost === null || !stars ? null : Math.round(now * (1 - settings.cashbackPercent / 100) - cost * stars) }; };
   const percent = (name: keyof typeof draft) => kinds.some(kind => kind.name === name) ? Number(draft[name] || 0) : 0;
   const values = { stars: percent('stars'), gifts: percent('gifts'), premium: percent('premium') }, all = Object.values(values);
-  const valid = limitOk && (pick === '' || pickOk) && all.every(value => Number.isInteger(value) && value >= 0 && value <= mostSale) && (all.some(Boolean) || chosen.length > 0);
+  const daysOk = ownDays === '' || (Number.isInteger(Number(ownDays)) && Number(ownDays) >= 1 && Number(ownDays) <= 365);
+  const valid = limitOk && daysOk && (pick === '' || pickOk) && all.every(value => Number.isInteger(value) && value >= 0 && value <= mostSale) && (all.some(Boolean) || chosen.length > 0);
+  // Only what is new goes into the post, so nobody hears of the same sale twice.
+  const news = valid ? saleNews({ ...values, items: Object.fromEntries(chosen) }, on ? { stars: settings.saleStars, gifts: settings.saleGifts, premium: settings.salePremium, items: savedItems } : null) : [];
+  const newsNames = news.map(key => goods.get(key)?.[0] ?? kinds.find(({ name }) => name === key)?.title ?? key).join(', '), posting = post && news.length > 0;
   const profit = (price: number, off: number, stars: number) => cost === null || !stars ? null : Math.round(salePrice(price, off) * (1 - settings.cashbackPercent / 100) - cost * stars);
   const losing = valid && (kinds.some(kind => values[kind.name] > 0 && kind.goods.some(([, price, stars]) => (profit(price, values[kind.name], stars) ?? 0) < 0)) || chosen.some(([key, off]) => (single(key, off).left ?? 0) < 0));
   const send = async (body: object, done: string) => {
@@ -65,10 +72,13 @@ export function SaleSettings({ settings, gifts, saved: savedItems, taken, say, o
         <input aria-label="Foiz" type="number" inputMode="numeric" min="1" max={mostSale} value={pickOff} onChange={event => setPickOff(event.target.value)}/><span>%</span>
         <button className="admin-action complete" disabled={!pickOk} onClick={() => { setItems(wanted); setPick(''); }}>Yana bitta</button></div>
       {chosen.length > 0 && <div className="sale-preview">{chosen.map(([key, off]) => { const { name, was, now, left } = single(key, off); return <div key={key}><span>{name} −{off}%</span><span><s className="was">{was.toLocaleString('ru-RU')}</s><b>{money(now)}</b>{left !== null && <em className={left < 0 ? 'out' : 'in'}>{left < 0 ? `zarar ${money(-left)}` : `foyda ${money(left)}`}</em>}<button aria-label="Olib tashlash" onClick={() => key === pick ? setPick('') : setItems(Object.fromEntries(Object.entries(items).filter(([other]) => other !== key)))}>✕</button></span></div>; })}</div>}</div>
-    <div className="sale-times" role="group" aria-label="Muddati">{times.map(([value, label]) => <button key={value} className={days === value ? 'selected' : ''} onClick={() => setDays(value)}>{label}</button>)}</div>
-    <label className="config-row"><div><strong>👥 Nechta odamga</strong><span>{limit > 0 && limitOk ? `${limit.toLocaleString('ru-RU')} kishi olgach, o‘zi to‘xtaydi. Har kimga bittadan` : 'bo‘sh — hammaga, xohlagancha'}</span></div><input type="number" inputMode="numeric" min="0" max="100000" placeholder="∞" value={people} onChange={event => setPeople(event.target.value)}/></label>
-    <label className="check-line"><input type="checkbox" checked={post} onChange={event => setPost(event.target.checked)}/> Rasmli post qilib, hamma mijozga va kanalga yuborish</label>
+    <div className="sale-single"><strong>⏳ Muddati</strong><span>{days === same ? (settings.saleUntil ? `${saleTime(settings.saleUntil)} qoldi, avvalgidek` : 'Cheksiz, avvalgidek') : days ? `Hozirdan boshlab ${times.find(([value]) => value === days)?.[1] ?? `${days} kun`}, keyin o‘zi tugaydi` : 'O‘zingiz olib tashlaguningizcha turadi'}</span></div>
+    <div className="sale-times" role="group" aria-label="Muddati">{[...(on ? [[same, 'O‘zgarmasin'] as const] : []), ...times].map(([value, label]) => <button key={value} className={!ownDays && days === value ? 'selected' : ''} onClick={() => { setDays(value); setOwnDays(''); }}>{label}</button>)}
+      <label className={ownDays ? 'selected' : ''}><input aria-label="Necha kun" type="number" inputMode="numeric" min="1" max="365" placeholder="10" value={ownDays} onChange={event => { const text = event.target.value; setOwnDays(text); setDays(text ? Number(text) : on ? same : 3); }}/> kun</label></div>
+    <label className="config-row"><div><strong>👥 Nechta odamga</strong><span>{limit > 0 && limitOk ? `${limit.toLocaleString('ru-RU')} kishi olgach, o‘zi to‘xtaydi. Har kimga bittadan` : 'bo‘sh — cheksiz, hammaga'}</span></div><input type="number" inputMode="numeric" min="0" max="100000" placeholder="∞" value={people} onChange={event => setPeople(event.target.value)}/></label>
+    <label className="check-line"><input type="checkbox" checked={posting} disabled={!news.length} onChange={event => setPost(event.target.checked)}/> Rasmli post qilib, hamma mijozga va kanalga yuborish</label>
+    <p className="sale-post">{!news.length ? 'Yangi chegirma yo‘q, post ketmaydi.' : posting ? `Postda faqat yangisi bo‘ladi: ${newsNames}` : 'Belgilanmasa, post ketmaydi: narx jimgina o‘zgaradi.'}</p>
     {losing && <p className="adjust-error">⚠️ Bu chegirma bilan har sotuvda zarar qilasiz. Buyurtmalar baribir yuboriladi, farqini siz to‘laysiz.</p>}
-    <div className="settings-save"><Confirm key={JSON.stringify([values, wanted, days, limit, post])} className={`primary-button${losing ? ' danger' : ''}`} disabled={busy || !valid} label={busy ? 'Kuting…' : on ? 'Yangi chegirmani qo‘yish' : 'Chegirmani yoqish'} onConfirm={() => send({ ...values, items: Object.fromEntries(chosen), days, limit, post }, post ? 'Chegirma yoqildi, post yuborilyapti.' : 'Chegirma yoqildi.')}/></div>
+    <div className="settings-save"><Confirm key={JSON.stringify([values, wanted, days, limit, posting])} className={`primary-button${losing ? ' danger' : ''}`} disabled={busy || !valid} label={busy ? 'Kuting…' : on ? 'O‘zgarishni saqlash' : 'Chegirmani yoqish'} onConfirm={() => send({ ...values, items: Object.fromEntries(chosen), days: Math.max(0, days), keep: days === same, limit, post: posting }, posting ? 'Chegirma yoqildi, post yuborilyapti.' : on ? 'Saqlandi, post yuborilmadi.' : 'Chegirma yoqildi, post yuborilmadi.')}/></div>
   </section>;
 }

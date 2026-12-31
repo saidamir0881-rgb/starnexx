@@ -6,7 +6,7 @@ import { telegramUpload } from './telegram';
 
 /** Everything the shop could not do without. No secrets are in the database, and signed payments are left out. */
 const tables: Record<string, string> = {
-  users: '*', orders: '*', ledger: '*', receipts: '*', settings: '*', texts: '*', promos: '*', sources: '*', broadcasts: '*', gifts: '*', audit: '*', visits: '*', wallet_days: '*', reviews: '*', rentals: '*',
+  users: '*', orders: '*', ledger: '*', receipts: '*', settings: '*', texts: '*', promos: '*', sources: '*', broadcasts: '*', gifts: '*', audit: '*', visits: '*', wallet_days: '*', reviews: '*', rentals: '*', personal_sales: '*',
   deliveries: 'order_id, state, attempts, cost, stage, bought, sent_at, landed_at, error, updated_at',
 };
 
