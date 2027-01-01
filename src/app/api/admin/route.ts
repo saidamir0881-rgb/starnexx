@@ -10,7 +10,7 @@ import { missingGiftSettings } from '@/lib/server/gift-account';
 import { shopGifts } from '@/lib/server/gift-list';
 import { announceNewGifts } from '@/lib/server/gift-news';
 import { announceSale } from '@/lib/server/sale-news';
-import { mostSale, saleNews } from '@/app/sale';
+import { isPercent, saleNews } from '@/app/sale';
 import { missingRentSettings, testRent } from '@/lib/server/rent';
 import { audit } from '@/lib/server/stats';
 import { readJson } from '@/lib/server/guard';
@@ -23,7 +23,7 @@ export const dynamic = 'force-dynamic';
 /** Catches a mistyped digit. */
 const passesLuhn = (card: string) => [...card.replace(/\D/g, '')].reverse().reduce((sum, digit, i) => { const n = Number(digit) * (i % 2 ? 2 : 1); return sum + (n > 9 ? n - 9 : n); }, 0) % 10 === 0;
 
-const setting = z.number().int(), percent = z.number().int().min(0).max(mostSale);
+const setting = z.number().int(), percent = z.number().refine(isPercent);
 const settingsInput = z.object(Object.fromEntries(Object.keys(settingLimits).map(name => [name, setting.optional()])) as Record<keyof typeof settingLimits, z.ZodOptional<typeof setting>>).strict();
 type WebhookInfo = { url?: string; pending_update_count?: number; last_error_message?: string };
 
@@ -62,7 +62,7 @@ export function POST(request: Request) {
       z.object({ action: z.literal('test_gift') }),
       z.object({ action: z.literal('premium_costs') }),
       z.object({ action: z.literal('test_rent') }),
-      z.object({ action: z.literal('sale'), stars: percent, gifts: percent, premium: percent, items: z.record(z.string().regex(/^(stars|gifts|premium):\w{1,30}$/), percent.min(1)).refine(items => Object.keys(items).length <= 30).default({}), days: z.number().int().min(0).max(365), /** The running sale changes, but its end and its count of people go on. */ keep: z.boolean().default(false), limit: z.number().int().min(0).max(100_000).default(0), post: z.boolean() }),
+      z.object({ action: z.literal('sale'), stars: percent, gifts: percent, premium: percent, items: z.record(z.string().regex(/^(stars|gifts|premium):\w{1,30}$/), percent.refine(off => off > 0)).refine(items => Object.keys(items).length <= 30).default({}), days: z.number().int().min(0).max(365), /** The running sale changes, but its end and its count of people go on. */ keep: z.boolean().default(false), limit: z.number().int().min(0).max(100_000).default(0), post: z.boolean() }),
       z.object({ action: z.literal('own_sale'), userId: z.number().int().positive(), stars: percent, gifts: percent, premium: percent, days: z.number().int().min(0).max(365), uses: z.number().int().min(0).max(1000), tell: z.boolean() }),
       z.object({ action: z.literal('gift_news'), gift: z.string().max(30) }),
       z.object({ action: z.literal('adjust'), userId: z.number().int().positive(), amount: z.number().int().min(-10_000_000).max(10_000_000).refine(n => n !== 0), note: z.string().trim().max(200), requestId: z.string().uuid() }),

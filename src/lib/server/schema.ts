@@ -242,6 +242,15 @@ create table if not exists starnex.personal_sales (
 alter table starnex.orders add column if not exists personal boolean not null default false;
 -- Bought at a regular customer's price: it takes no turn of a personal sale.
 alter table starnex.orders add column if not exists loyal boolean not null default false;
+-- A sale may take half a percent: these columns began as whole numbers.
+do $$ begin
+  if (select data_type from information_schema.columns where table_schema = 'starnex' and table_name = 'settings' and column_name = 'value') = 'bigint' then
+    alter table starnex.settings alter column value type double precision;
+  end if;
+  if (select data_type from information_schema.columns where table_schema = 'starnex' and table_name = 'personal_sales' and column_name = 'stars') = 'integer' then
+    alter table starnex.personal_sales alter column stars type double precision, alter column gifts type double precision, alter column premium type double precision;
+  end if;
+end $$;
 -- A gift for a chosen hour: when it is to arrive, and when it was handed to the queue (a minute before).
 alter table starnex.orders add column if not exists send_at timestamptz;
 alter table starnex.orders add column if not exists released_at timestamptz;

@@ -7,6 +7,8 @@ export const saleKey = (kind: SaleKind, item: string | number) => `${kind}:${ite
 /** Percent off one thing: its own or the general one, whichever is more. `item`: a number of Stars, a gift's id or months of Premium. */
 export const saleOf = (sale: Sale | null | undefined, kind: SaleKind, item: string | number) => sale ? Math.max(sale[kind], sale.items[saleKey(kind, item)] ?? 0) : 0;
 export const mostSale = 50;
+/** Whole percents and halves: 2.5 makes 200 so'm of 205. */
+export const isPercent = (value: number) => Number.isInteger(value * 2) && value >= 0 && value <= mostSale;
 /** A sale for one customer. `until`: Unix seconds, 0 without an end; `uses`: purchases left, null for any number. */
 export type OwnSale = Record<SaleKind, number> & { until: number; uses: number | null };
 /** What a regular customer gets, and how much more has to be paid in for the next step. */

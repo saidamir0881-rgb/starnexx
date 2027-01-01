@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { addSource, createPromo, draftBroadcast, getGrowth, getReach, startBroadcast, stopBroadcast, switchPromo, type Clip } from '@/lib/server/growth';
-import { mostSale } from '@/app/sale';
+import { isPercent } from '@/app/sale';
 import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
 import { allReviews, showReview } from '@/lib/server/reviews';
@@ -18,7 +18,7 @@ export function GET(request: Request) {
   });
 }
 
-const percent = z.number().int().min(0).max(mostSale);
+const percent = z.number().refine(isPercent);
 const groupSale = z.object({ stars: percent, gifts: percent, premium: percent, days: z.number().int().min(0).max(365), uses: z.number().int().min(0).max(1000) }).strict().refine(sale => sale.stars + sale.gifts + sale.premium > 0);
 const readSale = (value: FormDataEntryValue | null) => {
   if (value === null || value === '') return null;

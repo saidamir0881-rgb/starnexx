@@ -78,7 +78,7 @@ async function readShop(q: Query): Promise<AppConfig> {
   if (config.saleLimit && !(config.saleUntil && config.saleUntil * 1000 <= Date.now())) {
     // An open payment keeps its place for as long as the lower price is promised with it.
     const [{ taken, held }] = await q<{ taken: number; held: number }>(`select count(distinct user_id) filter (where discount > 0 and not personal)::int as taken, count(distinct user_id)::int as held from starnex.orders where created_at >= to_timestamp($1)
-      and ((discount > 0 and not personal and status in ('paid','completed')) or (status in ('awaiting_payment','expired') and coalesce((then_buy->>'sale')::int, 0) > 0 and coalesce(then_buy->>'personal', 'false') <> 'true' and expires_at > now() - interval '30 minutes'))`, [config.saleSince]);
+      and ((discount > 0 and not personal and status in ('paid','completed')) or (status in ('awaiting_payment','expired') and coalesce((then_buy->>'sale')::numeric, 0) > 0 and coalesce(then_buy->>'personal', 'false') <> 'true' and expires_at > now() - interval '30 minutes'))`, [config.saleSince]);
     Object.assign(config, { saleTaken: taken, saleLeft: Math.max(0, config.saleLimit - held) });
   }
   return config;

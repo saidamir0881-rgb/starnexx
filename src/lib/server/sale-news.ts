@@ -11,7 +11,7 @@ import { giftsOnSale, type ListedGift } from './store';
 async function drawSale(percent: number, upTo: boolean, goods: ('star' | ListedGift)[], limit: number) {
   const { default: sharp } = await import('sharp');
   const file = (name: string) => join(process.cwd(), 'public/bot/sale', name);
-  const signs = await Promise.all(['minus', ...String(percent), 'percent'].map(async name => { const path = file(`${name}.png`); return { input: path, width: (await sharp(path).metadata()).width ?? 0 }; }));
+  const signs = await Promise.all(['minus', ...[...String(percent)].map(sign => sign === '.' ? 'dot' : sign), 'percent'].map(async name => { const path = file(`${name}.png`); return { input: path, width: (await sharp(path).metadata()).width ?? 0 }; }));
   // "FAQAT 10 TA" at the top, over the usual word: only that many are sold at this price.
   const top: { input: string | Buffer; left: number; top: number }[] = [];
   if (limit) {
@@ -33,9 +33,10 @@ async function drawSale(percent: number, upTo: boolean, goods: ('star' | ListedG
     const line = small.map(({ input, width }) => { const layer = { input, left, top: 575 }; left += width + 10; return layer; });
     return new Blob([new Uint8Array(await sharp(file(upTo ? 'sale-upto.jpg' : 'sale.jpg')).composite([...row, ...line, ...top]).jpeg({ quality: 88 }).toBuffer())], { type: 'image/jpeg' });
   }
-  const gap = 16;
-  let left = Math.round((1080 - signs.reduce((sum, sign) => sum + sign.width + gap, -gap)) / 2);
-  const layers = signs.map(({ input, width }) => { const layer = { input, left, top: 330 }; left += width + gap; return layer; });
+  const gap = 16, fit = Math.min(1, 1000 / signs.reduce((sum, sign) => sum + sign.width + gap, -gap)); // Two digits and a half are wider than the picture.
+  const fitted = await Promise.all(signs.map(async ({ input, width }) => ({ input: await sharp(input).resize(Math.round(width * fit)).png().toBuffer(), width: Math.round(width * fit) })));
+  let left = Math.round((1080 - fitted.reduce((sum, sign) => sum + sign.width + gap, -gap)) / 2);
+  const layers = fitted.map(({ input, width }) => { const layer = { input, left, top: 330 }; left += width + gap; return layer; });
   return new Blob([new Uint8Array(await sharp(file(upTo ? 'sale-upto.jpg' : 'sale.jpg')).composite([...layers, ...top]).jpeg({ quality: 88 }).toBuffer())], { type: 'image/jpeg' });
 }
 

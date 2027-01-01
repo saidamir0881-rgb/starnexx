@@ -1093,6 +1093,13 @@ const tests = {
     const race = await Promise.all([183, 184].map(id => buy(id, 180))); assert.deepEqual(race.map(({ order }) => order?.total ?? 0).sort((a, b) => a - b), [0, 9000]);
     assert.deepEqual([await places(), (await config()).pricePerStar], [null, 200]); assert.ok(await wait(() => sent.some(m => m.body.chat_id === ADMIN && /2 kishi oldi, hammasi tugadi/.test(m.body.text ?? ''))));
     assert.equal((await admin({ action: 'refund', id: first.id })).ok, true); assert.equal(await places(), null);
+    // Half a percent makes 200 of 205, in a payment that is open too, with its own sign in the picture.
+    await shop({ pricePerStar: 205 }); for (const stars of [2.4, 0.1, 50.5, -0.5]) assert.equal((await sale({ stars })).status, 400);
+    const before = posts(181).length; await second(); assert.equal((await sale({ stars: 2.5, items: { [`gifts:${giftIds.heart}`]: 7.5 }, limit: 5, post: true })).status, 200);
+    const half = await config(); assert.deepEqual([half.pricePerStar, half.sale.stars, half.gifts.find(item => item.id === giftIds.heart).price], [200, 2.5, 2775]); assert.equal((await call(ADMIN, '/api/admin')).settings.saleStars, 2.5);
+    assert.ok(await wait(() => posts(181).length === before + 1)); assert.match(posts(181).at(-1).body.caption, /Stars −2\.5%: 1 tasi 200 so‘m \(avval 205/); assert.equal(posts(181).at(-1).body.photo, 'big');
+    const { order: halfOpen } = await call(182, '/api/orders', { kind: 'balance', amount: 10_000, buy: { kind: 'stars', recipient: 'receiver', quantity: 50, unitPrice: 200 } }); assert.ok(halfOpen); assert.deepEqual(await places(), [5, 4]);
+    await business(halfOpen.paymentAmount); assert.equal((await me(182)).orders.find(o => o.kind === 'stars').total, 10_000); assert.equal((await sale({})).status, 200);
     await shop({ pricePerStar: 205, giftsOn: 0 }); await setChannel(ADMIN, 'left');
   },
   async 'a sale for one customer lowers only their prices, as often as the admin allowed'() {
@@ -1111,6 +1118,7 @@ const tests = {
     await business(first.paymentAmount); await business(second.paymentAmount); const { orders } = await me(201), top = id => orders.find(o => o.id === id);
     assert.equal(orders.find(o => o.id === top(first.id).thenOrder).total, 9000); assert.equal(top(second.id).status, 'completed'); assert.equal(top(second.id).thenOrder, null); assert.match(top(second.id).thenNote, /Narx yangilandi/);
     // Beside a limited sale: the better price counts, and a personal one takes no place there.
+    await give({ stars: 2.5 }); assert.equal((await own(201)).stars, 2.5);
     await give({ stars: 20, days: 0, uses: 0 }); assert.deepEqual([(await own(201)).until, (await own(201)).uses], [0, null]);
     await admin({ action: 'sale', stars: 10, gifts: 0, premium: 0, items: {}, days: 1, limit: 5, post: false }); assert.equal((await buy(201, 160)).order.total, 8000); assert.equal((await buy(201, 160)).status, 201);
     const { sale } = await (await fetch(`${base}/api/config`)).json(); assert.equal(sale.left, 5); assert.equal((await me(201)).saleUsed, false); assert.equal((await buy(202, 180)).order.total, 9000);

@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react';
 import { api, money } from '../client';
 import { giftSizes } from '../gifts';
 import { premiumMonths } from '../premium';
-import { mostSale, saleTime, salePrice, type OwnSale, type SaleKind } from '../sale';
+import { isPercent, mostSale, saleTime, salePrice, type OwnSale, type SaleKind } from '../sale';
 import { Confirm, problem, type Say, type Settings } from './parts';
 
 const times = [[1, '1 kun'], [3, '3 kun'], [7, '1 hafta'], [0, 'Cheksiz']] as const;
+
+export const percentHint = `Foiz 0 dan ${mostSale} gacha, butun yoki yarim bo‘lsin: 2, 2.5, 3`;
 
 export type SaleDraft = Record<SaleKind, string> & { days: string; uses: string };
 export const saleDraft = (own?: OwnSale | null): SaleDraft => ({ stars: own?.stars ? String(own.stars) : '', gifts: own?.gifts ? String(own.gifts) : '', premium: own?.premium ? String(own.premium) : '', days: '3', uses: '1' });
@@ -17,7 +19,7 @@ export function readSale(draft: SaleDraft, settings: Settings) {
   const kinds = kindsOf(settings), percent = (kind: SaleKind) => kinds.some(([name]) => name === kind) ? Number(draft[kind] || 0) : 0;
   const values = { stars: percent('stars'), gifts: percent('gifts'), premium: percent('premium') }, all = Object.values(values);
   const whole = (text: string, most: number) => text === '' || (Number.isInteger(Number(text)) && Number(text) >= 0 && Number(text) <= most);
-  return { valid: all.some(Boolean) && all.every(value => Number.isInteger(value) && value >= 0 && value <= mostSale) && whole(draft.days, 365) && whole(draft.uses, 1000), sale: { ...values, days: Number(draft.days || 0), uses: Number(draft.uses || 0) } };
+  return { valid: all.some(Boolean) && all.every(isPercent) && whole(draft.days, 365) && whole(draft.uses, 1000), sale: { ...values, days: Number(draft.days || 0), uses: Number(draft.uses || 0) } };
 }
 /** What a Star costs the shop now, asked for while `on`. */
 export function useStarCost(on: boolean) {
@@ -39,7 +41,8 @@ export function SalePreview({ values, settings }: { values: Record<SaleKind, num
 export function SaleFields({ draft, settings, onChange }: { draft: SaleDraft; settings: Settings; onChange: (draft: SaleDraft) => void }) {
   const { valid, sale } = readSale(draft, settings), { days } = draft, other = days !== '' && !times.some(([value]) => String(value) === days);
   return <>
-    {kindsOf(settings).map(([kind, title]) => <label className="config-row" key={kind}><div><strong>{title}</strong><span>foiz, bo‘sh — chegirma yo‘q</span></div><input type="number" inputMode="numeric" min="0" max={mostSale} placeholder="0" value={draft[kind]} onChange={event => onChange({ ...draft, [kind]: event.target.value })}/></label>)}
+    {kindsOf(settings).map(([kind, title]) => <label className="config-row" key={kind}><div><strong>{title}</strong><span>foiz, bo‘sh — chegirma yo‘q</span></div><input type="number" inputMode="decimal" step="0.5" min="0" max={mostSale} placeholder="0" value={draft[kind]} onChange={event => onChange({ ...draft, [kind]: event.target.value })}/></label>)}
+    {!(['stars', 'gifts', 'premium'] as const).every(kind => isPercent(sale[kind])) && <p className="adjust-error">{percentHint}</p>}
     {valid && <SalePreview values={sale} settings={settings}/>}
     <div className="sale-times" role="group" aria-label="Muddati">{times.map(([value, label]) => <button key={value} className={days === String(value) || (value === 0 && days === '') ? 'selected' : ''} onClick={() => onChange({ ...draft, days: String(value) })}>{label}</button>)}
       <label className={other ? 'selected' : ''}><input aria-label="Necha kun" type="number" inputMode="numeric" min="1" max="365" placeholder="10" value={other ? days : ''} onChange={event => onChange({ ...draft, days: event.target.value })}/> kun</label></div>
