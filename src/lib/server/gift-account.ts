@@ -43,9 +43,10 @@ async function connect(): Promise<Connection> {
       const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Telegram did not answer')), 30_000); });
       try { return await Promise.race([client.call(request as never), late]) as Answer; }
       catch (error) {
-        if (!tl.RpcError.is(error)) throw error;
+        if (!tl.RpcError.is(error)) { console.warn(`Telegram: ${request._} failed: ${error instanceof Error ? error.message : error}`); throw error; }
         const { seconds } = error as { seconds?: number };
         if (seconds && error.text.startsWith('FLOOD')) { blocked.set(request._, Date.now() + seconds * 1000); console.warn(`Telegram: ${request._} must wait ${seconds} s`); }
+        else console.warn(`Telegram: ${request._} refused: ${error.code} ${error.text}`);
         throw new Refusal(error.code, error.text, seconds);
       }
       finally { clearTimeout(timer); }
