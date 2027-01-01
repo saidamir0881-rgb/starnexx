@@ -1,16 +1,17 @@
 import { orderLabel } from '@/app/gifts';
 import { sendBackup } from './backup';
 import { getChannel } from './channel';
-import { getConfig, missingSettings } from './config';
+import { currentSale, getConfig, missingSettings, starPrice } from './config';
 import { transaction } from './db';
 import { isDelivering, missingDeliverySettings, testDelivery, testGiftAccount } from './delivery';
 import { DeliveryError } from './delivery-error';
 import { checkLogin } from './fragment';
 import { missingGiftSettings } from './gift-account';
 import { dayOf, getStats, shiftDay } from './stats';
-import { countWaiting, getShopConfig, noteLowProfit, releaseGifts, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, takeSaleEnd, takeUnpaid, usernameOf } from './store';
+import { countWaiting, getShopConfig, giftsOnSale, noteLowProfit, releaseGifts, returnMorning, saveWalletDay, takeEndingRentals, takeLateOrders, takeMorning, takeSaleEnd, takeUnpaid, usernameOf } from './store';
 import { announcePaidOrder, askUnpaid, notifyAdmins, remindRental, telegramCall } from './telegram';
-import { giftSizes } from '@/app/gifts';
+import { giftName, giftSizes } from '@/app/gifts';
+import { saleOf, salePrice, type SaleKind } from '@/app/sale';
 import { premiumMonths } from '@/app/premium';
 import { premiumCosts } from './recipient';
 import { tonPrice, walletState } from './ton';
@@ -89,6 +90,7 @@ export function watchUnpaid(after = minute) {
   unpaidTimer.unref();
 }
 
+type Sold = { name: string; kind: SaleKind; item: string | number; /** Before any sale. */ list: number; cost: number };
 /** Looks what Stars cost now and tells the admin once when something is sold for less than 3% above that, and once when it is well again. */
 async function checkProfit() {
   const config = await getShopConfig();
@@ -96,15 +98,23 @@ async function checkProfit() {
   const username = await usernameOf(config.adminIds[0]);
   if (!username) return;
   const test = await testDelivery(username), star = test.cost / test.quantity, keeps = 1 - config.cashbackPercent / 100;
-  const premium = config.premiumOn ? await Promise.all([premiumCosts(), tonPrice(config.tonRate)]).then(([ton, rate]) => premiumMonths.map(months => ({ name: `👑 Premium ${months} oy`, price: config[`premium${months}`], cost: ton[months] * rate }))).catch(() => []) : [];
-  const goods = [{ name: '⭐ 1 Star', price: config.pricePerStar, cost: star }, ...(config.giftsOn ? giftSizes.map(size => ({ name: `🎁 ${size} ⭐ sovg‘a`, price: config[`gift${size}`], cost: size * star })) : []), ...premium].filter(item => item.price > 0);
+  const premium: Sold[] = config.premiumOn ? await Promise.all([premiumCosts(), tonPrice(config.tonRate)]).then(([ton, rate]) => premiumMonths.map(months => ({ name: `👑 Premium ${months} oy`, kind: 'premium' as const, item: months, list: config[`premium${months}`], cost: ton[months] * rate }))).catch(() => []) : [];
+  // What customers pay now: a sale, on everything or on single goods, lowers the profit as well.
+  const sale = currentSale(config), gifts = config.giftsOn && Object.keys(sale.items).some(key => key.startsWith('gifts:')) ? await giftsOnSale() : [];
+  const single = Object.keys(sale.items).flatMap((key): Sold[] => {
+    const [kind, item] = key.split(':') as [SaleKind, string], gift = gifts.find(({ id }) => id === item), size = giftSizes.find(size => size === gift?.stars);
+    if (sale.items[key] <= sale[kind] || kind === 'premium') return [];
+    return kind === 'stars' ? [{ name: `⭐ 1 Star, ${item} talik to‘plamda`, kind, item, list: config.pricePerStar, cost: star }] : gift && size ? [{ name: `${gift.emoji} ${giftName(gift.id, gift.emoji)}`, kind, item, list: config[`gift${size}`], cost: size * star }] : [];
+  });
+  const all: Sold[] = [{ name: '⭐ 1 Star', kind: 'stars', item: 0, list: config.pricePerStar, cost: star }, ...(config.giftsOn ? giftSizes.map(size => ({ name: `🎁 ${size} ⭐ sovg‘a`, kind: 'gifts' as const, item: '', list: config[`gift${size}`], cost: size * star })) : []), ...premium, ...single];
+  const goods = all.map(({ kind, item, ...rest }) => { const off = saleOf(sale, kind, item); return { ...rest, off, price: salePrice(rest.list, off) }; }).filter(item => item.price > 0);
   const low = goods.filter(({ price, cost }) => price * keeps - cost < price * 0.03);
   // Between 3 and 4% nothing changes, so that a trembling rate does not write every few hours.
   if (!low.length && goods.some(({ price, cost }) => price * keeps - cost < price * 0.04)) return;
   if (!await noteLowProfit(low.length > 0)) return;
   // What leaves 5%, rounded up: single so'm for a Star, hundreds for the rest.
   const better = ({ price, cost }: { price: number; cost: number }) => { const step = price < 1000 ? 1 : 100; return Math.ceil(cost / (keeps - 0.05) / step) * step; };
-  await notifyAdmins(low.length ? `🔺 Foyda juda kamaydi: TON kursi yoki Stars narxi o‘zgardi\n\n${low.map(item => `${item.name}: tannarxi ${som(item.cost)}, narxingiz ${som(item.price)}\n   Tavsiya: ${som(better(item))}`).join('\n')}\n\nNarxni o‘zgartirish: Admin panel → Sozlamalar. Zararga buyurtma ketmaydi: bunday buyurtmalar to‘xtab, sizni kutadi.`
+  await notifyAdmins(low.length ? `🔺 Foyda juda kamaydi: TON kursi yoki Stars narxi o‘zgardi\n\n${low.map(item => `${item.name}: tannarxi ${som(item.cost)}, ${item.off ? `−${item.off}% chegirma bilan narxi` : 'narxingiz'} ${som(item.price)}\n   ${item.off && better(item) <= item.list ? `Tavsiya: chegirmani kamaytiring yoki olib tashlang` : `Tavsiya: ${som(better(item))}`}`).join('\n')}\n\nNarxni o‘zgartirish: Admin panel → Sozlamalar. ${low.some(item => item.off) ? 'Chegirma: Admin panel → Sozlamalar → Chegirma. Chegirmadagi buyurtmalar zarar bo‘lsa ham yuboriladi, farqini siz to‘laysiz.' : 'Zararga buyurtma ketmaydi: bunday buyurtmalar to‘xtab, sizni kutadi.'}`
     : '✅ Foyda yana joyida. Narxni o‘zgartirish shart emas.');
 }
 export function watchProfit() {
@@ -139,8 +149,8 @@ export async function morning() {
       else if (test) {
         await saveWalletDay(today, test.balance, test.stars);
         lines.push(`👛 Hamyonda ${test.balance.toFixed(2)} TON, taxminan ${test.stars.toLocaleString('ru-RU')} ⭐ ga yetadi`);
-        const left = test.price * (1 - config.cashbackPercent / 100) - test.cost;
-        if (left < test.price * 0.03) lines.push(`🔺 ${left < 0 ? 'Zararga sotyapsiz' : 'Foyda juda kam'}: ${test.quantity} ⭐ tannarxi ${som(test.cost)}, narxi ${som(test.price)}. Star narxini ko‘taring.`);
+        const off = currentSale(config).stars, price = test.quantity * starPrice(config), left = price * (1 - config.cashbackPercent / 100) - test.cost;
+        if (left < price * 0.03) lines.push(`🔺 ${left < 0 ? 'Zararga sotyapsiz' : 'Foyda juda kam'}: ${test.quantity} ⭐ tannarxi ${som(test.cost)}, narxi ${som(price)}${off ? ` (−${off}% chegirma bilan). Chegirmani kamaytiring` : '. Star narxini ko‘taring'}.`);
       }
     }
     if (!(await notifyAdmins(lines.join('\n'))).some(Boolean)) throw new Error('nobody could be told');

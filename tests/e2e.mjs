@@ -1173,6 +1173,9 @@ const tests = {
     await new Promise(resolve => setTimeout(resolve, 4000)); assert.deepEqual([asked(77), asked(78), alerts('Foyda juda kamaydi')], [1, 0, 1]);
     const { todo } = await call(ADMIN, '/api/admin'); assert.equal(todo.lowProfit, true); assert.ok(todo.checks >= 1);
     await shop({ pricePerStar: Math.ceil(star * 1.2) }); for (let i = 0; i < 60 && !alerts('Foyda yana joyida'); i += 1) await new Promise(resolve => setTimeout(resolve, 150)); assert.equal(alerts('Foyda yana joyida'), 1);
+    // A sale lowers the profit as well, also on a single thing.
+    const sale = (stars, items = {}) => admin({ action: 'sale', stars, gifts: 0, premium: 0, items, days: 1, post: false }), waited = async (text, times) => { for (let i = 0; i < 60 && alerts(text) < times; i += 1) await new Promise(resolve => setTimeout(resolve, 150)); assert.equal(alerts(text), times); };
+    await sale(18); await waited('−18% chegirma bilan narxi', 1); await sale(0); await waited('Foyda yana joyida', 2); await sale(0, { 'stars:100': 18 }); await waited('100 talik to‘plamda', 1); await sale(0); await waited('Foyda yana joyida', 3);
     stopApp(); startApp(); await untilReady(); await shop({ pricePerStar: 205, autoDelivery: 0, cashbackPercent: 1 }); await admin({ action: 'reject', id: said.id });
     assert.equal(asked(77), 1); assert.equal((await call(77, '/api/config')).premiumAsk, true);
   },
