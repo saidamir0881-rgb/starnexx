@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 /** What the shop's pages may load and who may show them: Telegram's own web versions open the shop in a frame. */
 const policy = [
   "default-src 'self'", "script-src 'self' 'unsafe-inline' https://telegram.org", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https:", "connect-src 'self'", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
+  "img-src 'self' data: blob: https:", "media-src 'self' blob:", "connect-src 'self'", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
   'frame-ancestors https://web.telegram.org https://*.telegram.org',
 ].join('; ');
 const guards = [

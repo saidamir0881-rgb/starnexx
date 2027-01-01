@@ -251,6 +251,8 @@ alter table starnex.users add column if not exists admin_note text;
 alter table starnex.broadcasts add column if not exists audience text not null default 'all';
 alter table starnex.broadcasts add column if not exists people integer;
 alter table starnex.broadcasts add column if not exists sale jsonb;
+-- The kept file is a video, not a picture.
+alter table starnex.broadcasts add column if not exists video boolean not null default false;
 -- When the buyer was asked about a top-up they opened and never paid.
 alter table starnex.orders add column if not exists nudged_at timestamptz;
 

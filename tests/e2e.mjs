@@ -32,7 +32,7 @@ const telegram = createServer((request, response) => {
     if (method === 'getChatMember' && channel.down) return response.end('{"ok":false,"description":"Internal Server Error"}');
     if (method === 'setChatPhoto' && channel.locked) return response.end('{"ok":false,"description":"not enough rights"}');
     if (method === 'getAvailableGifts' && !catalog) return response.end('{"ok":false,"description":"down"}');
-    const result = method === 'sendPhoto' && body.form ? { photo: [{ file_id: 'small' }, { file_id: 'big' }] } : method === 'getAvailableGifts' ? { gifts: catalog } : method === 'getFile' ? { file_path: 'stickers/file_1.webp' } : method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
+    const result = method === 'sendVideo' && body.form ? { video: { file_id: 'film' } } : method === 'sendPhoto' && body.form ? { photo: [{ file_id: 'small' }, { file_id: 'big' }] } : method === 'getAvailableGifts' ? { gifts: catalog } : method === 'getFile' ? { file_path: 'stickers/file_1.webp' } : method === 'getChat' ? { title: 'Sotuvlar', username: 'sotuvlar' } : method === 'getMe' ? { username: 'shop_bot' }
       : method === 'getChatMember' ? { status: channel.members.has(body.user_id) ? 'member' : 'left' } : method === 'getBusinessConnection' ? { user: { id: body.business_connection_id === 'owner' ? ADMIN : OUTSIDER } } : {};
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({ ok: true, result }));
@@ -884,6 +884,19 @@ const tests = {
     assert.equal(after.broadcasts.find(item => item.id === id).state, 'done'); assert.equal(after.reach, reach - 1); // Customer 33 has blocked the bot.
     const picture = await send({ text: 'Rasmli', button: '0', photo: new Blob([Buffer.from('ffd8ffe000104a46494600010100', 'hex')], { type: 'image/jpeg' }) });
     assert.equal(picture.status, 200); assert.match(sent.filter(m => m.method === 'sendPhoto' && m.body.form).at(-1).body.form, /Rasmli/);
+    // A video goes the same way: once as a file to the admin, then by its number to everybody.
+    const mp4 = brand => new Blob([Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from(`ftyp${brand}`), Buffer.alloc(40)])], { type: 'video/mp4' });
+    for (const video of [new Blob(['<html> not a film'], { type: 'video/mp4' }), mp4('qt  ')]) assert.equal((await send({ text: 'x', video })).status, 400);
+    assert.equal((await send({ text: 'a'.repeat(1025), video: mp4('isom') })).status, 400);
+    const film = await send({ text: 'Videoli', button: '1', video: mp4('isom'), width: '1080', height: '1920', seconds: '49', cover: new Blob([Buffer.from('ffd8ffe000104a46', 'hex')], { type: 'image/jpeg' }) });
+    assert.equal(film.status, 200);
+    const films = sent.filter(m => m.method === 'sendVideo'); assert.equal(films.length, 1);
+    for (const part of [/Videoli/, /name="width"\r\n\r\n1080/, /name="height"\r\n\r\n1920/, /name="duration"\r\n\r\n49/, /name="thumbnail"; filename/, /name="reply_markup"/]) assert.match(films[0].body.form, part);
+    assert.equal((await call(ADMIN, '/api/admin/growth', { action: 'send', id: film.id })).status, 200);
+    for (let i = 0; i < 100 && (await call(ADMIN, '/api/admin/growth')).broadcasts.find(item => item.id === film.id).state !== 'done'; i += 1) await new Promise(resolve => setTimeout(resolve, 100));
+    const viewers = sent.filter(m => m.method === 'sendVideo' && !m.body.form); assert.ok(viewers.length > 5); assert.equal(new Set(viewers.map(m => m.body.chat_id)).size, viewers.length);
+    assert.ok(viewers.every(m => m.body.video === 'film' && m.body.caption === 'Videoli' && m.body.photo === undefined));
+    assert.equal((await call(ADMIN, '/api/admin/growth')).broadcasts.find(item => item.id === film.id).video, true);
   },
   async 'monitoring adds up, for any day, and only for admins'() {
     const day = back => new Date(Date.now() + 5 * 3600_000 - back * 24 * 3600_000).toISOString().slice(0, 10);

@@ -67,7 +67,7 @@ export const addSource = (code: string, name: string) => transaction(async q => 
   if (code === 'dost' || /^r\d+$/.test(code) || !(await q('insert into starnex.sources(code, name) values ($1,$2) on conflict do nothing returning 1', [code, name])).length) throw new UserError('Bunday havola bor, boshqa nom tanlang');
 });
 
-export type Broadcast = { id: string; text: string; photo: boolean; button: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: Date; audience: string; people: number | null };
+export type Broadcast = { id: string; text: string; photo: boolean; video: boolean; button: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: Date; audience: string; people: number | null };
 /** A personal sale that everybody in the group gets with the message. */
 export type GroupSale = Record<SaleKind, number> & { days: number; uses: number };
 
@@ -102,34 +102,44 @@ export async function getGrowth() {
       left join p on p.source is not distinct from s.code group by s.code, s.name, s.created_at order by s.created_at, s.code`);
     const promos = await q<{ code: string; amount: number; maxUses: number; uses: number; newOnly: boolean; active: boolean; expiresAt: Date }>(`select code, amount, max_uses as "maxUses", uses, new_only as "newOnly", active, expires_at as "expiresAt"
       from starnex.promos order by created_at desc limit 50`);
-    const broadcasts = await q<Broadcast>(`select id, text, photo is not null as photo, button, state, sent, failed, created_at as "createdAt", audience, people from starnex.broadcasts order by created_at desc limit 10`);
+    const broadcasts = await q<Broadcast>(`select id, text, photo is not null as photo, video, button, state, sent, failed, created_at as "createdAt", audience, people from starnex.broadcasts order by created_at desc limit 10`);
     const [{ reach }] = await q<{ reach: number }>('select count(*)::int as reach from starnex.users where not blocked and not silent');
     const [invited] = await q<{ people: number; paid: number }>(`select (select count(*) from starnex.users where invited_by is not null)::int as people, (select coalesce(sum(amount), 0) from starnex.ledger where type = 'referral')::bigint as paid`);
     return { bot, sources, promos, broadcasts, reach, invited };
   });
 }
 
-type Message = { text: string; photo: string | null; button: boolean; /** Sent without a sound. */ quiet?: boolean };
+type Message = { text: string; /** The number Telegram gave the picture or the video. */ photo: string | null; video?: boolean; button: boolean; /** Sent without a sound. */ quiet?: boolean };
 const buttons = (on: boolean) => on ? { reply_markup: { inline_keyboard: [[{ text: '⭐ Do‘konni ochish', web_app: { url: getConfig().openUrl } }]] } } : {};
-const post = (chat: number, { text, photo, button, quiet }: Message) => telegramCall(photo ? 'sendPhoto' : 'sendMessage', { chat_id: chat, ...(photo ? { photo, caption: text } : { text }), ...buttons(button), ...(quiet ? { disable_notification: true } : {}) });
+const post = (chat: number, { text, photo, video, button, quiet }: Message) => telegramCall(photo ? video ? 'sendVideo' : 'sendPhoto' : 'sendMessage', { chat_id: chat, ...(photo ? { [video ? 'video' : 'photo']: photo, caption: text } : { text }), ...buttons(button), ...(quiet ? { disable_notification: true } : {}) });
 
-/** The admin gets the message first, exactly as customers will. Telegram keeps the picture and gives back its number. */
-export async function draftBroadcast(adminId: number, words: string, button: boolean, picture: Blob | null, audience = 'all', sale: GroupSale | null = null) {
+/** What the admin's browser knows of the video: without it Telegram shows a big one as a square without a picture. */
+export type Clip = { file: Blob; width: number; height: number; seconds: number; cover: Blob | null };
+
+/** The admin gets the message first, exactly as customers will. Telegram keeps the picture or the video and gives back its number. */
+export async function draftBroadcast(adminId: number, words: string, button: boolean, picture: Blob | null, audience = 'all', sale: GroupSale | null = null, clip: Clip | null = null) {
   belongs(audience, false);
   const text = sale ? [words, '', '🎁 Faqat siz uchun chegirma:', ...ownSaleLines({ ...sale, uses: sale.uses || null, until: sale.days ? Math.floor(Date.now() / 1000) + sale.days * 86400 : 0 })].join('\n') : words;
-  if (text.length > (picture ? 1024 : 4096)) throw new UserError(picture ? 'Rasmli xabar 1024 belgidan oshmasin' : 'Xabar juda uzun', 400);
+  if (text.length > (picture || clip ? 1024 : 4096)) throw new UserError(picture || clip ? 'Rasmli yoki videoli xabar 1024 belgidan oshmasin' : 'Xabar juda uzun', 400);
   let photo: string | null = null;
-  if (picture) {
+  if (picture || clip) {
     const form = new FormData();
-    form.set('chat_id', String(adminId)); form.set('caption', text); form.set('photo', picture, 'rasm.jpg');
+    form.set('chat_id', String(adminId)); form.set('caption', text); 
+    if (clip) {
+      form.set('video', clip.file, 'video.mp4'); form.set('supports_streaming', 'true');
+      if (clip.width && clip.height) { form.set('width', String(clip.width)); form.set('height', String(clip.height)); }
+      if (clip.seconds) form.set('duration', String(clip.seconds));
+      if (clip.cover) form.set('thumbnail', clip.cover, 'muqova.jpg');
+    } else form.set('photo', picture!, 'rasm.jpg');
     const markup = buttons(button).reply_markup;
     if (markup) form.set('reply_markup', JSON.stringify(markup));
-    const answer = await telegramUpload('sendPhoto', form).catch(error => { throw new UserError(`Telegram rasmni olmadi: ${error instanceof Error ? error.message : error}`, 400); }) as { photo?: { file_id: string }[] };
-    photo = answer.photo?.at(-1)?.file_id ?? null;
-    if (!photo) throw new UserError('Telegram rasmni qabul qilmadi. Boshqa rasm tanlang.', 400);
+    const thing = clip ? 'video' : 'rasm';
+    const answer = await telegramUpload(clip ? 'sendVideo' : 'sendPhoto', form, clip ? 90_000 : undefined).catch(error => { throw new UserError(`Telegram ${thing}ni olmadi: ${error instanceof Error ? error.message : error}`, 400); }) as { photo?: { file_id: string }[]; video?: { file_id: string } };
+    photo = (clip ? answer.video : answer.photo?.at(-1))?.file_id ?? null;
+    if (!photo) throw new UserError(`Telegram ${thing}ni qabul qilmadi. Boshqa ${thing} tanlang.`, 400);
   } else await post(adminId, { text, photo, button }).catch(error => { throw new UserError(`Sinov xabari ketmadi: ${error instanceof Error ? error.message : error}`, 400); });
   const id = randomUUID();
-  await transaction(q => q(`insert into starnex.broadcasts(id, text, photo, button, state, created_by, audience, sale) values ($1,$2,$3,$4,'draft',$5,$6,$7::jsonb)`, [id, text, photo, button, adminId, audience, sale && JSON.stringify(sale)]));
+  await transaction(q => q(`insert into starnex.broadcasts(id, text, photo, button, state, created_by, audience, sale, video) values ($1,$2,$3,$4,'draft',$5,$6,$7::jsonb,$8)`, [id, text, photo, button, adminId, audience, sale && JSON.stringify(sale), Boolean(clip)]));
   return id;
 }
 
@@ -157,7 +167,7 @@ export const stopBroadcast = (id: string) => transaction(async q => {
 
 /** Takes the next customer. The place in the list is saved before the message leaves, so a restart never writes to anybody twice. */
 const nextReader = () => transaction(async q => {
-  const [message] = await q<Message & { id: string; cursor: number; audience: string; sale: GroupSale | null; by: number }>(`select id, text, photo, button, cursor, audience, sale, created_by as by, created_by = 0 and extract(hour from now() at time zone 'Asia/Tashkent') not between 8 and 22 as quiet from starnex.broadcasts where state = 'sending' order by created_at limit 1 for update`);
+  const [message] = await q<Message & { id: string; cursor: number; audience: string; sale: GroupSale | null; by: number }>(`select id, text, photo, video, button, cursor, audience, sale, created_by as by, created_by = 0 and extract(hour from now() at time zone 'Asia/Tashkent') not between 8 and 22 as quiet from starnex.broadcasts where state = 'sending' order by created_at limit 1 for update`);
   if (!message) return null;
   const [{ reader }] = await q<{ reader: number | null }>(`select min(u.id) as reader from starnex.users u where u.id > $1 and ${belongs(message.audience, Boolean(message.sale))}`, [message.cursor]);
   if (reader !== null) {

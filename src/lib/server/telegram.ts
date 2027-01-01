@@ -41,11 +41,12 @@ const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
 const isHumoBot = (user?: TelegramUser) => Boolean(user?.is_bot && user.username?.toLowerCase() === 'humocardbot');
 
 export const telegramCall = <T = unknown>(method: string, body: unknown) => send<T>(method, { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-export const telegramUpload = (method: string, form: FormData) => send(method, { body: form });
+/** A video needs longer than a message. */
+export const telegramUpload = (method: string, form: FormData, wait?: number) => send(method, { body: form }, wait);
 
-async function send<T = unknown>(method: string, init: RequestInit): Promise<T> {
+async function send<T = unknown>(method: string, init: RequestInit, wait = 10_000): Promise<T> {
   const base = process.env.TELEGRAM_API_URL?.trim() || 'https://api.telegram.org';
-  const attempt = () => fetch(`${base}/bot${getConfig().botToken}/${method}`, { ...init, method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+  const attempt = () => fetch(`${base}/bot${getConfig().botToken}/${method}`, { ...init, method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(wait) });
   // A TypeError is a broken connection. A message that arrives twice is better than one that is lost.
   const again = (wait: number) => async (error: unknown) => {
     if (!(error instanceof TypeError)) throw error;

@@ -9,12 +9,28 @@ import { Confirm, problem, SettingsForm, type Say, type Settings } from './parts
 
 type Source = { code: string | null; name: string; users: number; buyers: number; sales: number };
 type Promo = { code: string; amount: number; maxUses: number; uses: number; newOnly: boolean; active: boolean; expiresAt: string };
-type Broadcast = { id: string; text: string; photo: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: string; audience: string; people: number | null };
+type Broadcast = { id: string; text: string; photo: boolean; video: boolean; state: 'draft' | 'sending' | 'done' | 'stopped'; sent: number; failed: number; createdAt: string; audience: string; people: number | null };
 type Reach = { reach: number; people: { id: number; username: string | null; name: string | null; balance: number; seenAt: string }[] };
 type Review = { id: string; userId: number; name: string | null; username: string | null; stars: number; text: string | null; shown: boolean; createdAt: string };
 type Data = { counts: Record<string, number>; reviews: Review[]; bot: string | null; sources: Source[]; promos: Promo[]; broadcasts: Broadcast[]; reach: number; invited: { people: number; paid: number } };
 const states = { draft: 'Yuborilmagan', sending: 'Yuborilyapti…', done: 'Yuborildi', stopped: 'To‘xtatildi' };
 const count = (n: number) => n.toLocaleString('ru-RU');
+
+/** Reads the size, the length and an early picture of a video. Without them the message still goes, only its preview is plainer. */
+const look = (file: File) => new Promise<{ width: number; height: number; seconds: number; cover: Blob | null } | null>(resolve => {
+  const film = document.createElement('video'), url = URL.createObjectURL(file);
+  const end = (cover: Blob | null) => { window.clearTimeout(timer); film.onseeked = film.onerror = film.onloadeddata = null; const { videoWidth: width, videoHeight: height, duration } = film; URL.revokeObjectURL(url); resolve(width ? { width, height, seconds: Math.round(duration) || 0, cover } : null); };
+  const timer = window.setTimeout(() => end(null), 8000);
+  film.muted = true; film.playsInline = true; film.preload = 'auto';
+  film.onerror = () => end(null);
+  film.onloadeddata = () => { film.currentTime = Math.min(1, film.duration / 2 || 0); };
+  film.onseeked = () => {
+    const canvas = document.createElement('canvas'), scale = Math.min(1, 320 / Math.max(film.videoWidth, film.videoHeight));
+    canvas.width = Math.round(film.videoWidth * scale); canvas.height = Math.round(film.videoHeight * scale);
+    canvas.getContext('2d')?.drawImage(film, 0, 0, canvas.width, canvas.height); canvas.toBlob(end, 'image/jpeg', .85);
+  };
+  film.src = url;
+});
 
 function Send({ data, settings, say, reload }: { data: Data; settings: Settings; say: Say; reload: () => Promise<void> }) {
   const [text, setText] = useState('');
@@ -38,11 +54,18 @@ function Send({ data, settings, say, reload }: { data: Data; settings: Settings;
   }, [audience, known, offer, data, say]);
   // What was tried is what gets sent: any change asks for a new trial.
   const edit = (change: () => void) => { change(); setDraft(null); };
+  const film = Boolean(photo?.type.startsWith('video/'));
   const limit = (photo ? 1024 : 4096) - (offer ? 220 : 0), sending = data.broadcasts.find(item => item.state === 'sending');
   const run = async (work: () => Promise<void>) => { setBusy(true); try { await work(); } catch (error) { say(problem(error), true); } await reload(); setBusy(false); };
   const attempt = () => run(async () => {
     const form = new FormData();
-    form.set('text', text); form.set('button', button ? '1' : '0'); if (photo) form.set('photo', photo); form.set('audience', audience); if (offer) form.set('sale', JSON.stringify(given.sale));
+    form.set('text', text); form.set('button', button ? '1' : '0'); if (photo && !film) form.set('photo', photo); form.set('audience', audience); if (offer) form.set('sale', JSON.stringify(given.sale));
+    if (photo && film) {
+      if (photo.size > 30_000_000) throw new Error('Video 30 MB dan kichik bo‘lsin');
+      const seen = await look(photo);
+      form.set('video', photo);
+      if (seen) { form.set('width', String(seen.width)); form.set('height', String(seen.height)); form.set('seconds', String(seen.seconds)); if (seen.cover) form.set('cover', seen.cover); }
+    }
     const response = await fetch('/api/admin/growth', { method: 'POST', headers: { 'x-telegram-init-data': window.Telegram?.WebApp?.initData || '' }, body: form }).catch(() => { throw new Error('Internet aloqasini tekshiring.'); });
     const answer = await response.json().catch(() => null);
     if (!response.ok || !answer?.id) throw new Error(answer?.error || 'Yuborib bo‘lmadi');
@@ -57,15 +80,15 @@ function Send({ data, settings, say, reload }: { data: Data; settings: Settings;
         {!known ? <p className="adjust-error">Sonni yozing</p> : !reach ? <p className="muted reach">Sanalyapti…</p> : reach.reach === 0 ? <p className="muted reach">Bu guruhda hozir hech kim yo‘q.</p> : <details className="reach"><summary>{count(reach.reach)} kishiga yetadi, kimlar?</summary><div className="ledger">{reach.people.map(person => <div key={person.id}><div><strong>{person.name || (person.username ? `@${person.username}` : `ID ${person.id}`)}</strong><small>{person.username ? `@${person.username} · ` : ''}oxirgi marta {formatDate(person.seenAt).slice(0, 5)}</small></div><b>{money(person.balance)}</b></div>)}</div>{reach.reach > reach.people.length && <p className="muted">va yana {count(reach.reach - reach.people.length)} kishi</p>}</details>}
         <textarea className="note-input tall" aria-label="Xabar matni" placeholder="Masalan: 🎄 Yangi yil chegirmasi! Bugun…" value={text} onChange={event => edit(() => setText(event.target.value))}/>
         <small className={text.length > limit ? 'adjust-error' : 'muted'}>{count(text.length)} / {count(limit)} belgi</small>
-        <label className="config-row pick"><div><strong>{photo ? photo.name : 'Rasm qo‘shish'}</strong><span>JPG yoki PNG, shart emas</span></div><span className="admin-action">{photo ? 'Almashtirish' : 'Tanlash'}</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { const file = event.target.files?.[0] ?? null; edit(() => setPhoto(file)); }}/></label>
-        {photo && <button className="admin-action" onClick={() => edit(() => setPhoto(null))}>Rasmni olib tashlash</button>}
+        <label className="config-row pick"><div><strong>{photo ? photo.name : 'Rasm yoki video qo‘shish'}</strong><span>{photo ? `${(photo.size / 1e6).toFixed(1)} MB` : 'JPG, PNG yoki MP4 (30 MB gacha), shart emas'}</span></div><span className="admin-action">{photo ? 'Almashtirish' : 'Tanlash'}</span><input type="file" accept="image/jpeg,image/png,image/webp,video/mp4" onChange={event => { const file = event.target.files?.[0] ?? null; edit(() => setPhoto(file)); }}/></label>
+        {photo && <button className="admin-action" onClick={() => edit(() => setPhoto(null))}>{film ? 'Videoni' : 'Rasmni'} olib tashlash</button>}
         <label className="check-line"><input type="checkbox" checked={button} onChange={event => { const on = event.target.checked; edit(() => setButton(on)); }}/> Ostida “Do‘konni ochish” tugmasi</label>
         <label className="check-line"><input type="checkbox" checked={offer} onChange={event => { const on = event.target.checked; edit(() => setOffer(on)); }}/> Har biriga shaxsiy chegirma ham berilsin</label>
         {offer && <div className="own-sale"><SaleFields draft={sale} settings={settings} onChange={next => edit(() => setSale(next))}/><p className="muted" style={{ margin: 0, fontSize: 12 }}>Chegirma xabar ostiga o‘zi yoziladi. Shaxsiy chegirmasi borlarga bormaydi, ularniki o‘zgarmaydi.</p></div>}
-        <button className="admin-action" disabled={busy || !ready || !reach?.reach || !text.trim() || text.length > limit} onClick={attempt}>{busy ? 'Kuting…' : '1. Avval o‘zimga yuborish'}</button>
+        <button className="admin-action" disabled={busy || !ready || !reach?.reach || !text.trim() || text.length > limit} onClick={attempt}>{busy ? film ? 'Video yuklanyapti…' : 'Kuting…' : '1. Avval o‘zimga yuborish'}</button>
         <Confirm key={draft ?? 'none'} className="primary-button" disabled={busy || !draft || !reach?.reach} label={`2. ${reach ? count(reach.reach) : '…'} kishiga yuborish`} onConfirm={() => run(async () => { await api('/api/admin/growth', { action: 'send', id: draft }); setDraft(null); setText(''); setPhoto(null); setOffer(false); say('Yuborish boshlandi. Tugasa, bot sizga yozadi.'); })}/>
         <p className="muted" style={{ margin: 0, fontSize: 12 }}>Haftasiga 1–2 martadan ko‘p yozmang: odamlar botni bloklab qo‘yadi.</p></div>}
-    {data.broadcasts.some(item => item.state !== 'draft') && <div className="panel"><h3>Oxirgi xabarlar</h3><div className="ledger">{data.broadcasts.filter(item => item.state !== 'draft').map(item => <div key={item.id}><div><strong className="one-line">{item.photo && '🖼 '}{item.text}</strong><small>{formatDate(item.createdAt)} · {states[item.state]}{item.audience !== 'all' && ` · ${audienceName(item.audience)}`}</small></div><b>✅ {count(item.sent)}{item.failed > 0 && ` · 🚫 ${count(item.failed)}`}</b></div>)}</div></div>}
+    {data.broadcasts.some(item => item.state !== 'draft') && <div className="panel"><h3>Oxirgi xabarlar</h3><div className="ledger">{data.broadcasts.filter(item => item.state !== 'draft').map(item => <div key={item.id}><div><strong className="one-line">{item.photo && (item.video ? '🎬 ' : '🖼 ')}{item.text}</strong><small>{formatDate(item.createdAt)} · {states[item.state]}{item.audience !== 'all' && ` · ${audienceName(item.audience)}`}</small></div><b>✅ {count(item.sent)}{item.failed > 0 && ` · 🚫 ${count(item.failed)}`}</b></div>)}</div></div>}
   </section>;
 }
 

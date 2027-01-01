@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { addSource, createPromo, draftBroadcast, getGrowth, getReach, startBroadcast, stopBroadcast, switchPromo } from '@/lib/server/growth';
+import { addSource, createPromo, draftBroadcast, getGrowth, getReach, startBroadcast, stopBroadcast, switchPromo, type Clip } from '@/lib/server/growth';
 import { mostSale } from '@/app/sale';
 import { readJson } from '@/lib/server/guard';
 import { requireAdmin, respond } from '@/lib/server/http';
@@ -29,6 +29,8 @@ const readSale = (value: FormDataEntryValue | null) => {
   return sale.data;
 };
 
+const mostVideo = 30_000_000;
+
 /** Only a real JPEG, PNG or WebP goes to Telegram as a picture. */
 async function readPicture(file: FormDataEntryValue | null) {
   if (!(file instanceof Blob) || !file.size) return null;
@@ -39,15 +41,27 @@ async function readPicture(file: FormDataEntryValue | null) {
   return file;
 }
 
+/** Only a real MP4 goes to Telegram as a video; its sizes and first picture come from the admin's browser. */
+async function readClip(form: FormData): Promise<Clip | null> {
+  const file = form.get('video');
+  if (!(file instanceof Blob) || !file.size) return null;
+  if (file.size > mostVideo) throw new UserError('Video 30 MB dan kichik bo‘lsin', 400);
+  const start = Buffer.from(await file.slice(0, 12).arrayBuffer());
+  if (start.subarray(4, 8).toString() !== 'ftyp' || start.subarray(8, 10).toString() === 'qt') throw new UserError('MP4 video tanlang', 400);
+  const whole = (name: string, most: number) => { const n = Math.round(Number(form.get(name))); return n > 0 && n <= most ? n : 0; };
+  const cover = form.get('cover'), small = cover instanceof Blob && cover.size > 0 && cover.size <= 200_000 && Buffer.from(await cover.slice(0, 3).arrayBuffer()).toString('hex') === 'ffd8ff';
+  return { file, width: whole('width', 8000), height: whole('height', 8000), seconds: whole('seconds', 3600), cover: small ? cover : null };
+}
+
 export function POST(request: Request) {
   return respond(async () => {
     const admin = requireAdmin(request);
     if (request.headers.get('content-type')?.startsWith('multipart/')) {
-      if (!(Number(request.headers.get('content-length')) <= 9_000_000)) throw new UserError('Rasm 8 MB dan kichik bo‘lsin', 400);
+      if (!(Number(request.headers.get('content-length')) <= mostVideo + 1_000_000)) throw new UserError('Fayl juda katta: rasm 8 MB, video 30 MB gacha', 400);
       const form = await request.formData().catch(() => { throw new UserError('So‘rov noto‘g‘ri', 400); });
-      const text = String(form.get('text') ?? '').trim(), picture = await readPicture(form.get('photo'));
+      const text = String(form.get('text') ?? '').trim(), clip = await readClip(form), picture = clip ? null : await readPicture(form.get('photo'));
       if (!text) throw new UserError('Xabar matnini yozing', 400);
-      return { ok: true, id: await draftBroadcast(admin.id, text, form.get('button') === '1', picture, String(form.get('audience') ?? 'all'), readSale(form.get('sale'))) };
+      return { ok: true, id: await draftBroadcast(admin.id, text, form.get('button') === '1', picture, String(form.get('audience') ?? 'all'), readSale(form.get('sale')), clip) };
     }
     const input = z.discriminatedUnion('action', [
       z.object({ action: z.enum(['send', 'stop']), id: z.string().uuid() }),
