@@ -264,6 +264,14 @@ alter table starnex.broadcasts add column if not exists sale jsonb;
 alter table starnex.broadcasts add column if not exists video boolean not null default false;
 -- When the buyer was asked about a top-up they opened and never paid.
 alter table starnex.orders add column if not exists nudged_at timestamptz;
+-- Every time a customer came into the shop. A break of half an hour makes the next time a new one.
+create table if not exists starnex.entries (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references starnex.users(id),
+  at timestamptz not null default now(),
+  last_at timestamptz not null default now()
+);
+create index if not exists entries_user on starnex.entries(user_id, at desc);
 
 create table if not exists starnex.last_notice (
   id boolean primary key default true check (id),

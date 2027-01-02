@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Award, ArrowLeft, Bell, Bot, ChartColumn, ChevronRight, CircleCheck, CreditCard, Crown, DatabaseBackup, Gift as GiftIcon, Image as ImageIcon, Send, Store, Trophy, CircleDollarSign, Clock3, HeartPulse, Megaphone, Minus, PackageCheck, Percent, Plus, Search, ShieldAlert, SlidersHorizontal, Star, UserRound, Users, Wallet, X, XCircle } from 'lucide-react';
-import { api, formatDate, isPlanned, money, statusLabel, type DeliveryState, type Order } from '../client';
+import { api, formatDate, whenSeen, isPlanned, money, statusLabel, type DeliveryState, type Order } from '../client';
 import { giftSizes, orderLabel, sendTime, type Gift } from '../gifts';
 import { PremiumSettings } from './premium';
 import { RentSettings } from './rent';
@@ -37,7 +37,7 @@ type Overview = {
   notice: { receivedAt: string; result: 'matched' | 'no_order' | 'unreadable' } | null;
   webhook: { registered: boolean; pending: number; lastError: string | null } | null;
 };
-type Customer = { blocked: boolean; adminNote: string | null; id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; orders: number; stars: number; spent: number };
+type Customer = { blocked: boolean; adminNote: string | null; id: number; username: string | null; name: string | null; balance: number; createdAt: string; seenAt: string; timed: boolean; orders: number; stars: number; spent: number };
 type Entry = { id: number; type: string; amount: number; note: string | null; createdAt: string };
 type Tab = 'orders' | 'customers' | 'stats' | 'growth' | 'health' | 'settings';
 
@@ -66,14 +66,14 @@ function SearchBox({ value, placeholder, onChange }: { value: string; placeholde
 }
 
 function CustomerSheet({ id, settings, say, onChanged, onClose }: { id: number; settings: Settings; say: Say; onChanged: () => void; onClose: () => void }) {
-  const [data, setData] = useState<{ customer: Customer; history: Entry[]; own: OwnSale | null } | null>(null);
+  const [data, setData] = useState<{ customer: Customer; history: Entry[]; entries: string[]; days: string[]; own: OwnSale | null } | null>(null);
   const [sign, setSign] = useState<1 | -1>(1);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   // One id per change, kept after a failed request, so that pressing again cannot add the money twice.
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
-  const load = useCallback(() => api<{ customer: Customer; history: Entry[]; own: OwnSale | null }>(`/api/admin/customers?id=${id}`).then(setData).catch(error => say(problem(error), true)), [id, say]);
+  const load = useCallback(() => api<{ customer: Customer; history: Entry[]; entries: string[]; days: string[]; own: OwnSale | null }>(`/api/admin/customers?id=${id}`).then(setData).catch(error => say(problem(error), true)), [id, say]);
   useEffect(() => { void load(); }, [load]);
   const edit = (change: () => void) => { change(); setRequestId(crypto.randomUUID()); };
 
@@ -106,6 +106,8 @@ function CustomerSheet({ id, settings, say, onChanged, onClose }: { id: number; 
       <CustomerNote key={`n${data.customer.adminNote}`} id={id} note={data.customer.adminNote} say={say} onChanged={() => { void load(); onChanged(); }}/>
       <OwnSaleForm key={JSON.stringify(data.own)} id={id} own={data.own} settings={settings} say={say} onChanged={() => { void load(); onChanged(); }}/>
       <CustomerTools id={id} blocked={data.customer.blocked} say={say} onChanged={() => { void load(); onChanged(); }}/>
+      <h3>Do‘konga kirgan vaqtlari</h3>
+      {data.entries.length + data.days.length === 0 ? <p className="muted">Hali yozilmagan</p> : <details className="reach" key={id}><summary>{data.entries[0] ? `Oxirgi: ${whenSeen(data.entries[0])}` : `Oxirgi: ${data.days[0]}`}, hammasini ko‘rish</summary><div className="ledger">{data.entries.map(at => <div key={at}><strong>{whenSeen(at)}</strong></div>)}{data.days.map(day => <div key={day}><strong>{day}</strong><small>soati yozilmagan</small></div>)}</div></details>}
       <h3>Balans tarixi</h3>
       {data.history.length === 0 ? <p className="muted">Hali harakat yo‘q</p> : <div className="ledger">{data.history.map(entry => <div key={entry.id}><div><strong>{entryLabels[entry.type] ?? entry.type}</strong><small>{formatDate(entry.createdAt)}{entry.note && ` · ${entry.note}`}</small></div><b className={entry.amount > 0 ? 'in' : ''}>{entry.amount > 0 ? '+' : '−'}{Math.abs(entry.amount).toLocaleString('ru-RU')}</b></div>)}</div>}
     </>}
@@ -143,7 +145,7 @@ function Customers({ settings, say, onChanged }: { settings: Settings; say: Say;
     <div className="sign-switch payers-switch"><button className={ranked ? '' : 'plus'} aria-pressed={!ranked} onClick={() => setRanked(false)}><Users size={16}/> Ro‘yxat</button><button className={ranked ? 'plus' : ''} aria-pressed={ranked} onClick={() => setRanked(true)}><Trophy size={16}/> Pul reytingi</button></div>
     {ranked ? <TopPayers say={say} onOpen={setOpenId}/> : <><div className="admin-filters"><SearchBox value={search} placeholder="Ism, username yoki ID" onChange={setSearch}/><select aria-label="Tartib" value={sort} onChange={event => setSort(event.target.value)}>{sorts.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
     {!customers ? <div className="admin-empty">Yuklanmoqda…</div> : customers.length === 0 ? <div className="admin-empty"><UserRound size={26}/><strong>Mijoz topilmadi</strong><span>Mijoz ro‘yxatda chiqishi uchun ilovani bir marta ochishi kerak</span></div>
-      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{initial(who(customer))}</span><div><strong>{customer.blocked && '⛔ '}{who(customer)}{customer.adminNote && ' 📝'}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}</>}
+      : <div className="admin-cards">{customers.map(customer => <button className="customer-row" key={customer.id} onClick={() => setOpenId(customer.id)}><span className="customer-avatar">{initial(who(customer))}</span><div><strong>{customer.blocked && '⛔ '}{who(customer)}{customer.adminNote && ' 📝'}</strong><small>{customer.username ? `@${customer.username}` : `ID ${customer.id}`} · {customer.timed ? whenSeen(customer.seenAt) : formatDate(customer.seenAt).slice(0, 5)}</small></div><div className="customer-sum"><strong>{money(customer.balance)}</strong><small>{customer.stars.toLocaleString('ru-RU')} ⭐</small></div><ChevronRight size={16}/></button>)}</div>}</>}
     {openId !== null && <CustomerSheet id={openId} settings={settings} say={say} onChanged={() => { void load(); onChanged(); }} onClose={() => setOpenId(null)}/>}
   </section>;
 }

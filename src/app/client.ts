@@ -31,6 +31,12 @@ export const isByHand = (order: Order) => order.status === 'paid' && !isPlanned(
 export const minutesSincePaid = (order: Order) => (Date.now() - Math.max(Date.parse(order.paidAt ?? order.createdAt), order.sendAt ? Date.parse(order.sendAt) : 0)) / 60_000;
 export const money = (n: number) => `${n.toLocaleString('ru-RU')} so‘m`;
 export const formatDate = (value: string) => new Date(value).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+/** “Bugun 12:46”, in Tashkent's time. */
+export function whenSeen(value: string) {
+  const day = (at: Date) => at.toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const at = new Date(value), date = day(at), time = at.toLocaleTimeString('ru-RU', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit' });
+  return `${date === day(new Date()) ? 'Bugun' : date === day(new Date(Date.now() - 24 * 60 * 60_000)) ? 'Kecha' : date} ${time}`;
+}
 export function statusLabel(order: Pick<Order, 'status' | 'kind' | 'delivery'> & { sendAt: string | Date | null; claimedAt: unknown; checkAt: unknown; rejectedAt: unknown }) {
   if (order.checkAt && (order.status === 'awaiting_payment' || order.status === 'expired')) return 'Chek tekshirilmoqda';
   if (order.status === 'awaiting_payment') return order.claimedAt ? 'Chek kutilmoqda' : 'To‘lov kutilmoqda';

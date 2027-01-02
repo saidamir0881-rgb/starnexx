@@ -873,12 +873,14 @@ export async function adjustBalance(input: { userId: number; amount: number; not
   });
 }
 
-export type Customer = { blocked: boolean; adminNote: string | null; id: number; username: string | null; name: string | null; balance: number; createdAt: Date; seenAt: Date; orders: number; stars: number; spent: number };
-const customerColumns = `u.blocked, u.admin_note as "adminNote", u.id, u.username, u.first_name as name, u.balance, u.created_at as "createdAt", u.updated_at as "seenAt",
+export type Customer = { blocked: boolean; adminNote: string | null; id: number; username: string | null; name: string | null; balance: number; createdAt: Date; seenAt: Date; /** The hour of seenAt is known too. */ timed: boolean; orders: number; stars: number; spent: number };
+/** Older customers have no hour written down until they come again. */
+const lastSeen = 'coalesce((select max(e.at) from starnex.entries e where e.user_id = u.id), u.updated_at)';
+const customerColumns = `u.blocked, u.admin_note as "adminNote", u.id, u.username, u.first_name as name, u.balance, u.created_at as "createdAt", ${lastSeen} as "seenAt", exists (select 1 from starnex.entries e where e.user_id = u.id) as timed,
   coalesce(s.orders, 0)::int as orders, coalesce(s.stars, 0)::int as stars, coalesce(s.spent, 0)::bigint as spent
   from starnex.users u left join (select user_id, count(*) as orders, sum(quantity) as stars, sum(total) as spent
     from starnex.orders where kind = 'stars' and status in ('paid','completed') group by user_id) s on s.user_id = u.id`;
-const customerSorts = { recent: 'u.updated_at desc', balance: 'u.balance desc, u.updated_at desc', stars: 'stars desc, u.id' };
+const customerSorts = { recent: '"seenAt" desc', balance: 'u.balance desc, u.updated_at desc', stars: 'stars desc, u.id' };
 export type CustomerSort = keyof typeof customerSorts;
 
 export async function getCustomers(search: string, sort: CustomerSort) {
@@ -910,7 +912,11 @@ export async function getCustomer(id: number) {
     if (!customer) throw new UserError('Mijoz topilmadi', 404);
     const history = await q<{ id: number; type: string; amount: number; note: string | null; createdAt: Date }>(`select id, type, amount, note, created_at as "createdAt"
       from starnex.ledger where user_id = $1 order by id desc limit 50`, [id]);
-    return { customer, history, own: await ownSale(q, id) };
+    const entries = await q<{ at: Date }>('select at from starnex.entries where user_id = $1 order by at desc limit 50', [id]);
+    // Before the hours were kept, only the days were.
+    const days = await q<{ day: string }>(`select to_char(v.day, 'DD.MM.YYYY') as day from starnex.visits v where v.user_id = $1
+      and v.day < coalesce((select min(e.at at time zone 'Asia/Tashkent')::date from starnex.entries e where e.user_id = $1), 'infinity') order by v.day desc limit 30`, [id]);
+    return { customer, history, entries: entries.map(({ at }) => at), days: days.map(({ day }) => day), own: await ownSale(q, id) };
   });
 }
 

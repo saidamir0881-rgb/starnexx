@@ -7,6 +7,20 @@ export const dayOf = (at: number) => new Date(at + zone).toISOString().slice(0, 
 export const startOf = (day: string) => new Date(`${day}T00:00:00+05:00`);
 export const shiftDay = (day: string, days: number) => dayOf(startOf(day).getTime() + days * DAY);
 
+const active = new Map<number, { at: number; saved: number }>();
+/** Writes down when a customer came in. While the shop stays open it is the same visit, touched once a minute at most. */
+export async function noteEntry(userId: number) {
+  const now = Date.now(), last = active.get(userId);
+  if (last && now - last.at < 30 * 60_000 && now - last.saved < 60_000) { last.at = now; return; }
+  if (active.size > 5000) active.clear();
+  active.set(userId, { at: now, saved: now });
+  try {
+    await transaction(q => q(`with same as (update starnex.entries set last_at = now()
+        where id = (select id from starnex.entries where user_id = $1 order by at desc limit 1) and last_at > now() - interval '30 minutes' returning 1)
+      insert into starnex.entries(user_id) select $1 where not exists (select 1 from same)`, [userId]));
+  } catch (error) { active.delete(userId); throw error; }
+}
+
 const seen = new Map<number, string>();
 /** Counts who opened the shop on a day. The shop asks for news every few seconds, so only the first time is written. */
 export async function noteVisit(userId: number) {

@@ -1311,6 +1311,22 @@ const tests = {
     await admin({ action: 'refund', id: less.order.id });
     market.trouble = null; await shop({ channelRequired: 1 });
   },
+  async 'the admin sees when a customer came in'() {
+    const card = async () => call(ADMIN, '/api/admin/customers?id=77001'), began = Date.now();
+    await me(77001); await me(77001);
+    const first = await card(); assert.equal(first.entries.length, 1); assert.ok(Math.abs(new Date(first.entries[0]) - began) < 60_000); assert.deepEqual(first.days, []); assert.equal(first.customer.timed, true);
+    assert.ok(!('entries' in await me(77001)));
+    // After a break it is a new visit; money from the admin is none. Days from before the hours were kept stay in the list.
+    stopApp(); await new Promise(resolve => setTimeout(resolve, 1500));
+    await sql(`update starnex.entries set at = at - interval '2 hours', last_at = last_at - interval '40 minutes' where user_id = 77001`);
+    await sql(`insert into starnex.visits(day, user_id) values ('2026-12-28', 77001)`); startApp(); await untilReady();
+    const old = (await card()).customer.seenAt;
+    await call(ADMIN, '/api/admin', { action: 'adjust', userId: 77001, amount: 1000, note: '', requestId: crypto.randomUUID() }); assert.equal((await card()).customer.seenAt, old);
+    await me(77001); const later = await card(); assert.equal(later.entries.length, 2); assert.equal(later.customer.seenAt, later.entries[0]); assert.deepEqual(later.days, ['28.12.2026']);
+    assert.equal((await call(ADMIN, '/api/admin/customers')).customers[0].id, 77001);
+    // A restart in the middle of a visit does not make another one.
+    stopApp(); await new Promise(resolve => setTimeout(resolve, 1500)); startApp(); await untilReady(); await me(77001); assert.equal((await card()).entries.length, 2);
+  },
 };
 
 let failed = 0;
