@@ -89,6 +89,12 @@ async function isMember(channelId: number, userId: number) {
   return joined;
 }
 
+/** Whether this customer is in the channel. Not knowing counts as no. */
+export const joinedChannel = async (userId: number) => {
+  const id = await getChannelId();
+  return id ? await isMember(id, userId).catch(failed('Could not check the channel membership')) === true : false;
+};
+
 /** The channel this customer still has to join, or null. A Telegram problem must never stop sales. */
 export async function channelToJoin(userId: number): Promise<{ title: string; url: string } | null> {
   const check = async () => {

@@ -488,23 +488,12 @@ export async function confirmManually(id: string, adminId: number, evenRejected 
   });
 }
 
-export type Finished = { order: Order; cashback: number; referral: { userId: number; amount: number } | null };
-/** Thanks the one who invited this customer, once for each customer, when they have bought enough to earn it: else made-up friends would cost more than they bring. */
-async function rewardInviter(q: Query, userId: number) {
-  const { referralBonus, referralMin } = await readShop(q);
-  if (!referralBonus) return null;
-  const [{ spent }] = await q<{ spent: number }>(`select coalesce(sum(total), 0)::bigint as spent from starnex.orders where user_id = $1 and kind <> 'balance' and status = 'completed'`, [userId]);
-  if (spent < referralMin) return null;
-  const [inviter] = await q<{ id: number }>('select i.id from starnex.users u join starnex.users i on i.id = u.invited_by where u.id = $1 and not i.blocked and not u.blocked', [userId]);
-  const paid = inviter && await changeBalance(q, { key: `referral:${userId}`, userId: inviter.id, orderId: null, type: 'referral', amount: referralBonus });
-  return paid ? { userId: inviter.id, amount: referralBonus } : null;
-}
-
+export type Finished = { order: Order; cashback: number };
 async function finishOrder(q: Query, order: Order, adminId: number | null): Promise<Finished> {
   const [updated] = await q<Order>(`update starnex.orders o set status = 'completed', completed_at = now(), closed_by = $2 where o.id = $1 returning ${columns}`, [order.id, adminId]);
   const cashback = Math.floor(order.total * order.cashbackPercent / 100);
   await changeBalance(q, { key: `cashback:${order.id}`, userId: order.userId, orderId: order.id, type: 'cashback', amount: cashback });
-  return { order: updated, cashback, referral: await rewardInviter(q, order.userId) };
+  return { order: updated, cashback };
 }
 
 export async function completeOrder(id: string, adminId: number): Promise<Finished> {

@@ -850,18 +850,30 @@ const tests = {
     for (let i = 0; i < 9; i += 1) await redeem(54, `WRONG${i}`);
     assert.equal((await redeem(54, 'YANGI')).status, 429);
 
-    await shop({ referralBonus: 0 }); assert.equal((await me(51)).referral, null);
-    await shop({ referralBonus: 500, referralMin: 20_000 }); assert.equal((await me(51)).referral.least, 20_000);
+  },
+  async 'a friend brings the inviter a bonus for the channel and for the first purchase'() {
+    const grow = (body, id = ADMIN) => call(id, '/api/admin/growth', body);
+    const begin = (id, link) => hook({ message: { message_id: 1, date: now(), chat: { id, type: 'private' }, from: { id, first_name: `U${id}`, username: `user${id}` }, text: `/start${link ? ` ${link}` : ''}` } });
+    for (const id of [51, 52]) await me(id);
+    await fund(51, 2000 - (await me(51)).balance);
+    await shop({ referralJoin: 0, referralBuy: 0 }); assert.equal((await me(51)).referral, null);
+    await shop({ referralJoin: 200, referralBuy: 300, referralFriends: 2 }); assert.deepEqual((({ join, buy, most }) => [join, buy, most])((await me(51)).referral), [200, 300, 2]);
+    const balanceIs = async (id, sum) => { for (let i = 0; i < 40 && (await me(id)).balance !== sum; i += 1) await new Promise(resolve => setTimeout(resolve, 50)); assert.equal((await me(id)).balance, sum); };
+    await setChannel(ADMIN); channel.members.delete(61);
     assert.equal((await me(51)).referral.link, 'https://t.me/shop_bot?start=r51');
     await begin(61, 'r51'); await begin(62, 'r62'); await begin(63, 'r999999999'); await begin(64, 'instagram'); await begin(52, 'r51'); await begin(61, 'instagram');
     const { sources } = await call(ADMIN, '/api/admin/growth'), from = code => sources.find(item => item.code === code).users;
     assert.deepEqual([from('dost'), from('instagram')], [1, 1]); // Nobody invites themselves or a known customer, and the first link stays.
-    await fund(61, 50_000);
-    for (let i = 0; i < 3; i += 1) { const { order } = await stars(61, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); if (!i) assert.equal((await me(51)).balance, 2000); } // One purchase is not enough yet.
-    assert.equal((await me(51)).balance, 2500); assert.ok(await heard(51, 'bizdan xarid'));
-    assert.deepEqual((({ invited, earned }) => [invited, earned])((await me(51)).referral), [1, 500]);
+    await me(61); await fund(61, 50_000); await me(61); await new Promise(resolve => setTimeout(resolve, 300)); assert.equal((await me(51)).balance, 2000); // Not in the channel yet, and nothing bought.
+    channel.members.add(61); await Promise.all([1, 2, 3].map(() => me(61))); await balanceIs(51, 2200); assert.ok(await heard(51, 'obuna bo‘ldi'));
+    const paid = await topup(61, 5000); assert.equal((await admin({ action: 'confirm', id: paid.id })).status, 200); await me(61); await new Promise(resolve => setTimeout(resolve, 300)); assert.equal((await me(51)).balance, 2200); // A top-up alone brings nothing.
+    for (let i = 0; i < 2; i += 1) { const { order } = await stars(61, 'balance'); assert.equal((await admin({ action: 'complete', id: order.id })).status, 200); await balanceIs(51, 2500); } // Only the first one counts.
+    assert.ok(await heard(51, 'birinchi xaridini')); channel.members.delete(61); await me(61); channel.members.add(61); await me(61);
+    for (const id of [65, 66, 67]) { channel.members.add(id); await begin(id, 'r51'); }
+    await Promise.all([65, 66, 67].map(me)); await balanceIs(51, 2700); await new Promise(resolve => setTimeout(resolve, 300)); // Two friends at most, also when they come at once.
+    assert.deepEqual((({ invited, rewarded, earned }) => [invited, rewarded, earned])((await me(51)).referral), [4, 2, 700]);
     assert.deepEqual([(await grow({ action: 'source', code: 'aziza', name: 'Aziza blogi' })).status, (await grow({ action: 'source', code: 'aziza', name: 'Yana' })).status, (await grow({ action: 'source', code: 'r12', name: 'Soxta' })).status], [200, 409, 409]);
-    await shop({ referralBonus: 0 });
+    await shop({ referralJoin: 0, referralBuy: 0 }); await setChannel(ADMIN, 'left');
   },
   async 'a message reaches everybody once, also through a restart'() {
     const send = async (fields, id = ADMIN) => { const form = new FormData(); for (const [name, value] of Object.entries(fields)) form.set(name, value); const response = await fetch(`${base}/api/admin/growth`, { method: 'POST', headers: { 'x-telegram-init-data': initData(id) }, body: form }); return { status: response.status, ...await response.json() }; };

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getBotName } from './channel';
-import { getConfig } from './config';
+import { getConfig, type AppConfig } from './config';
 import { transaction, type Query } from './db';
 import { audienceName, readAudience } from '@/app/audience';
 import type { SaleKind } from '@/app/sale';
@@ -22,10 +22,11 @@ export async function noteStart(user: { id: number; username?: string; first_nam
   });
 }
 
-export async function getReferral(userId: number, bonus: number, least: number) {
-  const [row] = await transaction(q => q<{ invited: number; earned: number }>(`select (select count(*) from starnex.users where invited_by = $1)::int as invited,
+export async function getReferral(userId: number, { referralJoin: join, referralBuy: buy, referralFriends: most }: AppConfig) {
+  const [row] = await transaction(q => q<{ invited: number; rewarded: number; earned: number }>(`select (select count(*) from starnex.users where invited_by = $1)::int as invited,
+    (select count(distinct regexp_replace(key, '^.*:', '')) from starnex.ledger where user_id = $1 and type = 'referral')::int as rewarded,
     (select coalesce(sum(amount), 0) from starnex.ledger where user_id = $1 and type = 'referral')::bigint as earned`, [userId]));
-  return { bonus, least, link: `https://t.me/${await getBotName()}?start=r${userId}`, ...row };
+  return { join, buy, most, link: `https://t.me/${await getBotName()}?start=r${userId}`, ...row };
 }
 
 const wrong = new Map<number, number[]>();

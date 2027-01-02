@@ -9,6 +9,7 @@ import { noteStart } from './growth';
 import { addWords, mayAsk, rate, showReview } from './reviews';
 import { audit } from './stats';
 import { watchGiftTimes, watchWaiting } from './watch';
+import { thankInviter } from './invite';
 import { attachCheck, completeOrder, confirmByReceipt, confirmManually, extendingWorks, findByReceipt, getOrder, getShopConfig, recordNotice, rejectOrder, UserError, type Finished, type Order } from './store';
 
 type TelegramUser = { id: number; is_bot?: boolean; username?: string; first_name?: string };
@@ -37,7 +38,7 @@ export type TelegramUpdate = {
   callback_query?: { id: string; from: TelegramUser; data?: string; message?: { message_id: number; chat: { id: number } } };
 };
 
-const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
+export const som = (amount: number) => `${amount.toLocaleString('ru-RU')} so‘m`;
 const isHumoBot = (user?: TelegramUser) => Boolean(user?.is_bot && user.username?.toLowerCase() === 'humocardbot');
 
 export const telegramCall = <T = unknown>(method: string, body: unknown) => send<T>(method, { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -72,7 +73,7 @@ export async function ensureTelegramWebhook(config: AppConfig) {
 }
 
 /** Messages are sent after the database is saved, so a failed message must not undo or repeat the work. */
-async function notify(chatId: number, text: string, buttons?: unknown[][]) {
+export async function notify(chatId: number, text: string, buttons?: unknown[][]) {
   try {
     await telegramCall('sendMessage', { chat_id: chatId, text, ...(buttons ? { reply_markup: { inline_keyboard: buttons } } : {}) });
     return true;
@@ -230,7 +231,7 @@ async function handleWords(user: TelegramUser, text: string) {
   await notifyAdmins(`💬 Yangi fikr ${'⭐'.repeat(review.stars)}\n\n${words}\n\nMijoz: ${user.username ? `@${user.username}, ` : ''}ID ${user.id}`, [[{ text: '✅ Do‘konda ko‘rsatish', callback_data: `show:${review.orderId}` }]]);
 }
 
-export const announceDelivery = ({ order, cashback, referral }: Finished) => Promise.all([referral && notify(referral.userId, `🎉 Taklif qilgan do‘stingiz bizdan xarid qildi!\nBalansingizga ${som(referral.amount)} qo‘shildi.`), postSale(order), announceDone(order, cashback)]);
+export const announceDelivery = ({ order, cashback }: Finished) => Promise.all([thankInviter(order.userId), postSale(order), announceDone(order, cashback)]);
 export const announceRefund = (order: Order) =>
   notify(order.userId, `↩️ ${itemLabel(order)} buyurtmangiz bajarilmadi. ${som(order.total)} balansingizga qaytarildi.`);
 export const announceBonus = (userId: number, place: number, amount: number) =>
@@ -305,6 +306,7 @@ async function reply(screen: Screen, chatId: number, user: TelegramUser) {
   const { show, showJoin } = await import('./bot');
   // Help stays open to everyone: somebody may have a problem with an order they already paid for.
   const join = screen === 'support' ? null : await channelToJoin(user.id);
+  if (!join) void thankInviter(user.id);
   await (join ? showJoin(chatId, join) : show(screen, chatId, user)).catch(error => console.error('Bot reply failed:', error instanceof Error ? error.message : error));
 }
 
